@@ -472,8 +472,11 @@ fn apm_token_is_accepted_from_dedicated_header_or_bearer() {
 async fn apm_ingest_works_behind_the_access_token_proxy() {
     let fs = Arc::new(FsStore::new(Vec::new()));
     let sink = ApmSink {
-        client: reqwest::Client::builder().build().unwrap(),
-        vl_url: "http://127.0.0.1:1/unused".into(),
+        victoria_logs: Some(crate::server::state::VictoriaLogsSink {
+            client: reqwest::Client::builder().build().unwrap(),
+            vl_url: "http://127.0.0.1:1/unused".into(),
+        }),
+        otlp: None,
         token: Some("apm".into()),
     };
     let state = state_over(fs.clone(), fs, Catalog::default(), Some(sink));

@@ -260,7 +260,7 @@ pub(crate) fn index_html_source() -> Option<String> {
 }
 
 pub(crate) fn store_unavailable(operation: &'static str, error: String) -> Response {
-    tracing::error!(operation, %error, "content store unavailable");
+    tracing::error!(name: "content_store.unavailable", operation, %error, "content store unavailable");
     (
         StatusCode::SERVICE_UNAVAILABLE,
         Json(serde_json::json!({
@@ -433,7 +433,7 @@ pub(crate) fn build_app_with_policy(state: SharedState, policy: HttpPolicy) -> R
         // a top-level /version would fall into the cache-first bucket and serve
         // a stale build id right after a deploy, defeating the whole check.
         .route("/api/version", get(version))
-        // Batched client APM events → forwarded to VictoriaLogs (see api_ingest).
+        // Batched client APM events (see api_ingest).
         .route(
             "/api/ingest",
             post(api_ingest).layer(DefaultBodyLimit::max(APM_MAX_BODY_BYTES)),
@@ -559,7 +559,7 @@ pub(crate) async fn serve_app(app: Router, host: String, port: Option<u16>, shou
         });
     }
 
-    tracing::info!("Server running at {url}");
+    tracing::info!(name: "server.listening", port = local_addr.port(), "Server running at {url}");
 
     axum::serve(listener, app.into_make_service())
         .await

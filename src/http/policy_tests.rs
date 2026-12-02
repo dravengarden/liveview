@@ -237,8 +237,11 @@ fn one_event(device: &str, ty: &str) -> Vec<serde_json::Map<String, serde_json::
 
 fn sink(vl_url: &str, token: Option<&str>) -> ApmSink {
     ApmSink {
-        client: reqwest::Client::builder().build().unwrap(),
-        vl_url: vl_url.to_string(),
+        victoria_logs: Some(crate::server::state::VictoriaLogsSink {
+            client: reqwest::Client::builder().build().unwrap(),
+            vl_url: vl_url.to_string(),
+        }),
+        otlp: None,
         token: token.map(str::to_string),
     }
 }
@@ -264,6 +267,88 @@ async fn ingest_rejects_missing_or_wrong_token() {
         .await
         .into_response();
     assert_eq!(bad.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn otlp_only_ingest_checks_auth_before_enqueueing() {
+    let (otlp, mut receiver) = crate::telemetry::Queue::channel(1);
+    let state = state_with(Some(ApmSink {
+        victoria_logs: None,
+        otlp: Some(otlp),
+        token: Some("fixture".into()),
+    }))
+    .await;
+    let events = one_event("d", "audio_play");
+    let missing = api_ingest(State(state.clone()), HeaderMap::new(), Json(events.clone()))
+        .await
+        .into_response();
+    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+    let mut headers = HeaderMap::new();
+    headers.insert(APM_TOKEN_HEADER, "wrong".parse().unwrap());
+    let wrong = api_ingest(State(state.clone()), headers.clone(), Json(events.clone()))
+        .await
+        .into_response();
+    assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+    assert!(receiver.try_recv().is_err());
+
+    headers.insert(APM_TOKEN_HEADER, "fixture".parse().unwrap());
+    let accepted = api_ingest(State(state), headers, Json(events))
+        .await
+        .into_response();
+    assert_eq!(accepted.status(), StatusCode::OK);
+    assert_eq!(
+        receiver.try_recv().unwrap()["body"]["stringValue"],
+        "audio_play"
+    );
+}
+
+#[tokio::test]
+async fn dual_ingest_acknowledges_victorialogs_before_queueing_otlp() {
+    let collector = Router::new().route(
+        "/insert/jsonline",
+        axum::routing::post(|headers: HeaderMap, body: String| async move {
+            assert_eq!(headers[header::CONTENT_TYPE], "application/x-ndjson");
+            let event: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert!(event["received_at"].is_i64());
+            assert_eq!(event["event_type"], event["_msg"]);
+            assert_eq!(event["device_id"], "fixture-device");
+            if event["event_type"] == "audio_play" {
+                StatusCode::NO_CONTENT
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let url = format!("http://{}/insert/jsonline", listener.local_addr().unwrap());
+    let collector = tokio::spawn(async move { axum::serve(listener, collector).await.unwrap() });
+    let (otlp, mut receiver) = crate::telemetry::Queue::channel(1);
+    let state = state_with(Some(ApmSink {
+        otlp: Some(otlp),
+        ..sink(&url, None)
+    }))
+    .await;
+
+    for (event, status) in [
+        ("audio_waiting", StatusCode::BAD_GATEWAY),
+        ("audio_play", StatusCode::OK),
+    ] {
+        let response = api_ingest(
+            State(state.clone()),
+            HeaderMap::new(),
+            Json(one_event("fixture-device", event)),
+        )
+        .await
+        .into_response();
+        assert_eq!(response.status(), status);
+    }
+    let record = receiver.try_recv().unwrap();
+    assert_eq!(record["body"]["stringValue"], "audio_play");
+    assert!(!record.to_string().contains("fixture-device"));
+    assert!(receiver.try_recv().is_err());
+    collector.abort();
 }
 
 /// With no token configured the endpoint is open (dev/LAN); an empty batch is a

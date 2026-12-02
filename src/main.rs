@@ -15,6 +15,7 @@ mod speech;
 mod store;
 mod sync;
 mod tags;
+mod telemetry;
 
 use axum::http::{HeaderMap, header};
 use bootstrap::*;
@@ -32,7 +33,7 @@ use std::sync::Arc;
 use store::objstore::ObjStore;
 use store::pg::PgStore;
 use tokio::sync::{RwLock, broadcast};
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 fn main() {
     let cli = Cli::parse();
@@ -42,7 +43,27 @@ fn main() {
     } else {
         EnvFilter::new("info")
     };
-    tracing_subscriber::fmt().with_env_filter(filter).init();
+    let telemetry = match &cli.command {
+        None => telemetry::Exporter::from_env(false),
+        Some(Command::Preview(_)) => telemetry::Exporter::from_env(true),
+        _ => None,
+    };
+    let runtime = telemetry
+        .as_ref()
+        .map(|_| tokio::runtime::Runtime::new().expect("Failed to create tokio runtime"));
+    if let Some(layer) = telemetry
+        .as_ref()
+        .zip(runtime.as_ref())
+        .map(|(exporter, rt)| exporter.tracing_layer(rt))
+    {
+        tracing_subscriber::registry()
+            .with(filter)
+            .with(tracing_subscriber::fmt::layer())
+            .with(layer)
+            .init();
+    } else {
+        tracing_subscriber::fmt().with_env_filter(filter).init();
+    }
 
     // `liveview check` is fully synchronous + offline — handle it before
     // spinning up the tokio runtime, then exit with its status code.
@@ -77,7 +98,8 @@ fn main() {
         ));
     }
 
-    let rt = tokio::runtime::Runtime::new().expect("Failed to create tokio runtime");
+    let rt = runtime
+        .unwrap_or_else(|| tokio::runtime::Runtime::new().expect("Failed to create tokio runtime"));
 
     match cli.command.clone() {
         // `liveview sync` — reconcile the corpus into pg + rustfs.
@@ -130,7 +152,7 @@ fn main() {
         // never resolves or touches the corpus filesystem.
         None => {
             let server = load_server_cfg(cli.config.as_deref());
-            rt.block_on(run(cli, server));
+            rt.block_on(run(cli, server, telemetry.as_ref()));
         }
     }
 }

@@ -338,6 +338,48 @@ adds the reference adapter; synthesis still remains disabled until
 `LIVEVIEW_EDGE_TTS_CMD=edge-tts` is set. Browser APM collection is separately
 opted in at build time with `VITE_APM_ENABLED=true`.
 
+### OTLP observability
+
+The server can export structured logs and client APM records to an OTLP/HTTP
+JSON collector such as Clio v0.3.0. Export is off until you configure an
+endpoint. To use a local collector listening on port 4318, set these variables
+in the server environment:
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/json
+export OTEL_SERVICE_NAME=liveview
+```
+
+LiveView appends `/v1/logs` to the base endpoint. To supply the full logs URL,
+use `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`, which takes precedence. The service
+name defaults to `liveview`. If supplied, `OTEL_EXPORTER_OTLP_LOGS_PROTOCOL`
+overrides the general protocol and must be `http/json`. Set
+`OTEL_SDK_DISABLED=true` or `OTEL_LOGS_EXPORTER=none` to disable export.
+The exporter accepts HTTP(S) URLs without credentials, query strings or
+fragments. It connects directly using the bundled TLS roots. Custom headers
+and Unix sockets are unsupported.
+
+Set `LIVEVIEW_PREVIEW_OTLP=true` alongside an endpoint to export preview server
+logs. Preview continues to discard client APM. The deployed server uses the
+existing APM token policy for either backend. Set `LIVEVIEW_APM_TOKEN[_FILE]`
+to enable authenticated ingest, or explicitly allow unauthenticated ingest for
+local use. When both backends are configured, VictoriaLogs continues to
+determine the HTTP response and OTLP queues a copy after VictoriaLogs succeeds.
+
+Server logs export severity, source metadata, static event names where
+available, and selected numeric fields. Client APM exports known event types
+and selected numeric, boolean and network fields in its own scope. Export
+discards free-form messages, URLs, client identifiers and sensitive fields.
+Local console logging and VictoriaLogs retain their existing payload formats.
+
+OTLP delivery is best effort. Each source has its own bounded queue, and a
+successful OTLP-only APM response acknowledges local handling. Saturation and
+export failures can drop records, and client retries can produce duplicates.
+LiveView reports cumulative drops per source to stderr at most every 30
+seconds. Pending records can be lost at process exit. This integration exports
+logs only.
+
 Native release prompts are deployment-owned. Set both
 `VITE_NATIVE_RELEASE_APP_ID` and `VITE_NATIVE_RELEASE_MANIFEST_URL` while
 building the web application to enable one; otherwise no release channel or

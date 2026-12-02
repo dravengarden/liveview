@@ -40,16 +40,22 @@ pub(crate) fn store_config_from_env() -> Result<StoreConfig, String> {
     })
 }
 
-/// Build the optional APM ingest sink. Telemetry is disabled unless an operator
-/// explicitly supplies a VictoriaLogs-compatible endpoint. An authenticated
-/// token is required unless unauthenticated ingest is separately opted into.
-pub(crate) fn build_apm_sink() -> Option<ApmSink> {
-    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    let base = env("LIVEVIEW_APM_VL_URL")?;
+/// Build APM destinations only after establishing the ingest auth policy.
+fn build_apm_sink(telemetry: Option<&telemetry::Exporter>) -> Option<ApmSink> {
+    configure_apm(telemetry, |key| std::env::var(key).ok())
+}
+
+pub(super) fn configure_apm(
+    telemetry: Option<&telemetry::Exporter>,
+    read_env: impl Fn(&str) -> Option<String>,
+) -> Option<ApmSink> {
+    let env = |key| read_env(key).filter(|v| !v.is_empty());
+    let base = env("LIVEVIEW_APM_VL_URL");
+    if base.is_none() && telemetry.is_none() {
+        return None;
+    }
     let allow_unauthenticated = env("LIVEVIEW_APM_ALLOW_UNAUTHENTICATED")
         .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
-    let vl_url =
-        format!("{base}?_msg_field=_msg&_time_field=client_ts&_stream_fields=device_id,event_type");
     let token = match env("LIVEVIEW_APM_TOKEN_FILE") {
         Some(f) => match std::fs::read_to_string(&f) {
             Ok(s) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
@@ -66,14 +72,22 @@ pub(crate) fn build_apm_sink() -> Option<ApmSink> {
         );
         return None;
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
-        .build()
-        .map_err(|e| tracing::warn!(error = %e, "apm http client build failed"))
-        .ok()?;
+    let victoria_logs = if let Some(base) = base {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .map_err(|e| tracing::warn!(error = %e, "apm http client build failed"))
+            .ok()?;
+        let vl_url = format!(
+            "{base}?_msg_field=_msg&_time_field=client_ts&_stream_fields=device_id,event_type"
+        );
+        Some(server::state::VictoriaLogsSink { client, vl_url })
+    } else {
+        None
+    };
     Some(ApmSink {
-        client,
-        vl_url,
+        victoria_logs,
+        otlp: telemetry.map(telemetry::Exporter::apm_queue),
         token,
     })
 }
@@ -148,7 +162,11 @@ pub(crate) async fn broadcast_tree(state: &AppState) {
     }
 }
 
-pub(crate) async fn run(cli: Cli, server: config::ServerCfg) {
+pub(crate) async fn run(
+    cli: Cli,
+    server: config::ServerCfg,
+    telemetry: Option<&telemetry::Exporter>,
+) {
     // The config's [server] block supplies host/port/open; content comes from
     // the stores, not the filesystem.
     let host = cli.host.clone().unwrap_or(server.host);
@@ -197,7 +215,7 @@ pub(crate) async fn run(cli: Cli, server: config::ServerCfg) {
             std::process::exit(2);
         }
     };
-    tracing::info!(books = catalog.books.len(), "catalog loaded from postgres");
+    tracing::info!(name: "catalog.loaded", books = catalog.books.len(), "catalog loaded from postgres");
 
     let (tx, _rx) = broadcast::channel::<String>(64);
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
@@ -232,7 +250,7 @@ pub(crate) async fn run(cli: Cli, server: config::ServerCfg) {
         book_end_phrases,
         book_end_cue: Default::default(),
         audio_synth_locks: Default::default(),
-        apm: build_apm_sink(),
+        apm: build_apm_sink(telemetry),
     });
 
     // Reload the catalog + nudge clients when `liveview sync` issues NOTIFY.
@@ -265,7 +283,7 @@ pub(crate) async fn run_preview(args: cli::PreviewArgs) -> Result<(), String> {
     let obj: Arc<dyn crate::store::content::BlobStore> = fs;
 
     let catalog = Catalog::load(store.as_ref()).await?;
-    tracing::info!(books = book_count, "filesystem preview — corpus resolved");
+    tracing::info!(name: "preview.catalog.loaded", books = book_count, "filesystem preview — corpus resolved");
 
     let (tx, _rx) = broadcast::channel::<String>(64);
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
@@ -282,7 +300,7 @@ pub(crate) async fn run_preview(args: cli::PreviewArgs) -> Result<(), String> {
         book_end_phrases: load_book_end_phrases(),
         book_end_cue: Default::default(),
         audio_synth_locks: Default::default(),
-        // No VL to forward to in local preview — /api/ingest no-ops (accept + drop).
+        // Preview accepts and discards client APM batches.
         apm: None,
     });
 

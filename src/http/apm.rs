@@ -32,20 +32,14 @@ pub(crate) fn secret_eq(got: &[u8], want: &[u8]) -> bool {
     got.len() == want.len() && got.iter().zip(want).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
-/// Batched client APM events → an explicitly configured VictoriaLogs sink. The native app buffers operation /
-/// perf / error events offline and POSTs them here in batches when the network is
-/// good; we stamp each with `received_at` + a `_msg` summary and forward the batch
-/// as jsonline to the host VL, where it's queried/debugged with LogsQL. Auth: a
-/// shared bearer token when configured (else open, for dev). We return 200 ONLY
-/// when VL accepted the batch — a VL hiccup returns 502 so the client keeps the
-/// events and retries (at-least-once; `event_id` dedups a re-send at query time).
+/// Authenticate a client batch before forwarding to the configured destinations.
 pub(crate) async fn api_ingest(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Json(mut events): Json<Vec<serde_json::Map<String, serde_json::Value>>>,
 ) -> impl IntoResponse {
     let Some(apm) = state.apm.as_ref() else {
-        // No VL configured (preview) — accept + drop so a dev client doesn't spin.
+        // Accept and drop in preview or when ingest is disabled.
         return StatusCode::OK;
     };
     // Token auth when a token is configured; an open sink requires explicit
@@ -63,13 +57,30 @@ pub(crate) async fn api_ingest(
     if events.len() > APM_MAX_EVENTS {
         return StatusCode::PAYLOAD_TOO_LARGE;
     }
+    if let Some(victoria_logs) = &apm.victoria_logs {
+        let status = forward_victoria_logs(victoria_logs, &mut events).await;
+        if status != StatusCode::OK {
+            return status;
+        }
+    }
+    if let Some(otlp) = &apm.otlp {
+        otlp.submit_apm(&events);
+    }
+    StatusCode::OK
+}
+
+/// Keep synchronous VictoriaLogs acknowledgement so clients can retry failures.
+async fn forward_victoria_logs(
+    sink: &crate::server::state::VictoriaLogsSink,
+    events: &mut [serde_json::Map<String, serde_json::Value>],
+) -> StatusCode {
     let received_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
     // NDJSON: one enriched event object per line.
     let mut body = String::new();
-    for ev in &mut events {
+    for ev in events {
         if !ev.contains_key("received_at") {
             ev.insert("received_at".to_string(), serde_json::json!(received_at));
         }
@@ -85,9 +96,9 @@ pub(crate) async fn api_ingest(
             body.push('\n');
         }
     }
-    match apm
+    match sink
         .client
-        .post(&apm.vl_url)
+        .post(&sink.vl_url)
         .header("content-type", "application/x-ndjson")
         .body(body)
         .send()
@@ -95,11 +106,11 @@ pub(crate) async fn api_ingest(
     {
         Ok(r) if r.status().is_success() => StatusCode::OK,
         Ok(r) => {
-            tracing::warn!(status = %r.status(), "apm forward to VictoriaLogs rejected");
+            tracing::warn!(name: "apm.victorialogs.rejected", status = r.status().as_u16(), "apm forward to VictoriaLogs rejected");
             StatusCode::BAD_GATEWAY
         }
         Err(e) => {
-            tracing::warn!(error = %e, "apm forward to VictoriaLogs failed");
+            tracing::warn!(name: "apm.victorialogs.failed", error = %e.without_url(), "apm forward to VictoriaLogs failed");
             StatusCode::BAD_GATEWAY
         }
     }

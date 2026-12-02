@@ -12,14 +12,18 @@ pub struct CachedJson {
     pub body: axum::body::Bytes,
 }
 
-/// Optional APM ingest sink. When configured, batched client events are
-/// forwarded to a VictoriaLogs-compatible JSON-lines endpoint.
-#[derive(Clone)]
-pub struct ApmSink {
+/// VictoriaLogs-compatible JSON-lines endpoint.
+pub struct VictoriaLogsSink {
     pub client: reqwest::Client,
     /// Full VictoriaLogs `/insert/jsonline` URL, incl. `_msg`/`_time`/`_stream`
     /// query params.
     pub vl_url: String,
+}
+
+/// Destinations and shared authentication policy for client APM ingest.
+pub struct ApmSink {
+    pub victoria_logs: Option<VictoriaLogsSink>,
+    pub(crate) otlp: Option<crate::telemetry::Queue>,
     /// Shared secret the client must present in `X-LiveView-APM-Token` or, for
     /// clients not behind the access-token proxy, `Authorization: Bearer <token>`.
     /// `None` = auth disabled (dev/local): the endpoint accepts unauthenticated.
@@ -63,7 +67,7 @@ pub struct AppState {
     /// just-cached audio instead of re-running the configured speech
     /// synthesis. In-memory; entries are tiny and bounded by chapters played.
     pub audio_synth_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    /// APM ingest forwarder (client events → VictoriaLogs). `None` in preview.
+    /// APM ingest forwarder. `None` in preview.
     pub apm: Option<ApmSink>,
 }
 
