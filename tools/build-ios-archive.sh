@@ -184,9 +184,9 @@ for bundle in (app, widget):
 app_info = plistlib.loads((app / "Info.plist").read_bytes())
 widget_info = plistlib.loads((widget / "Info.plist").read_bytes())
 
-if app_info.get("CFBundleIdentifier") != "top.thundersparrow.liveview":
+if app_info.get("CFBundleIdentifier") != "xyz.stormbird.liveview":
     raise SystemExit("unexpected app bundle id: " + repr(app_info.get("CFBundleIdentifier")))
-if widget_info.get("CFBundleIdentifier") != "top.thundersparrow.liveview.widgets":
+if widget_info.get("CFBundleIdentifier") != "xyz.stormbird.liveview.widgets":
     raise SystemExit("unexpected widget bundle id: " + repr(widget_info.get("CFBundleIdentifier")))
 for label, info in (("app", app_info), ("widget", widget_info)):
     if info.get("CFBundleShortVersionString") != expected_version:
@@ -205,7 +205,7 @@ if widget_info.get("LiveViewServerURL") != expected_widget_url:
 
 archive_props = plistlib.loads((xcarchive / "Info.plist").read_bytes()).get("ApplicationProperties", {})
 if (
-    archive_props.get("CFBundleIdentifier") != "top.thundersparrow.liveview"
+    archive_props.get("CFBundleIdentifier") != "xyz.stormbird.liveview"
     or archive_props.get("CFBundleShortVersionString") != expected_version
     or archive_props.get("CFBundleVersion") != expected_build
 ):

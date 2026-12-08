@@ -449,9 +449,9 @@ import WidgetKit
   private func publishWidgetSnapshot(_ d: [String: Any]?) {
     guard let d,
           let root = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.top.thundersparrow.liveview"
+            forSecurityApplicationGroupIdentifier: "group.xyz.stormbird.liveview"
           ),
-          let defaults = UserDefaults(suiteName: "group.top.thundersparrow.liveview")
+          let defaults = UserDefaults(suiteName: "group.xyz.stormbird.liveview")
     else { return }
     let serverURL = d["serverURL"] as? String ?? ""
     if !serverURL.isEmpty { defaults.set(serverURL, forKey: "serverURL") }

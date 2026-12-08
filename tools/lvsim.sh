@@ -24,7 +24,7 @@ set -euo pipefail
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
-BID="top.thundersparrow.liveview"
+BID="xyz.stormbird.liveview"
 DEVPORT=4170   # LvDevBridge eval server (must match LvDevBridge.swift)
 # Auto-detect the booted sim (fall back to iPhone 17) so we don't hardcode a UDID
 # that drifts when the simulator set changes.

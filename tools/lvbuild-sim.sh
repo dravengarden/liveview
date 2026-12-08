@@ -27,7 +27,7 @@ fi
 
 # Default sim: iPhone 17 (was Booted in `simctl list`). Override via $1.
 SIM="${1:-D89613B8-4B25-4486-A690-5A7205AC2788}"
-BID="top.thundersparrow.liveview"
+BID="xyz.stormbird.liveview"
 
 cd "$HOME/liveview/app/src-tauri"
 

@@ -1,7 +1,7 @@
 import SwiftUI
 import WidgetKit
 
-private let sharedSuite = "group.top.thundersparrow.liveview"
+private let sharedSuite = "group.xyz.stormbird.liveview"
 
 private struct WidgetBook: Decodable, Identifiable {
   let label: String

@@ -1,6 +1,6 @@
 name: liveview-app
 options:
-  bundleIdPrefix: top.thundersparrow.liveview
+  bundleIdPrefix: xyz.stormbird.liveview
   deploymentTarget:
     iOS: 15.0
 fileGroups: [../../src]
@@ -11,7 +11,7 @@ settingGroups:
   app:
     base:
       PRODUCT_NAME: LiveView
-      PRODUCT_BUNDLE_IDENTIFIER: top.thundersparrow.liveview
+      PRODUCT_BUNDLE_IDENTIFIER: xyz.stormbird.liveview
 targetTemplates:
   app:
     type: application
@@ -131,7 +131,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: LiveViewWidgets
-        PRODUCT_BUNDLE_IDENTIFIER: top.thundersparrow.liveview.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.stormbird.liveview.widgets
         CODE_SIGN_STYLE: Automatic
         SWIFT_VERSION: "5.0"
         SKIP_INSTALL: true
