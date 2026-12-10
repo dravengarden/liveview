@@ -1,0 +1,82 @@
+---
+type: spec
+status: current
+description: Location, chapter loading, Contents and return navigation contracts.
+---
+
+# Reader navigation
+
+The browse and reader layers share a location policy implemented in `web/src/reader/`. The [playback surfaces](playback-surfaces.md) own the transport, not the reader history.
+
+### req-rn0001: Deep links
+
+Encode the document path and optional language and rendition as separate hash tokens. Pin the selected language; omit the rendition token when it is the declared default or the book is not known.
+
+- Verified-by: `test:web/src/reader/location.test.ts::reader hash encodes the path so separators never collide`
+- Verified-by: `test:web/src/reader/location.test.ts::parseHash inverts buildHash and tolerates missing or empty tokens`
+- Verified-by: `test:web/src/reader/location.test.ts::hashTokens always pins the language and omits only the default rendition`
+
+### req-rn0002: Resume on this device
+
+Save the current location locally for a hash-less relaunch; clear it on returning to the shelf. A stored location must have a nonempty path. Chapter scroll progress is restored separately.
+
+- Verified-by: `test:web/src/reader/location.test.ts::parseResume accepts only a stored location with a path`
+
+### req-rn0003: Book entry
+
+Choose an offered explicit rendition, then the remembered rendition, then the declared default or first offered rendition. Prefer the remembered offered edition, then the UI language if offered, then the rendition default. A deep link uses its explicit language and an offered rendition token; otherwise derive defaults. Text resume ignores audio rows and entries from other books.
+
+- Verified-by: `test:web/src/reader/entry.test.ts::defaultRendition resolves the declared default, else the first offered`
+- Verified-by: `test:web/src/reader/entry.test.ts::resolveRendition: explicit request, then remembered, then default`
+- Verified-by: `test:web/src/reader/entry.test.ts::editions: the UI language wins when offered, else the rendition default`
+- Verified-by: `test:web/src/reader/entry.test.ts::hash deep links honour explicit tokens and fall back to book defaults`
+- Verified-by: `test:web/src/reader/entry.test.ts::resumeTextPath skips audio rows and other books`
+
+### req-rn0004: Layered history and Contents
+
+History is determined by the navigation source, not the target path. Shelf entry, links, previous/next chapter pager, language switch and jump to playing push entries. Contents replaces within the reader (pushes if entering from the shelf), so lateral Contents selection adds no Back step. Rendition switches, missing-path redirects and engine advancement replace.
+
+- Verified-by: `test:web/src/reader/history.test.ts::history policy matches the reader's layered back behaviour`
+- Verified-by: `test:web/src/reader/history.test.ts::a session of navigations leaves the expected stack`
+
+### req-rn0005: Chapter outcomes
+
+Only the most recent navigation may apply an asynchronous chapter result. A genuine online 404 may redirect to a different first chapter of the same book/rendition; offline and transient failures must surface errors rather than redirect. An untranslated fallback reports the served edition without changing the selected edition.
+
+- Verified-by: `test:web/src/reader/chapter.test.ts::a loaded chapter reports an untranslated fallback edition`
+- Verified-by: `test:web/src/reader/chapter.test.ts::an online 404 redirects to the first chapter unless it is the same path`
+- Verified-by: `test:web/src/reader/chapter.test.ts::offline or transient failures never redirect`
+- Verified-by: `test:web/src/reader/chapter.test.ts::a superseded request reports stale at every await`
+
+### req-rn0006: Offline recovery
+
+When a chapter failed because it was unavailable offline, retry the current location when connectivity returns; no manual retry is required.
+
+### req-rn0007: Shelf transitions
+
+On native, capture the shelf before entering the reader; on return show the snapshot first and release after two painted frames. Outside the native shell return without the frame wait.
+
+- Verified-by: `test:web/src/reader/shelfTransition.test.ts::entering a book captures the shelf before the route commits`
+- Verified-by: `test:web/src/reader/shelfTransition.test.ts::returning shows the snapshot first and releases it after two painted frames`
+- Verified-by: `test:web/src/reader/shelfTransition.test.ts::off the native shell the return commits without waiting for frames`
+
+### req-rn0008: Source anchors
+
+Narration units carry the one-based source block line. The renderer emits `data-sourcepos`; in-place highlighting looks up its start-line prefix before falling back to client-numbered `data-blk` for older content. If neither is present, there is no block anchor. Preserve source anchors when replacing rendered Mermaid blocks.
+
+- Verified-by: `test:src/content/spoken.rs::units_carry_block_source_line_for_anchoring`
+
+### req-rn0009: Progress isolation
+
+An older server scroll row must not overwrite a newer local position.
+
+- Verified-by: `test:web/src/scrollCache.test.ts::server rows never regress a newer local scroll position`
+
+### req-rn0010: Contents selection and reveal
+
+Contents uses the selected edition's chapter title, falling back to the default
+name. Directory rows expand or collapse; chapter rows select the chapter.
+Navigation selection marks the viewed chapter only, independently of the
+playing chapter's marker. Reveal the playing chapter when present, otherwise
+the viewed chapter, expanding its ancestors when focus changes. Offline
+unavailable rows are dimmed, not removed.
