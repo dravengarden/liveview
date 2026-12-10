@@ -11,36 +11,64 @@ export default defineSpecConfig({
         "Cargo.toml",
         "Cargo.lock",
       ],
-      specs: [],
-      requireSpec: false,
+      specs: [
+        "specs/architecture/server-storage.md",
+        "specs/domains/publication.md",
+        "specs/domains/content-checking.md",
+        "specs/domains/library-organization.md",
+        "specs/domains/speech-narration.md",
+        "specs/domains/interactive-view.md",
+      ],
+      requireSpec: true,
     },
     web: {
       paths: [
         "web/**",
       ],
-      specs: [],
-      requireSpec: false,
+      specs: [
+        "specs/architecture/content-replica.md",
+        "specs/architecture/app-updates.md",
+        "specs/domains/cache-retention.md",
+        "specs/domains/playback.md",
+        "specs/domains/connectivity.md",
+        "specs/domains/interactive-view.md",
+        "specs/ui/reader-navigation.md",
+        "specs/ui/library-discovery.md",
+        "specs/ui/material-motion.md",
+        "specs/ui/playback-surfaces.md",
+        "specs/ui/download-status.md",
+      ],
+      requireSpec: true,
     },
     native: {
       paths: [
         "app/**",
       ],
-      specs: [],
-      requireSpec: false,
+      specs: [
+        "specs/architecture/native-host.md",
+        "specs/architecture/app-updates.md",
+        "specs/domains/playback.md",
+      ],
+      requireSpec: true,
     },
     plugins: {
       paths: [
         "plugins/**",
       ],
-      specs: [],
-      requireSpec: false,
+      specs: [
+        "specs/ui/product-website.md",
+      ],
+      requireSpec: true,
     },
     website: {
       paths: [
         "website/**",
       ],
-      specs: [],
-      requireSpec: false,
+      specs: [
+        "specs/ui/product-website.md",
+        "specs/ui/material-motion.md",
+      ],
+      requireSpec: true,
     },
     tooling: {
       paths: [
@@ -53,15 +81,20 @@ export default defineSpecConfig({
         "deny.toml",
         "deny-native.toml",
       ],
-      specs: [],
+      specs: [
+        "specs/ui/product-website.md",
+      ],
       requireSpec: false,
     },
     examples: {
       paths: [
         "examples/**",
       ],
-      specs: [],
-      requireSpec: false,
+      specs: [
+        "specs/domains/content-checking.md",
+        "specs/ui/product-website.md",
+      ],
+      requireSpec: true,
     },
     documentation: {
       paths: [
@@ -75,7 +108,9 @@ export default defineSpecConfig({
         "SECURITY.md",
         "LICENSE",
       ],
-      specs: [],
+      specs: [
+        "specs/architecture/server-storage.md",
+      ],
       requireSpec: false,
     },
     workspace: {
@@ -85,7 +120,9 @@ export default defineSpecConfig({
         ".dockerignore",
         ".gitignore",
       ],
-      specs: [],
+      specs: [
+        "specs/ui/product-website.md",
+      ],
       requireSpec: false,
     },
   },

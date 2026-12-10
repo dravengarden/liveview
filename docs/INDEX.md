@@ -12,7 +12,9 @@ material, operational guidance, research evidence, and historical notes.
 
 ## Reading order
 
-- [Living Specs](../specs/README.md) — contract navigation and migration status.
+- [Living Specs](../specs/README.md) — canonical normative contracts and
+  architectural decision records (ADRs). Where historical design or plan
+  documents differ, the Living Specs and ADRs are authoritative.
 
 - [`core-requirements.md`](core-requirements.md) — Core Requirements
 
