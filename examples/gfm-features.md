@@ -75,7 +75,7 @@ Here's a statement that needs a citation[^note1], and another one[^note2].
 
 Each heading gets an auto-generated `id` attribute for deep linking.
 
-### This Is A Test Heading {#custom-id}
+### This Is A Test Heading
 
 Link to it: [jump to heading](#this-is-a-test-heading)
 
