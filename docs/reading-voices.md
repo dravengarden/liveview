@@ -1,3 +1,8 @@
+---
+type: reference
+description: Speech policy inheritance, synthesis, and audio preparation.
+---
+
 # Reading voices
 
 Speech settings for read-aloud and audiobook renditions: inheritance, manifest

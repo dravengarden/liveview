@@ -1,3 +1,8 @@
+---
+type: design
+description: Narration sidecars, content identity, synthesis, and highlight anchoring design.
+---
+
 # Design: content-addressed read-aloud narration (skill-generated, liveview-consumed)
 
 Status: **proposed** (design — implementation in progress; liveview-side LLM call

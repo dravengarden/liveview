@@ -61,8 +61,12 @@ fmt:
   cargo fmt --manifest-path app/src-tauri/Cargo.toml
   nixfmt flake.nix
 
+# Validate Living Specs and the documentation graph.
+spec-check:
+  vasco check --strict --require-specs --allow-warning=STALE_CHANGE
+
 # Run formatting, linting, and type checks.
-check: shell website-check
+check: shell website-check spec-check
   cargo fmt --check
   cargo clippy --locked --all-targets -- -D warnings
   cargo fmt --manifest-path app/src-tauri/Cargo.toml --check

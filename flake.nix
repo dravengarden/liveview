@@ -16,6 +16,10 @@
     url = "github:oxalica/rust-overlay";
     inputs.nixpkgs.follows = "nixpkgs";
   };
+  inputs.vasco = {
+    url = "github:dravengarden/vasco/4ca51a5a41519b153caed73236c70642539f5cd3";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
   inputs.crane.url = "github:ipetkov/crane";
 
   outputs =
@@ -24,6 +28,7 @@
       nixpkgs,
       rust-overlay,
       crane,
+      vasco,
     }:
     let
       system = "x86_64-linux";
@@ -273,6 +278,7 @@
           pkgs.cargo-machete
           pkgs.rust-analyzer
           pkgs.just
+          vasco.packages.${system}.default
           pkgs.jq
           pkgs.nixfmt
           bun

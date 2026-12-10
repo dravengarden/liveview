@@ -12,6 +12,8 @@ material, operational guidance, research evidence, and historical notes.
 
 ## Reading order
 
+- [Living Specs](../specs/README.md) — contract navigation and migration status.
+
 - [`core-requirements.md`](core-requirements.md) — Core Requirements
 
 ## Documents

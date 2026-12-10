@@ -1,3 +1,8 @@
+---
+type: reference
+description: Revision-checked directory organization commands and plan format.
+---
+
 # User directory CLI
 
 Use the same server as the reader. Set `LIVEVIEW_SERVER` to its HTTP(S) origin;

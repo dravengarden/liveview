@@ -1,3 +1,8 @@
+---
+type: design
+description: Design history of incremental delivery, asynchronous audio, and offline readiness.
+---
+
 # Design: incremental book pipeline, async audio, offline prefetch, status UX
 
 Status: **proposed** (design only — no code yet). Tracks task #7.

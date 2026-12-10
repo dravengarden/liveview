@@ -1,3 +1,8 @@
+---
+type: design
+description: Historical phased reader and server structural refactor plan.
+---
+
 # Structural refactor plan
 
 Status: proposal (2026-11-05), revised after the Astra Max design review

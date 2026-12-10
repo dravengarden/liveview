@@ -1,3 +1,8 @@
+---
+type: design
+description: Visual identity, materials, motion, and responsive behavior.
+---
+
 # LiveView design system
 
 LiveView is an editorial product with live state, not a glass dashboard. Its

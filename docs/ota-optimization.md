@@ -1,3 +1,8 @@
+---
+type: design
+description: Content-addressed web bundle update design and retention policy.
+---
+
 # Web OTA optimization — design spec
 
 Status: **design**. OTA *policy* is TypeScript (`web/src/otaUpdater.ts`); overlay

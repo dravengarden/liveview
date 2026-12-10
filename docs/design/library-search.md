@@ -1,3 +1,8 @@
+---
+type: design
+description: Search matching, ranking, highlighting, and input behavior.
+---
+
 # Library search
 
 Status: implemented in `web/src/librarySearch.ts`.

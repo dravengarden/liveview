@@ -1,3 +1,8 @@
+---
+type: design
+description: Historical phases of the offline-first refactor.
+---
+
 # Offline-first refactor — phased plan
 
 Companion to [offline-first.md](offline-first.md) (the design). Sequenced so the

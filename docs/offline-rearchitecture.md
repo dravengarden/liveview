@@ -1,3 +1,8 @@
+---
+type: design
+description: Historical native offline architecture and storage migration design.
+---
+
 # Offline re-architecture: iOS-native (no Service Worker) + SQLite-backed store
 
 > **Status (storage ownership superseded).** This document is historical

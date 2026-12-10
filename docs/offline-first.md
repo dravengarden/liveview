@@ -1,3 +1,8 @@
+---
+type: design
+description: Offline reader architecture, replica policy, and availability goals.
+---
+
 # Offline-first reader architecture (design)
 
 Status: design (task #1). The **#1 hard requirement**: after going offline the app

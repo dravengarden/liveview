@@ -1,3 +1,8 @@
+---
+type: design
+description: Thin native host, IndexedDB replica, and TypeScript OTA architecture decision history.
+---
+
 # LiveView thin-native + IndexedDB storage + TypeScript OTA reload
 
 | Field | Value |
@@ -257,7 +262,7 @@ Widget artwork: **http(s) only**, fetched by Swift `Data(contentsOf:)` on a util
 
 **F. Media playback cache** (generic primitive **with a bounded queue**; **not** "the store")
 
-AVPlayer plays `file://` URLs under Application Support (`NativeAudioController.fileURL` uses `<hash>.caf` so `AVURLAsset` can infer the container; `resolveFile` already migrates legacy extension-less blobs in place). It cannot play an IndexedDB `ArrayBuffer` or a WKWebView `blob:` URL.
+AVPlayer plays `file:` URLs under Application Support (`NativeAudioController.fileURL` uses `<hash>.caf` so `AVURLAsset` can infer the container; `resolveFile` already migrates legacy extension-less blobs in place). It cannot play an IndexedDB `ArrayBuffer` or a WKWebView `blob:` URL.
 
 The JS bridge **must not** carry audio bytes (`docs/core-requirements.md`: constant-size messages; a 10–40 MB chapter through `postMessage` would stall the reader). Therefore native downloads from a URL — but **without** a Merkle plan, pin set, cap, or stats index.
 
@@ -435,7 +440,7 @@ export const REPLICA_VERSION = 2;
 | Kind | Bytes live in | Why |
 |---|---|---|
 | `text`, `units`, `spoken`, `marks`, JSON-class | IDB `blobs.data` | Tens of MB; compress with `CompressionStream('gzip')` only if measured. |
-| `cover`, `backdrop`, `card-backdrop`, `asset` | IDB `blobs.data` for **compact card-backdrops** (required shelf decode path). Full-size `cover` / `backdrop` / large `asset` images: persist in IDB when quota allows; **if PR 2 `estimate()` is tight, do not persist those bodies** (lazy/network + existing remote-URL first-paint placeholder). | Images are DAG resources; the reader serves them as `blob:` URLs from IDB `get`. Native **never serves reader content** (§2.1 F). `cacheFromUrl` writes `<hash>.caf` for AVPlayer — images are not CAF, WKWebView will not load `file://`, and bridging bytes is forbidden. Do **not** fall back to 1600×900 heroes on the shelf (`recoverCardBackdropImage`). A later generic `filecache` + scheme GET would be a **new** host primitive, out of this series. |
+| `cover`, `backdrop`, `card-backdrop`, `asset` | IDB `blobs.data` for **compact card-backdrops** (required shelf decode path). Full-size `cover` / `backdrop` / large `asset` images: persist in IDB when quota allows; **if PR 2 `estimate()` is tight, do not persist those bodies** (lazy/network + existing remote-URL first-paint placeholder). | Images are DAG resources; the reader serves them as `blob:` URLs from IDB `get`. Native **never serves reader content** (§2.1 F). `cacheFromUrl` writes `<hash>.caf` for AVPlayer — images are not CAF, WKWebView will not load `file:`, and bridging bytes is forbidden. Do **not** fall back to 1600×900 heroes on the shelf (`recoverCardBackdropImage`). A later generic `filecache` + scheme GET would be a **new** host primitive, out of this series. |
 | `audio` | **Native mediaCache file**; IDB row is metadata only (`data` absent, `present` from `cacheProgress`) | Default cap is **20 GB** (`OfflineSection` `MAX_KEY`, presets 2–50 GB). iOS WKWebView IndexedDB quota is typically hundreds of MB, not tens of GB. |
 
 This is a **Key Decision**, not a sneaky native store: IDB is the source of truth for *whether* a hash is part of the replica, its pin/LRU/`present`, and Downloads aggregates. Native holds opaque decode files whose names are those hashes.
@@ -840,7 +845,7 @@ No PostgreSQL / rustfs changes. Client-only:
 
 **Pros:** File-like API; potentially better large-write performance than IDB.
 
-**Cons:** AVPlayer still cannot play OPFS files (no `file://` handle). iOS WKWebView OPFS support is uneven compared to Safari. We would still need the native mediaCache. OPFS plus IDB plus mediaCache is three stores.
+**Cons:** AVPlayer still cannot play OPFS files (no `file:` handle). iOS WKWebView OPFS support is uneven compared to Safari. We would still need the native mediaCache. OPFS plus IDB plus mediaCache is three stores.
 
 **Verdict:** Do not take as the source of truth. Reconsider later *inside the worker* if IDB put performance fails the frame gate for image/text — a backend swap behind `blobs.ts`, not an architecture change.
 
@@ -948,7 +953,7 @@ Closed in this revision (rev 3): widget artwork stays http(s); APM stays shell-o
 
 2. **Native is a generic host, protocol v1, no LiveView store verbs.** Remaining capabilities: AVPlayer transport, mediaCache-from-URL **with a bounded queue**, appshell overlay **fetched from baked origins**, network-class, haptics, opener, nav snapshots, widget snapshot, baked origins, app version. Protocol tests reject `pin` / `reconcile` / `audioStats`. *Rationale:* WKWebView/PWA cannot provide these; a stable API lets TS ship without SideStore.
 
-3. **Audio *bodies* stay on disk as a media playback cache, not as a store.** IDB holds audio metadata with `present` flipped only on `cacheProgress`. Swift `.default` URLSession pool (6 in flight) writes `<hash>.caf`; AVPlayer plays `file://`. TS decides what to fetch/delete and persists the worklist. No DAG in Swift. No bytes on the JS bridge. *Rationale:* lock-screen requirement (WebKit #198277 / #204261); IDB quota cannot hold the 20 GB default audio cap; core-requirements forbid corpus-sized bridge payloads **and** unbounded native tasks.
+3. **Audio *bodies* stay on disk as a media playback cache, not as a store.** IDB holds audio metadata with `present` flipped only on `cacheProgress`. Swift `.default` URLSession pool (6 in flight) writes `<hash>.caf`; AVPlayer plays `file:`. TS decides what to fetch/delete and persists the worklist. No DAG in Swift. No bytes on the JS bridge. *Rationale:* lock-screen requirement (WebKit #198277 / #204261); IDB quota cannot hold the 20 GB default audio cap; core-requirements forbid corpus-sized bridge payloads **and** unbounded native tasks.
 
 4. **App-shell overlay stays native as a dumb file map; OTA *policy* moves to TypeScript; overlay *bytes* are native-fetched path-only.** `AppVersion` → TS ETag/diff → `putFromUrl?p=` (native `send_remote("/app-dist/"+path)` vs baked origins; hashed → `web/files/` skip-if-exists; `index.html&v=` always → `roots/<ver>/`) → `activate?v=` writes `roots/<ver>/manifest.json`, refuses incomplete sets, flips `current` last, GCs last 3 → `otaReloadUrl`. Embedded dist is the offline/first-install fallback. Debug builds: native `web_get` returns None even if `web/current` exists. *Rationale:* matches live `web_ota_check`; WKWebView cannot boot from IDB; SW-in-native remains rejected; JS-supplied URL or PUT body would be an XSS / origin-desync bug; Cowboy UX without SideStore.
 
@@ -980,7 +985,7 @@ Closed in this revision (rev 3): widget artwork stays http(s); APM stays shell-o
 
 18. **Native binary changes in this series are one SideStore IPA** (queue + overlay fetch + delete plugin), after the IDB replica has been on device with the flag on. Overlay cutover is not parallelized with replica fill. *Rationale:* user goal is SideStore only when native changes; three IPAs would violate that.
 
-19. **Full-size cover/backdrop bodies never go through `cacheFromUrl`.** Compact `card-backdrop` stays in IDB (shelf decode path). If custom-scheme IDB quota cannot hold heroes, do not persist those bodies — lazy/network + existing remote first-paint. A generic image filecache + scheme GET is a new primitive, out of this series. *Rationale:* `cacheFromUrl` writes `<hash>.caf` for AVPlayer; native does not serve reader content; blob/file:// cannot feed `<img>` from that cache.
+19. **Full-size cover/backdrop bodies never go through `cacheFromUrl`.** Compact `card-backdrop` stays in IDB (shelf decode path). If custom-scheme IDB quota cannot hold heroes, do not persist those bodies — lazy/network + existing remote first-paint. A generic image filecache + scheme GET is a new primitive, out of this series. *Rationale:* `cacheFromUrl` writes `<hash>.caf` for AVPlayer; native does not serve reader content; blob/file URLs cannot feed `<img>` from that cache.
 
 ---
 

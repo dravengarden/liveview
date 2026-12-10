@@ -1,3 +1,8 @@
+---
+type: reference
+description: Authoring syntax and patterns for interactive documents.
+---
+
 # Interactive View — authoring reference
 
 The **shipped** guide for writing interactive components in a book. (The sibling

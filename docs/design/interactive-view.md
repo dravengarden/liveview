@@ -1,3 +1,8 @@
+---
+type: design
+description: Interactive document model, validation, rendering, and delivery design.
+---
+
 # Design: Interactive View — sound, mobile-first interactive charts & widgets
 
 Status: **SHIPPED.** This file is the original design *rationale*; some of it is

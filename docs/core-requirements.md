@@ -1,3 +1,8 @@
+---
+type: requirements
+description: Product invariants for responsiveness, offline integrity, lifecycle, portability, and discovery.
+---
+
 # LiveView core requirements
 
 These requirements define product invariants. A feature is incomplete when it

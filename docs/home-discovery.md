@@ -1,3 +1,8 @@
+---
+type: reference
+description: Directory browsing, organization, search, and responsive library navigation.
+---
+
 # Directory browsing and discovery
 
 The library answers three questions: where is the content, what is in this

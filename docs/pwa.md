@@ -1,3 +1,8 @@
+---
+type: reference
+description: Installation, downloads, offline behavior, and browser lifecycle limits.
+---
+
 # LiveView PWA
 
 LiveView's web build is an installable reader. It shares the React UI, content

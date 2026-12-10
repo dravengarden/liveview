@@ -47,6 +47,13 @@ bytes from a configured LiveView server. Do not reintroduce `lv-sync/` or
   environment-specific operational instructions.
 - Keep generated build output out of Git.
 
+## Living Specs
+
+- Start at [specs/README.md](specs/README.md) for contract ownership and migration status.
+- Run `just spec-check` as part of the verification gate.
+- Evolve Living Specs and decision records instead of adding dated plan or design
+  documents under `docs/`; preserve historical evidence and operational guidance.
+
 ## Content and UI behavior
 
 - Treat [docs/core-requirements.md](docs/core-requirements.md) as a product gate.
@@ -72,7 +79,7 @@ bytes from a configured LiveView server. Do not reintroduce `lv-sync/` or
 - Keep remote-origin selection aligned between `web/src/apiBase.ts` and
   the native host's baked `LIVEVIEW_REMOTE_ORIGINS`. Simulator and device
   builds must not rely on `http://127.0.0.1:4160` — that address is the
-  guest/host loopback, not hawk. The server always CORS-allows
+  local guest/host loopback, not the build or deployment host. The server always CORS-allows
   `lvsync://localhost` so TypeScript `fetch` of `/api` works from WKWebView.
 - Treat manifest `tags` as author-owned, lowercase search keywords. Keep them
   precise and portable. A `facet.value` tag opts into a dynamically derived
