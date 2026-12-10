@@ -1,0 +1,94 @@
+---
+type: living
+status: current
+description: Server delivery, persistence, preview, and HTTP request policy.
+---
+# Server and storage
+
+### req-sv0001: Deployed storage boundary
+
+The deployed Axum server MUST load its catalog from PostgreSQL and serve binary
+assets from S3-compatible object storage. Startup requires database and object
+store configuration and successful schema migration and bucket initialization;
+it does not fall back to a local book directory. PostgreSQL holds book, rendition,
+edition, chapter, asset, reading-state and job metadata; textual chapter rows
+hold source and rendered content. See `src/bootstrap.rs` and
+`src/store/schema.sql`.
+
+### req-sv0002: Content-addressed bytes
+
+Shared blob writes MUST register an asset by BLAKE3 hash, MIME type and byte
+size before uploading the bytes under that hash. Registration refreshes the
+GC grace window. Artwork routes serve stored bytes rather than a URL-derived
+identity; absent artwork returns 404.
+
+- Verified-by: `test:src/http/tests.rs::artwork_routes_serve_stored_bytes_and_404_when_absent`
+
+### req-sv0003: Preview delivery
+
+`liveview preview` MUST use the same HTTP router over filesystem content and
+blob adapters, without requiring PostgreSQL or an object store. Preview renders
+local source on demand. Request paths must remain within the book; absolute
+components and traversal are rejected.
+
+- Verified-by: `test:src/http/tests.rs::request_paths_reject_traversal_and_absolute_components`
+- Verified-by: `test:src/http/tests.rs::preview_cannot_read_files_outside_the_book`
+
+### req-sv0004: Native and configured HTTP origins
+
+CORS MUST allow `lvsync://localhost` and the compatibility origin
+`tauri://localhost`. Additional origins come from an explicit allowlist;
+wildcards are refused. Apply the policy to both API and static/OTA routes;
+conditional requests may use If-None-Match. Preflights are cacheable for up to
+one hour.
+
+- Verified-by: `test:src/http/policy_tests.rs::http_policy_defaults_to_native_shell_origins_without_authentication`
+- Verified-by: `test:src/http/policy_tests.rs::http_policy_accepts_exact_origins_and_rejects_wildcards`
+- Verified-by: `test:src/http/policy_tests.rs::cors_returns_only_an_explicit_allowed_origin`
+- Verified-by: `test:src/http/policy_tests.rs::cors_allows_lvsync_localhost_and_if_none_match`
+
+### req-sv0005: Optional request authentication
+
+When configured, the access token MUST protect API and WebSocket routes with
+an exact Bearer credential check. Token-file configuration takes precedence
+over the direct token. This is optional defense in depth for trusted proxy
+deployments, not a per-user authorization model. APM ingestion has its own
+credential policy.
+
+- Verified-by: `test:src/http/policy_tests.rs::access_token_protects_api_routes`
+- Verified-by: `test:src/http/policy_tests.rs::secret_eq_requires_the_exact_secret`
+- Verified-by: `test:src/http/tests.rs::apm_ingest_works_behind_the_access_token_proxy`
+
+### req-sv0006: Byte transport
+
+Blob and media delivery MUST preserve byte-range semantics and length.
+Only eligible textual API responses are compressed; partial responses must
+not be compressed.
+
+- Verified-by: `test:src/http/tests.rs::blob_keeps_length_and_ranges_when_client_accepts_gzip`
+- Verified-by: `test:src/http/tests.rs::blob_range_requests_read_only_the_range`
+- Verified-by: `test:src/http/tests.rs::only_textual_api_bodies_are_compressible`
+- Verified-by: `test:src/server/bytes.rs::in_memory_ranges_follow_rfc_9110`
+
+### req-sv0007: Store error semantics
+
+Content-store failures MUST surface as service-unavailable responses rather
+than masquerading as missing content or a successful empty catalog.
+
+- Verified-by: `test:src/http/tests.rs::store_errors_surface_as_service_unavailable`
+
+### req-sv0008: Reader distribution
+
+Embedded builds MUST serve the reader and native app bundle, exposing the
+entry bundle filename as the version identifier. The OTA manifest supports
+conditional requests; embedded assets under the hashed assets directory
+are immutable, while entry HTML and the service worker revalidate.
+
+- Verified-by: `test:src/http/policy_tests.rs::entry_bundle_accepts_flat_native_and_nested_pwa_paths`
+
+### req-sv0009: Catalog refresh
+
+After sync, the PostgreSQL reload notification triggers catalog replacement
+and a WebSocket tree update. Because notifications are not durable, the
+listener MUST reload after reconnecting as well as on receipt. Failed reloads
+must not replace the last successfully loaded catalog.
