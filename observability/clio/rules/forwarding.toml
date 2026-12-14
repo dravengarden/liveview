@@ -1,0 +1,30 @@
+machine = "synthetic"
+[storage]
+data_dir = "."
+
+[compute.limits]
+profile = "constrained"
+max_wall_ms = 5000
+
+[[compute.rules]]
+version = 1
+id = "liveview-forwarding"
+input = "log"
+service = "liveview"
+step_ms = 10000
+lateness_ms = 0
+max_groups = 1
+select = "scope == 'liveview.server'"
+when = "recent_failures >= 2"
+clear_when = "recent_failures == 0"
+actions = []
+
+[compute.rules.fields]
+scope = { attr = "attributes.scope.name", type = "string" }
+body = { attr = "msg", type = "string" }
+
+[compute.rules.windows]
+recent = { width_ms = 10000 }
+
+[compute.rules.reduce]
+failures = { op = "count_if", expr = "body == 'apm.victorialogs.failed' || body == 'apm.victorialogs.rejected'" }

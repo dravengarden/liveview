@@ -340,6 +340,9 @@ opted in at build time with `VITE_APM_ENABLED=true`.
 
 ### OTLP observability
 
+See the [Clio operator guide](observability/clio/README.md) for offline checks,
+bounded diagnostics and VictoriaLogs retirement guidance.
+
 The server can export structured logs and client APM records to an OTLP/HTTP
 JSON collector such as Clio v0.3.0. Export is off until you configure an
 endpoint. To use a local collector listening on port 4318, set these variables

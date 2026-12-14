@@ -1,0 +1,19 @@
+version = 1
+profile = "cel-v1"
+max_groups = 1
+select = "svc == 'liveview' && (scope == 'liveview.server' || scope == 'liveview.apm.client')"
+
+[fields]
+svc = { attr = "service", type = "string" }
+scope = { attr = "attributes.scope.name", type = "string" }
+severity = { attr = "level", type = "string" }
+kind = { attr = "attributes.event_type", type = "string", missing = "default", default = "" }
+body = { attr = "msg", type = "string" }
+
+[reduce]
+records = { op = "count" }
+server_errors = { op = "count_if", expr = "scope == 'liveview.server' && severity == 'error'" }
+forward_failures = { op = "count_if", expr = "scope == 'liveview.server' && (body == 'apm.victorialogs.failed' || body == 'apm.victorialogs.rejected')" }
+client_events = { op = "count_if", expr = "scope == 'liveview.apm.client'" }
+client_errors = { op = "count_if", expr = "scope == 'liveview.apm.client' && kind == 'error'" }
+audio_waits = { op = "count_if", expr = "scope == 'liveview.apm.client' && kind == 'audio_waiting'" }

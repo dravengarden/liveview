@@ -1,0 +1,20 @@
+version = 1
+profile = "cel-v1"
+max_groups = 1
+select = "svc == 'liveview' && scope == 'liveview.server'"
+
+[fields]
+svc = { attr = "service", type = "string" }
+scope = { attr = "attributes.scope.name", type = "string" }
+body = { attr = "msg", type = "string" }
+
+[track]
+pattern = "consecutive"
+key = "svc"
+max_keys = 1
+ttl_ms = 10000
+start = "body == 'apm.victorialogs.failed' || body == 'apm.victorialogs.rejected'"
+count = 2
+
+[reduce]
+pairs = { op = "count" }

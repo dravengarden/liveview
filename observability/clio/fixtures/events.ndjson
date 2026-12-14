@@ -1,0 +1,10 @@
+{"clio_def":"res","id":1,"resource":{"attributes":{"service.name":"liveview"}},"scope":{"name":"liveview.server"}}
+{"time_unix_nano":1735689601000000000,"received_unix_nano":1735689601000000000,"severity_number":9,"severity_text":"INFO","body":"server.listening","attributes":{"log.target":"liveview::http"},"res":1}
+{"time_unix_nano":1735689611000000000,"received_unix_nano":1735689611000000000,"severity_number":13,"severity_text":"WARN","body":"apm.victorialogs.failed","attributes":{"log.target":"liveview::http::apm"},"res":1}
+{"clio_def":"res","id":2,"resource":{"attributes":{"service.name":"liveview"}},"scope":{"name":"liveview.apm.client"}}
+{"time_unix_nano":1735689612000000000,"received_unix_nano":1735689612000000000,"severity_number":9,"severity_text":"INFO","body":"audio_waiting","attributes":{"event_type":"audio_waiting"},"res":2}
+{"time_unix_nano":1735689613000000000,"received_unix_nano":1735689613000000000,"severity_number":13,"severity_text":"WARN","body":"apm.victorialogs.rejected","attributes":{"log.target":"liveview::http::apm"},"res":1}
+{"time_unix_nano":1735689614000000000,"received_unix_nano":1735689614000000000,"severity_number":9,"severity_text":"INFO","body":"error","attributes":{"event_type":"error"},"res":2}
+{"time_unix_nano":1735689615000000000,"received_unix_nano":1735689615000000000,"severity_number":17,"severity_text":"ERROR","body":"content_store.unavailable","attributes":{"log.target":"liveview::http"},"res":1}
+{"time_unix_nano":1735689622000000000,"received_unix_nano":1735689622000000000,"severity_number":9,"severity_text":"INFO","body":"audio_play","attributes":{"event_type":"audio_play"},"res":2}
+{"time_unix_nano":1735689623000000000,"received_unix_nano":1735689623000000000,"severity_number":9,"severity_text":"INFO","body":"server.listening","attributes":{"log.target":"liveview::http"},"res":1}
