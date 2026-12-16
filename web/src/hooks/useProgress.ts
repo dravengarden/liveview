@@ -28,7 +28,7 @@ export interface UseProgress {
 
 /**
  * Reading-progress client. Each open doc's scroll ratio is a `mirroredStore`
- * (state-based tier) over `/api/progress`, lazily created per path (like cowboy's
+ * (state-based tier) over `/api/progress`, lazily created per path (like Matrix's
  * per-session qClient) — debounced server push (800ms), remote-wins reconcile.
  *
  * The synchronous read side (`savedScroll`) is served from a ref cache (no

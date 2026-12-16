@@ -199,7 +199,7 @@ pub(crate) mod embedded_assets {
 /// (`assets/index-<hash>.js`): it changes iff the shipped UI changes, so a tab
 /// can compare it against the one it loaded with and, on a mismatch, surface the
 /// blue "new version" banner that force-reloads on confirm. No hashing of our
-/// own — the bundle name already IS a content hash. Mirrors cowboy's `/version`.
+/// own — the bundle name already IS a content hash. Mirrors Matrix's `/version`.
 pub(crate) async fn version() -> Response {
     match index_html_source().as_deref().and_then(entry_bundle) {
         Some(v) => Json(serde_json::json!({ "version": v })).into_response(),

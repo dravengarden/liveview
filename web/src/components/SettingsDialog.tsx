@@ -60,12 +60,12 @@ const BUILD_ID = ((): string => {
 
 // Discrete presets for the reading-layout dropdowns — a slider was fiddly on
 // touch and a number field would pop the keyboard; a small set taps cleanly.
-// Values mirror cowboy's latest (margin = its reading padding) so the two apps'
+// Values mirror Matrix's latest (margin = its reading padding) so the two apps'
 // reading controls line up.
 const MARGIN_PRESETS = [8, 12, 16, 20, 24, 32, 48];
 const LINE_HEIGHT_PRESETS = [1.3, 1.4, 1.5, 1.6, 1.8, 2.0];
 // App-wide font-size multipliers (1 = unchanged), shown as percentages — the
-// exact set cowboy offers.
+// exact set Matrix offers.
 const FONT_SCALE_PRESETS = [
   0.55,
   0.6,
@@ -90,7 +90,7 @@ function nearest(value: number, presets: number[]): number {
 }
 
 /** Shared card chrome for the font picker (collapsed summary + expanded rows),
- *  matching the cowboy settings idiom: a 2px ring that turns accent when active. */
+ *  matching the Matrix settings idiom: a 2px ring that turns accent when active. */
 const fontCardSx = (active: boolean): SxProps<MuiTheme> => ({
   cursor: "pointer",
   borderRadius: 1,
@@ -147,7 +147,7 @@ function getThemeColors(themeValue: Theme): ThemeColors {
 }
 
 /** A settings row: a label + one-line description on the left, a compact control
- *  on the right (the cowboy settings pattern — taps cleanly, self-documents). */
+ *  on the right (the Matrix settings pattern — taps cleanly, self-documents). */
 function Row(
   { label, desc, control }: {
     label: string;
@@ -190,12 +190,12 @@ export function SettingsButton({
   // The font picker is collapsed by default — its 7 preview cards would
   // otherwise dominate the sheet. Collapsed shows just the current face,
   // previewed in itself; expanding drops the full list, and picking a face
-  // re-collapses (cowboy's pattern).
+  // re-collapses (Matrix's pattern).
   const [fontOpen, setFontOpen] = useState(false);
   const selectedFont = FONT_PRESETS.find((p) => p.id === fontId) ??
     FONT_PRESETS[0];
 
-  // Two segments (cowboy SegmentedPill): all the Settings in one scroll + a
+  // Two segments (Matrix SegmentedPill): all the Settings in one scroll + a
   // Both hosts share the replica's download accounting and storage policy.
   const hasDownloads = offlineDownloadsAvailable();
   const [seg, setSeg] = useState<"settings" | "downloads">("settings");

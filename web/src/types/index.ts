@@ -234,7 +234,7 @@ export interface MenuBarSettings {
   lineHeight: number;
   /** App-wide font-size multiplier (1 = unchanged). Applied as the root <html>
    *  font-size, so every rem/em surface scales together — the reading prose AND
-   *  the MUI-Typography chrome — like cowboy. Fixed-px chrome (nav/icon buttons,
+   *  the MUI-Typography chrome — like Matrix. Fixed-px chrome (nav/icon buttons,
    *  the settings gear) stays put. */
   fontScale: number;
 }
@@ -242,7 +242,7 @@ export interface MenuBarSettings {
 // Reading MARGIN range (px of left/right padding). A fixed column cap
 // (READING_COLUMN_MAX) keeps desktop line-length comfortable; the margin then
 // just adds side gutter, and on a phone it directly controls the side whitespace.
-// Band matches cowboy's reading padding (8–48px).
+// Band matches Matrix's reading padding (8–48px).
 export const CONTENT_WIDTH_MIN = 8;
 export const CONTENT_WIDTH_MAX = 48;
 export const CONTENT_WIDTH_STEP = 4;
@@ -250,7 +250,7 @@ export const CONTENT_WIDTH_DEFAULT = 16;
 /** Fixed max width of the reading column (not user-controlled). */
 export const READING_COLUMN_MAX = 900;
 
-// Reading line-height band (matches cowboy 1.3–2).
+// Reading line-height band (matches Matrix 1.3–2).
 export const LINE_HEIGHT_MIN = 1.3;
 export const LINE_HEIGHT_MAX = 2.0;
 export const LINE_HEIGHT_STEP = 0.1;
@@ -258,7 +258,7 @@ export const LINE_HEIGHT_DEFAULT = 1.8;
 
 // App-wide font-size multiplier (1 = unchanged), applied as the root <html>
 // font-size so every rem/em surface scales together — reading prose AND the
-// MUI-Typography chrome — exactly like cowboy's useGlobalFontScale. Fixed-px
+// MUI-Typography chrome — exactly like Matrix's useGlobalFontScale. Fixed-px
 // chrome (nav/icon buttons, the settings gear) stays put by design. The clamp
 // band is wider than the picker's presets so a hand-edited value is honoured
 // while garbage snaps back to the default.

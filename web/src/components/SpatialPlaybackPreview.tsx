@@ -14,7 +14,7 @@ import { Pause, PlayArrow } from "@mui/icons-material";
 
 /**
  * Stable playback entry point for the narrow workspace rail left visible by the
- * Cowboy-style Contents drawer. The full transport belongs to the translated
+ * Matrix-style Contents drawer. The full transport belongs to the translated
  * reader and is necessarily clipped to a few pixels there; this bounded control
  * belongs to the stationary drawer presentation instead.
  *

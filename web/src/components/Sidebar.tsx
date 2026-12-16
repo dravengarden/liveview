@@ -740,7 +740,7 @@ export function Sidebar({
                 borderTop: 1,
                 borderColor: (theme) =>
                   `var(--lv-nav-divider, ${theme.palette.divider})`,
-                // Cowboy's spatial rail is one continuous material. Deploy
+                // Matrix's spatial rail is one continuous material. Deploy
                 // timestamps are useful in the persistent desktop sidebar, but
                 // become a hard footer seam in the temporary mobile drawer.
                 "[data-spatial-drawer] &": { display: "none" },

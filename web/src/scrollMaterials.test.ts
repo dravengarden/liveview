@@ -282,7 +282,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   assertPresent(
     navShell,
     /const SPATIAL_PHONE_WIDTH = "min\(84%, 360px\)";[\s\S]{0,100}const SPATIAL_TABLET_WIDTH = "min\(64%, 560px\)";[\s\S]{0,14000}data-spatial-drawer[\s\S]{0,500}width: \{ xs: SPATIAL_PHONE_WIDTH, sm: SPATIAL_TABLET_WIDTH \}/,
-    "mobile Contents must use Cowboy's full-height spatial side navigation proportions",
+    "mobile Contents must use Matrix's full-height spatial side navigation proportions",
   );
   assertPresent(
     navShell,
@@ -307,12 +307,12 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   assertAbsent(
     navShell.match(/data-spatial-drawer[\s\S]{0,700}/)?.[0] ?? "",
     /borderRight/,
-    "the Cowboy-style spatial rail edge",
+    "the Matrix-style spatial rail edge",
   );
   assertPresent(
     temporaryNav,
     /if \(spatial\)[\s\S]{0,900}data-temporary-nav-actions/,
-    "mobile spatial navigation must use Cowboy-style bottom action islands instead of a header",
+    "mobile spatial navigation must use Matrix-style bottom action islands instead of a header",
   );
   assertPresent(
     temporaryNav,
@@ -327,12 +327,12 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   assertPresent(
     temporaryNav,
     /DrawerActionIsland width=\{actions \? 108 : 54\}[\s\S]{0,600}aria-label=\{labels\.closeNavigation\}[\s\S]{0,800}\{actions\}/,
-    "the trailing Cowboy-style island must group close with app navigation actions",
+    "the trailing Matrix-style island must group close with app navigation actions",
   );
   assertAbsent(
     temporaryNav,
     /backdropFilter|WebkitBackdropFilter|\bfilter:/,
-    "the fixed drawer actions must keep Cowboy geometry without live-filtering scrolling content",
+    "the fixed drawer actions must keep Matrix geometry without live-filtering scrolling content",
   );
   assertPresent(
     navShell,
@@ -427,7 +427,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   assertPresent(
     spatialDrawer,
     /predictSpatialDrawerOffset[\s\S]{0,220}pendingThresholdHaptic[\s\S]{0,100}onThreshold\?\.\(\)/,
-    "the spatial drawer must align Cowboy-style selection haptics with the painted threshold frame",
+    "the spatial drawer must align Matrix-style selection haptics with the painted threshold frame",
   );
   assertPresent(
     spatialDrawer,
@@ -442,7 +442,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   assertPresent(
     spatialDrawer,
     /surface\.style\.transform = `translate3d\(\$\{String\(offset\)\}px,0,0\)`/,
-    "the reader surface must stay on Cowboy's translation-only compositor path",
+    "the reader surface must stay on Matrix's translation-only compositor path",
   );
   assertAbsent(
     spatialDrawer,

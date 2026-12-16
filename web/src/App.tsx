@@ -174,7 +174,7 @@ export function App(): React.JSX.Element {
   const navbarAtBottom = useNavbarAtBottom();
   // App-wide font-size: scale the root <html> font-size, so every rem/em surface
   // tracks the setting — the reading prose AND the MUI-Typography chrome — like
-  // cowboy's useGlobalFontScale. Fixed-px chrome (nav/icon buttons, the settings
+  // Matrix's useGlobalFontScale. Fixed-px chrome (nav/icon buttons, the settings
   // gear) stays put; px layout (spacing, safe-area insets) is unaffected, so the
   // responsive tiers hold.
   useEffect(() => {
@@ -895,7 +895,7 @@ export function App(): React.JSX.Element {
             <NavShell
               appKey="liveview"
               breakpoint={1000}
-              // Contents is a Cowboy-style full-height side rail on touch
+              // Contents is a Matrix-style full-height side rail on touch
               // layouts. It is navigation, not a transient bottom sheet.
               mobilePresentation="sidebar"
               navTitle={t("sidebar.contents")}

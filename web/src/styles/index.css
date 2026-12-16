@@ -518,7 +518,7 @@ textarea,
   background-color: rgba(166, 79, 73, 0.24);
 }
 
-/* ========== Lavender Theme (soft light purple, cowboy palette, light) ========== */
+/* ========== Lavender Theme (soft light purple, Matrix palette, light) ========== */
 [data-theme="lavender"] .markdown-body {
   color-scheme: light;
   color: #1c1428;
@@ -587,7 +587,7 @@ textarea,
   color: #7c3aed;
 }
 
-/* ========== Plum Theme (deep purple-black, cowboy palette, dark) ========== */
+/* ========== Plum Theme (deep purple-black, Matrix palette, dark) ========== */
 [data-theme="plum"] .markdown-body {
   color-scheme: dark;
   color: #ede9fe;

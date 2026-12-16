@@ -168,7 +168,7 @@ function getThemeColors(theme: Theme): ThemeColors {
         divider: "#3a332c",
       };
     case "lavender":
-      // Soft lavender light theme (cowboy's palette): a desaturated pinkish
+      // Soft lavender light theme (Matrix's palette): a desaturated pinkish
       // violet page with a violet-600 accent — calm for long reading.
       return {
         primary: LIVEVIEW_BRAND.accent,
@@ -179,7 +179,7 @@ function getThemeColors(theme: Theme): ThemeColors {
         divider: "#e3dce8",
       };
     case "plum":
-      // Deep purple-black dark theme (cowboy's): reads as purple, not black,
+      // Deep purple-black dark theme (Matrix's): reads as purple, not black,
       // with a violet-400 accent and soft off-white text.
       return {
         primary: LIVEVIEW_BRAND.iconPagePlum,

@@ -23,7 +23,7 @@ Before the cutover, LiveView's native iOS/macOS shell owned too much: a Rust Mer
 
 This refactor **reversed storage ownership**. IndexedDB in TypeScript is the only replica of the content Merkle DAG, the only place retention/GC/stats/APM/reader-state live, and the owner of app-shell update detection and apply. Native shrinks to the capabilities WKWebView and a PWA cannot provide — AVPlayer lock-screen audio, now-playing / widgets, snapshot navigation, haptics, URL opening, network-path, a generic app-shell file overlay, and a generic media playback cache with a **bounded URLSession pool** — behind a **stable, versioned, LiveView-agnostic host API**.
 
-The product intent matches Cowboy's frontend rule: shipping a new TypeScript bundle reloads the running app automatically; SideStore / App Store reinstall is required **only** when the native binary itself changes (`web/src/_shell/native-release-update.tsx`). Native binary changes in this series are **batched into one IPA**.
+The product intent matches Matrix's frontend rule: shipping a new TypeScript bundle reloads the running app automatically; SideStore / App Store reinstall is required **only** when the native binary itself changes (`web/src/_shell/native-release-update.tsx`). Native binary changes in this series are **batched into one IPA**.
 
 Three platform constraints make a naive "everything in IndexedDB, zero native files, rename the scheme" design fail the [core requirements](../core-requirements.md):
 
@@ -109,7 +109,7 @@ Connect timeout on the live fetcher is **1.5s** plus `FORCE_OFFLINE` / `OFFLINE_
 - Downloads was slow: ~4 MB `/api/dag`, ~15k resources, ~3k audio files, and a 3388-element key list across the bridge.
 - Tauri plugin IPC from a remote origin is unreliable; a local origin + custom scheme (`lvsync://`) reaches Rust directly.
 
-Those diagnoses remain true. The mistake was collapsing **"must not use a fragile SW as the native store"** into **"native must own the content replica."** Cowboy shows the other split: the TypeScript layer owns persistence and reload; native is a thin host (Cowboy `docs/architecture/09-frontend.md`: SW `VERSION` bump → foreground update-check → auto-reload; native only for lock-screen / file picker). That analogue is fair for **PWA** (already implemented in `main.tsx`). It is not evidence for letting JS PUT overlay bytes.
+Those diagnoses remain true. The mistake was collapsing **"must not use a fragile SW as the native store"** into **"native must own the content replica."** Matrix shows the other split: the TypeScript layer owns persistence and reload; native is a thin host (Matrix `docs/architecture/09-frontend.md`: SW `VERSION` bump → foreground update-check → auto-reload; native only for lock-screen / file picker). That analogue is fair for **PWA** (already implemented in `main.tsx`). It is not evidence for letting JS PUT overlay bytes.
 
 Pain points this refactor addresses:
 
@@ -138,7 +138,7 @@ From [docs/core-requirements.md](../core-requirements.md) and `CLAUDE.md` / `AGE
 
 1. **One TypeScript content replica** in IndexedDB: manifest (live root + path→hash) + blobs keyed by content hash, covering text, units, spoken, marks, covers, backdrops, card-backdrops, assets, and **audio metadata**. Eager (native shell) and lazy (PWA) are policies in that module, not Rust vs SW.
 2. **Thin native host** with a frozen, versioned, generic API. Native does not know about Merkle, books, pins, LRU, `/api/dag`, or APM. It **may** retain a bounded generic fetch queue.
-3. **Cowboy-like TypeScript auto-reload.** `AppVersion` WS (already pushed from `src/server/ws.rs`) → TypeScript decides; native fetches allowlisted `/app-dist` URLs into the overlay; activate → versioned navigation. Native binary mismatch still uses `NativeReleaseUpdatePrompt`.
+3. **Matrix-like TypeScript auto-reload.** `AppVersion` WS (already pushed from `src/server/ws.rs`) → TypeScript decides; native fetches allowlisted `/app-dist` URLs into the overlay; activate → versioned navigation. Native binary mismatch still uses `NativeReleaseUpdatePrompt`.
 4. **O(1) Downloads.** Opening Settings → Downloads never scans IDB keys, never fetches `/api/dag`, never marshals resource arrays across the bridge. Use the IDB `agg` row plus existing `GET /api/sizes`.
 5. **Playback and scroll stay inside the core-requirements gate** while IDB writes and eager fill run.
 6. **PWA keeps working** with no native APIs. One replica implementation, two hosts.
@@ -565,14 +565,14 @@ flowchart LR
 
 `prefetch.ts` `isEagerShell()` today keys off `__TAURI_INTERNALS__`. After this, it is a **one-line** `replica.policy === "eager"` read so eager fill does not double-run (`sync.ts` + per-book prefetch).
 
-### 4. Cowboy-like TypeScript OTA
+### 4. Matrix-like TypeScript OTA
 
 #### 4.1 What already exists (keep the server half)
 
 - `GET /app-dist/manifest.json` → `{ version, files[] }` with ETag = version (`src/main.rs` `embedded_assets::app_dist_manifest`).
 - `GET /app-dist/<path>` serves the embedded app-bundle (hashed Vite filenames).
 - WS `AppVersion { version }` on connect (`src/server/ws.rs`, `src/shared.rs`). Deploy = server restart = reconnect = push.
-- PWA path: SW `VERSION` stamp + `controllerchange` reload + visibility `reg.update()` (`web/src/main.tsx`). This **is** the Cowboy analogue and stays for `IS_PWA`.
+- PWA path: SW `VERSION` stamp + `controllerchange` reload + visibility `reg.update()` (`web/src/main.tsx`). This **is** the Matrix analogue and stays for `IS_PWA`.
 - Native binary path: `NativeReleaseUpdatePrompt` comparing `plugin:app|version` to a store manifest. Stays; still the only SideStore/App Store prompt.
 
 #### 4.2 New native/TS OTA (replaces plugin `web_ota_check`)
@@ -615,9 +615,9 @@ Debug: `host-info.debugEmbedded` true → TS returns immediately **and** native 
 
 | Option | Offline cold start | TS auto-reload | Verdict |
 |---|---|---|---|
-| **(a) Website-in-a-shell** (WKWebView loads https origin; Cache API / IDB) | Depends on SW or HTTP cache. Historical fragile path (`offline-rearchitecture.md` §1, `main.tsx`). Remote origin also cannot reliably invoke Tauri plugins. | Easy, Cowboy-like | **Reject for native.** Keep for PWA. |
+| **(a) Website-in-a-shell** (WKWebView loads https origin; Cache API / IDB) | Depends on SW or HTTP cache. Historical fragile path (`offline-rearchitecture.md` §1, `main.tsx`). Remote origin also cannot reliably invoke Tauri plugins. | Easy, Matrix-like | **Reject for native.** Keep for PWA. |
 | **(b) Tiny native bootloader / overlay on `lvsync://localhost`** (recommended) | Embedded `frontendDist` always boots; overlay wins once TS has applied an update. Same origin as today. | TS policy + native `putFromUrl` + `activate` + `otaReloadUrl` | **Choose.** Minimal exception to "no native storage." |
-| **(c) SW inside native WKWebView** | Previously rejected; WKWebView offline `fetch` hangs; SW unregistration dead-ends launch. | Cowboy-like on paper | **Reject.** |
+| **(c) SW inside native WKWebView** | Previously rejected; WKWebView offline `fetch` hangs; SW unregistration dead-ends launch. | Matrix-like on paper | **Reject.** |
 | **(d) Rename scheme to `lvhost://`** | Would boot, but wipes IDB/localStorage | Same as (b) after data loss | **Reject.** See Alternative G. |
 
 Recommended boot sequence:
@@ -853,7 +853,7 @@ No PostgreSQL / rustfs changes. Client-only:
 
 **Idea:** Exactly §3.2 blob policy + §2.1 F/G host primitives (bounded queue + native overlay fetch).
 
-**Pros:** Satisfies "TS owns the replica" and "native is generic." Fits IDB quota. Fits AVPlayer. Fits core-requirements bridge rule. Fits Cowboy OTA. Keeps origin.
+**Pros:** Satisfies "TS owns the replica" and "native is generic." Fits IDB quota. Fits AVPlayer. Fits core-requirements bridge rule. Fits Matrix OTA. Keeps origin.
 
 **Cons:** Not "zero native files." Must not grow Merkle/plan/stats APIs (protocol tests).
 
@@ -867,7 +867,7 @@ No PostgreSQL / rustfs changes. Client-only:
 
 **Cons:** Native explicitly does not register SW (`BUNDLED`). SW-as-native-store was the outage class that produced `offline-rearchitecture.md`. Cache API has no O(1) aggregates (would scan). No AVPlayer integration. WKWebView offline `fetch` hang.
 
-**Verdict:** Keep SW for **PWA only**. Not the native replica. Cowboy SW auto-reload is the PWA path only.
+**Verdict:** Keep SW for **PWA only**. Not the native replica. Matrix SW auto-reload is the PWA path only.
 
 ### E. Pure IDB including audio bodies; no mediaCache
 
@@ -949,13 +949,13 @@ Closed in this revision (rev 3): widget artwork stays http(s); APM stays shell-o
 
 ## Key Decisions
 
-1. **TypeScript owns the content replica.** IndexedDB (`liveview-replica`) is the source of truth for the live Merkle root, path index, blob metadata, text/art bytes, pin/LRU/`present`, O(1) `agg`, APM outbox (shell-only), fetch/evict worklist, and eager/lazy policy. Rust `lv-sync` and `plugins/lvsync` content routes are deleted at the native cutover. *Rationale:* user request; Cowboy-like ship cadence; one implementation for PWA and app.
+1. **TypeScript owns the content replica.** IndexedDB (`liveview-replica`) is the source of truth for the live Merkle root, path index, blob metadata, text/art bytes, pin/LRU/`present`, O(1) `agg`, APM outbox (shell-only), fetch/evict worklist, and eager/lazy policy. Rust `lv-sync` and `plugins/lvsync` content routes are deleted at the native cutover. *Rationale:* user request; Matrix-like ship cadence; one implementation for PWA and app.
 
 2. **Native is a generic host, protocol v1, no LiveView store verbs.** Remaining capabilities: AVPlayer transport, mediaCache-from-URL **with a bounded queue**, appshell overlay **fetched from baked origins**, network-class, haptics, opener, nav snapshots, widget snapshot, baked origins, app version. Protocol tests reject `pin` / `reconcile` / `audioStats`. *Rationale:* WKWebView/PWA cannot provide these; a stable API lets TS ship without SideStore.
 
 3. **Audio *bodies* stay on disk as a media playback cache, not as a store.** IDB holds audio metadata with `present` flipped only on `cacheProgress`. Swift `.default` URLSession pool (6 in flight) writes `<hash>.caf`; AVPlayer plays `file:`. TS decides what to fetch/delete and persists the worklist. No DAG in Swift. No bytes on the JS bridge. *Rationale:* lock-screen requirement (WebKit #198277 / #204261); IDB quota cannot hold the 20 GB default audio cap; core-requirements forbid corpus-sized bridge payloads **and** unbounded native tasks.
 
-4. **App-shell overlay stays native as a dumb file map; OTA *policy* moves to TypeScript; overlay *bytes* are native-fetched path-only.** `AppVersion` → TS ETag/diff → `putFromUrl?p=` (native `send_remote("/app-dist/"+path)` vs baked origins; hashed → `web/files/` skip-if-exists; `index.html&v=` always → `roots/<ver>/`) → `activate?v=` writes `roots/<ver>/manifest.json`, refuses incomplete sets, flips `current` last, GCs last 3 → `otaReloadUrl`. Embedded dist is the offline/first-install fallback. Debug builds: native `web_get` returns None even if `web/current` exists. *Rationale:* matches live `web_ota_check`; WKWebView cannot boot from IDB; SW-in-native remains rejected; JS-supplied URL or PUT body would be an XSS / origin-desync bug; Cowboy UX without SideStore.
+4. **App-shell overlay stays native as a dumb file map; OTA *policy* moves to TypeScript; overlay *bytes* are native-fetched path-only.** `AppVersion` → TS ETag/diff → `putFromUrl?p=` (native `send_remote("/app-dist/"+path)` vs baked origins; hashed → `web/files/` skip-if-exists; `index.html&v=` always → `roots/<ver>/`) → `activate?v=` writes `roots/<ver>/manifest.json`, refuses incomplete sets, flips `current` last, GCs last 3 → `otaReloadUrl`. Embedded dist is the offline/first-install fallback. Debug builds: native `web_get` returns None even if `web/current` exists. *Rationale:* matches live `web_ota_check`; WKWebView cannot boot from IDB; SW-in-native remains rejected; JS-supplied URL or PUT body would be an XSS / origin-desync bug; Matrix UX without SideStore.
 
 5. **Do not register a Service Worker in the native shell.** SW remains PWA-only. *Rationale:* historical offline-launch failures; `BUNDLED` already skips registration.
 
@@ -997,7 +997,7 @@ Closed in this revision (rev 3): widget artwork stays http(s); APM stays shell-o
 - [docs/offline-rearchitecture.md](../offline-rearchitecture.md) — why SW-on-iOS was rejected; why O(1) stats exist (historical for storage ownership; native `agg` never shipped)
 - [docs/ota-optimization.md](../ota-optimization.md) — content-addressed app-root (policy moves to TS; fetch stays native-allowlisted)
 - [docs/design/incremental-offline-pipeline.md](incremental-offline-pipeline.md)
-- Cowboy `docs/architecture/09-frontend.md` — VERSION bump → auto-reload; thin native (**PWA analogue**, not JS overlay PUT)
+- Matrix `docs/architecture/09-frontend.md` — VERSION bump → auto-reload; thin native (**PWA analogue**, not JS overlay PUT)
 - `lv-sync/src/lib.rs`, `lv-sync/src/sqlite.rs`, `lv-sync/src/retention.rs` (deleted; unused in production before the cutover)
 - `plugins/lvsync/src/lib.rs` — deleted; pre-cutover live scheme `/resolve` `/stats` `/sync_all` (sequential) `/app` `/ota-check`; unused invoke concurrency 24; `activate_embedded_upgrade`; 1.5s connect + `OFFLINE_UNTIL_MS`
 - `web/src/native-sync.ts`, `native-audio.ts`, `native-media.ts`, `native-nav.ts`

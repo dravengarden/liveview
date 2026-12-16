@@ -102,7 +102,7 @@ export function startOtaUpdater(): void {
   started = true;
   const checkForUpdate = (): void => {
     // WKWebView can remain `visible` through background/resume. Suppress only
-    // the explicit hidden state, matching Cowboy's mobile recovery contract.
+    // the explicit hidden state, matching Matrix's mobile recovery contract.
     if (globalThis.document.visibilityState !== "hidden") {
       void runOtaCheck();
     }
