@@ -60,7 +60,7 @@ import {
   useReadingOffline,
   useStoredTextPaths,
 } from "@/hooks/useOfflineReading";
-import { NativeReleaseUpdatePrompt, NavShell } from "./_shell";
+import { NativeReleaseUpdatePrompt, NavShell } from "./shell";
 import { findNode, flattenTracks } from "./readerTree";
 import { bookSlugOf } from "@/reader/location";
 import { shelfProgress, widgetItems } from "@/reader/progress";

@@ -15,7 +15,7 @@ import {
   ExpandMore as ExpandIcon,
 } from "@mui/icons-material";
 import { useState } from "react";
-import { SettingsSheet } from "../_shell";
+import { SettingsSheet } from "../shell";
 import type { MenuBarSettings, Theme, ThemeMode, ThemeVariant } from "@/types";
 import { THEME_VARIANTS, VARIANT_OPTIONS } from "@/types";
 import { FONT_PRESETS } from "@/fonts";

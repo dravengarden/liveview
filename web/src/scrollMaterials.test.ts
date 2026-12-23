@@ -42,14 +42,14 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   const syncIndicator = await source("components/SyncIndicator.tsx");
   const scrollToTop = await source("components/ScrollToTopButton.tsx");
   const nowPlayingRow = await source("components/NowPlayingRow.tsx");
-  const navShell = await source("_shell/nav-shell.tsx");
-  const spatialDrawer = await source("_shell/spatial-drawer.ts");
-  const temporaryNav = await source("_shell/temporary-nav.tsx");
+  const navShell = await source("shell/nav-shell.tsx");
+  const spatialDrawer = await source("shell/spatial-drawer.ts");
+  const temporaryNav = await source("shell/temporary-nav.tsx");
   const sidebar = await source("components/Sidebar.tsx");
   const playbackBar = await source("components/PlaybackBar.tsx");
   const spatialPlayback = await source("components/SpatialPlaybackPreview.tsx");
-  const detentSheet = await source("_shell/detent-sheet.tsx");
-  const lightboxGestures = await source("_shell/image-lightbox-gestures.ts");
+  const detentSheet = await source("shell/detent-sheet.tsx");
+  const lightboxGestures = await source("shell/image-lightbox-gestures.ts");
   const nativeSync = await source("native-sync.ts");
   const apm = await source("apm.ts");
   const preloadDriver = await source("hooks/useAudioPreloadDriver.ts");
@@ -514,7 +514,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     /backdropFilter|WebkitBackdropFilter|\bfilter:/,
     "the spatial playback companion",
   );
-  const bottomDock = await source("_shell/bottom-dock.tsx");
+  const bottomDock = await source("shell/bottom-dock.tsx");
   assertPresent(
     bottomDock,
     /data-lv-dock[\s\S]{0,700}bgcolor: "background\.default"/,
@@ -654,7 +654,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     "settled lightbox zoom must bake scale into layout before 1:1 panning",
   );
   assertAbsent(
-    await source("_shell/image-lightbox.tsx"),
+    await source("shell/image-lightbox.tsx"),
     /willChange:\s*"transform"/,
     "the lightbox image must not be permanently promoted before its zoom scale is known",
   );
@@ -664,7 +664,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     "cancelled lightbox gestures must only clean up and settle",
   );
   assertPresent(
-    await source("_shell/image-lightbox.tsx"),
+    await source("shell/image-lightbox.tsx"),
     /onPointerCancel=\{onPointerCancel\}[\s\S]{0,80}onLostPointerCapture=\{onPointerCancel\}/,
     "the lightbox must settle system-cancelled and capture-lost gestures",
   );
@@ -679,12 +679,12 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     "lightbox viewport changes must invoke geometry settling and clean up the listener",
   );
   assertPresent(
-    `${lightboxGestures}\n${await source("_shell/image-lightbox.tsx")}`,
+    `${lightboxGestures}\n${await source("shell/image-lightbox.tsx")}`,
     /onImageLoad: settleGeometry[\s\S]{0,12000}onLoad=\{onImageLoad\}/,
     "lightbox image decode must refresh cached geometry before gestures",
   );
-  const imageLightbox = await source("_shell/image-lightbox.tsx");
-  const bottomSheet = await source("_shell/bottom-sheet.tsx");
+  const imageLightbox = await source("shell/image-lightbox.tsx");
+  const bottomSheet = await source("shell/bottom-sheet.tsx");
   assertPresent(
     imageLightbox,
     /<FloatingActionIsland maxWidth="100%" tone="dark">/,

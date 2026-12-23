@@ -1,7 +1,7 @@
 import { Box, Button, Stack, Typography } from "@mui/material";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { BottomSheet } from "@/_shell";
+import { BottomSheet } from "@/shell";
 import { useI18n } from "@/i18n";
 import {
   directoryPath,

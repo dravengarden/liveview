@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ConnectionBanner } from "@/_shell";
+import { ConnectionBanner } from "@/shell";
 import { connectionStore } from "@/connectionStore";
 import { useI18n } from "@/i18n";
 

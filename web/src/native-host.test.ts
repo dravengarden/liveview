@@ -263,7 +263,7 @@ test("existing native call sites keep protocol v1 wire shapes", async () => {
   const apiBase = await readFile(new URL("apiBase.ts", root), "utf8");
   const audio = await readFile(new URL("native-audio.ts", root), "utf8");
   const nav = await readFile(new URL("native-nav.ts", root), "utf8");
-  const haptics = await readFile(new URL("_shell/haptics.ts", root), "utf8");
+  const haptics = await readFile(new URL("shell/haptics.ts", root), "utf8");
   assert.ok(audio.includes("postHostAudio"));
   assert.ok(nav.includes("postHostNav"));
   assert.ok(haptics.includes("invokeHost"));

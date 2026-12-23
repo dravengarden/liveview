@@ -74,7 +74,7 @@ import { FILTER_KIND_LABEL, SortFilterSheet } from "@/library/SortFilterSheet";
 import { BrandMark } from "./BrandMark";
 import { ScrollToTopButton } from "./ScrollToTopButton";
 import { SyncIndicator } from "./SyncIndicator";
-import { BottomDock } from "@/_shell/bottom-dock.tsx";
+import { BottomDock } from "@/shell/bottom-dock.tsx";
 import { Highlighted } from "./SearchHighlight";
 import { ShelfCard, shelfEntries, type ShelfEntry } from "./ShelfCard";
 

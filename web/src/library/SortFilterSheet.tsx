@@ -13,7 +13,7 @@ import {
   Typography,
 } from "@mui/material";
 import { ExpandMore as ExpandMoreIcon } from "@mui/icons-material";
-import { BottomSheet } from "@/_shell";
+import { BottomSheet } from "@/shell";
 import { setShelfSort, type ShelfSort } from "@/hooks";
 import { useI18n } from "@/i18n";
 import {

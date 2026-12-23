@@ -18,7 +18,7 @@ import { zh } from "@/locales/zh.ts";
 import {
   type ShellLabels,
   ShellLabelsProvider,
-} from "@/_shell/shell-labels.tsx";
+} from "@/shell/shell-labels.tsx";
 
 export { type Language, UI_LOCALES as UI_LANGUAGES };
 

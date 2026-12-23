@@ -18,7 +18,7 @@ import { createContext, type ReactNode, useContext, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { BottomSheet } from "./bottom-sheet.tsx";
-import type { ThemeChoice } from "./theme-types.ts";
+import type { ThemeChoice } from "./theme-types.domain.ts";
 
 const SettingsSurfaceOpen = createContext(true);
 /** Retained settings panels suspend their UI-only work while hidden. */

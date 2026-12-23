@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { haptic } from "../_shell";
+import { haptic } from "../shell";
 import { contentFetch } from "@/native-sync";
 import {
   useAudioPlayer,

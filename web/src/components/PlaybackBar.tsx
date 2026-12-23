@@ -26,7 +26,7 @@ import { useAudioPlayer, useAudioTime } from "@/audio/player";
 import { useI18n } from "@/i18n";
 import { PlaybackPreparation } from "./PlaybackPreparation";
 import { playbackControls } from "@/signals.ts";
-import { DockPortal } from "@/_shell/bottom-dock.tsx";
+import { DockPortal } from "@/shell/bottom-dock.tsx";
 
 /** Read-along follow control for the host reader (audiobook page OR the in-place
  *  text read-aloud). The bar renders the toggle; the host owns the scroll. */

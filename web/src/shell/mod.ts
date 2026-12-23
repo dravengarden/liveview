@@ -32,7 +32,7 @@ export { type GalleryImage, ImageLightbox, type ImageLightboxProps } from "./ima
 export { DEFAULT_SHELL_LABELS, type ShellLabels, ShellLabelsProvider, useShellLabels } from "./shell-labels.tsx";
 export { createSharedTheme, type SharedThemeOptions } from "./theme.ts";
 export { type ThemeModeState, useThemeMode } from "./theme-mode.ts";
-export type { ThemeChoice, ThemeMode } from "./theme-types.ts";
+export type { ThemeChoice, ThemeMode } from "./theme-types.domain.ts";
 export { type SplashHtml, splashHtml, type SplashOptions } from "./splash.ts";
 export {
   compareNativeVersions,

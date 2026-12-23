@@ -33,7 +33,7 @@ import {
 import { useI18n } from "@/i18n";
 import { pwaAudioSupported, pwaDownloadsEnabled, pwaOfflineAvailable } from "@/pwa";
 import { PwaOfflineControls } from "./PwaOfflineControls";
-import { useSettingsSurfaceOpen } from "../_shell/settings-sheet.tsx";
+import { useSettingsSurfaceOpen } from "../shell/settings-sheet.tsx";
 import { audioPreloadStrategy, setAudioPreloadStrategy, type AudioPreloadStrategy } from "@/audio/preload";
 import { downloadPolicy } from "@/signals.ts";
 

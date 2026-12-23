@@ -10,7 +10,7 @@
 // It is NOT a runtime React component on purpose — it must exist before the app
 // (and React) load. Each app wires it once in its vite.config:
 //
-//   import { splashHtml } from "./src/_shell/splash";
+//   import { splashHtml } from "./src/shell/splash";
 //   const { head, body } = splashHtml({ title: "MyApp" });
 //   // plugin: transformIndexHtml(html) =>
 //   //   html.replace("</head>", head + "</head>")

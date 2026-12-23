@@ -3,7 +3,7 @@ import { loadContentsTree } from "@/audio/contents";
 import { nativeNavPop, nativeNavPush, nativeNavReady } from "@/native-nav";
 import { logEvent } from "@/apm";
 import { useI18n } from "@/i18n";
-import { useEdgeBackGesture } from "@/_shell/edge-back-gesture";
+import { useEdgeBackGesture } from "@/shell/edge-back-gesture";
 import { findFirstFile, hasFilePath } from "@/readerTree";
 import type { BookPrefs } from "@/hooks/useBookPrefs";
 import type { UseProgress } from "@/hooks/useProgress";

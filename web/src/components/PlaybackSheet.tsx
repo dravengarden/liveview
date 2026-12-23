@@ -15,7 +15,7 @@ import {
 import { Pause, PlayArrow, SkipNext, SkipPrevious } from "@mui/icons-material";
 import { Forward15Icon, Replay15Icon } from "./Skip15Icons";
 import { CoverTile } from "./CoverTile";
-import { BottomSheet } from "../_shell";
+import { BottomSheet } from "../shell";
 import {
   fmtTime,
   SleepChip,

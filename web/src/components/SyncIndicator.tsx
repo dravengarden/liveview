@@ -2,8 +2,8 @@ import { Box, LinearProgress, Typography } from "@mui/material";
 import { useEffect, useState } from "react";
 import { alpha } from "@mui/material/styles";
 import { CloudDownload, ExpandMore, GraphicEq } from "@mui/icons-material";
-import { DetentSheet, useAnyDetentSheetOpen } from "../_shell";
-import { DockPortal } from "../_shell/bottom-dock.tsx";
+import { DetentSheet, useAnyDetentSheetOpen } from "../shell";
+import { DockPortal } from "../shell/bottom-dock.tsx";
 import { useNavbarAtBottom } from "@/hooks";
 import { rem } from "@/px";
 import {
