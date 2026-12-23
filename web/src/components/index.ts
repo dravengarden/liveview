@@ -1,6 +1,6 @@
 export { Sidebar } from "./Sidebar";
 export { MarkdownViewer } from "./MarkdownViewer";
-export { SettingsButton } from "./SettingsDialog";
+export { SettingsButton } from "@/settings/settings.connector.tsx";
 export { ContentViewer } from "./ContentViewer";
 export { AudiobookPlayer } from "./AudiobookPlayer";
 export { ChapterPager } from "./ChapterPager";

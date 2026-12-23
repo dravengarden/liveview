@@ -97,3 +97,66 @@ export function resolveTheme({ variant, mode }: ThemeAxes, systemDark: boolean):
   const effective = mode === "auto" ? (systemDark ? "dark" : "light") : mode;
   return THEME_VARIANTS[variant][effective];
 }
+
+export const THEME_MODES: readonly ThemeMode[] = ["auto", "light", "dark"];
+
+/** The colours a palette swatch previews. */
+export interface ThemeSwatch {
+  readonly background: string;
+  readonly accent: string;
+}
+
+const LIGHT_ACCENT = "#754b86";
+const DARK_ACCENT = "#ae8dde";
+const SWATCHES: Record<Theme, ThemeSwatch> = {
+  light: { background: "#f6f3ee", accent: LIGHT_ACCENT },
+  sepia: { background: "#f3ecdf", accent: LIGHT_ACCENT },
+  lavender: { background: "#f4f1f7", accent: LIGHT_ACCENT },
+  dark: { background: "#11131a", accent: DARK_ACCENT },
+  night: { background: "#191715", accent: DARK_ACCENT },
+  plum: { background: "#171321", accent: DARK_ACCENT },
+};
+
+/** Light half first, dark half second. */
+export function variantSwatches(variant: ThemeVariant): readonly [ThemeSwatch, ThemeSwatch] {
+  const { light, dark } = THEME_VARIANTS[variant];
+  return [SWATCHES[light], SWATCHES[dark]];
+}
+
+// Discrete presets for the reading-layout dropdowns: a slider was fiddly on
+// touch and a number field would pop the keyboard; a small set taps cleanly.
+// Values mirror Matrix's latest, so the two apps' reading controls line up.
+export const MARGIN_PRESETS: readonly number[] = [8, 12, 16, 20, 24, 32, 48];
+export const LINE_HEIGHT_PRESETS: readonly number[] = [1.3, 1.4, 1.5, 1.6, 1.8, 2.0];
+export const FONT_SCALE_PRESETS: readonly number[] = [
+  0.55,
+  0.6,
+  0.65,
+  0.7,
+  0.75,
+  0.8,
+  0.85,
+  0.9,
+  1,
+  1.1,
+  1.25,
+];
+
+/** Snap a stored value (e.g. from the old slider) to the nearest preset, so a
+ *  dropdown always shows something selected. */
+export function nearestPreset(value: number, presets: readonly number[]): number {
+  return presets.reduce(
+    (a, b) => (Math.abs(b - value) < Math.abs(a - value) ? b : a),
+    presets[0] ?? value,
+  );
+}
+
+/** The server's narration queue for the whole library, in chapters. */
+export interface NarrationQueueStatus {
+  readonly paused: boolean;
+  readonly total: number;
+  readonly ready: number;
+  readonly running: number;
+  readonly waiting: number;
+  readonly failed: number;
+}
