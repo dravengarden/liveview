@@ -8,7 +8,7 @@ import {
   MAX_EXPR_DEPTH,
   parseExpr,
   UNAVAILABLE,
-} from "./expr.ts";
+} from "./expr.domain.ts";
 
 function env(rows: Record<string, unknown>[]): EvalEnv {
   return {

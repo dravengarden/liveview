@@ -7,7 +7,7 @@ import {
   MAX_HISTOGRAM_BINS,
   numericExtent,
   parseNumberDraft,
-} from "./numeric.ts";
+} from "./numeric.domain.ts";
 
 test("cellNumber never throws and only reads numbers", () => {
   assert.equal(cellNumber(3.5), 3.5);
