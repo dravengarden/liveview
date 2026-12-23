@@ -24,7 +24,6 @@
   "components/Sidebar.tsx",
   "components/SpatialPlaybackPreview.tsx",
   "components/SpeechSettings.tsx",
-  "components/SyncIndicator.tsx",
   "components/viewers/CsvViewer.tsx",
   "components/viewers/ExcalidrawViewer.tsx",
   "components/viewers/HtmlViewer.tsx",

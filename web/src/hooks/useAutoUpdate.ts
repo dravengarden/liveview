@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { watchForegroundVersion } from "@/connectionStore";
+import { useAtomMount } from "@effect/atom-react";
+import { watchForUpdates } from "@/sync/sync.model.ts";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PWA update detection.
@@ -11,12 +11,12 @@ import { watchForegroundVersion } from "@/connectionStore";
 // stays stale until the user manually reloads.
 //
 // Fix: each time the app regains the foreground, probe /version; a changed build
-// id raises the blue "new version" banner (see connectionStore). The reconnect
-// path in useWebSocket probes the same way, so a deploy that restarts the server
-// is caught both ways. Unlike the previous silent hard-refresh this never yanks
+// id raises the blue "new version" banner (see connectionStore). The live socket
+// probes the same way on reconnect, so a deploy that restarts the server is
+// caught both ways. Unlike the previous silent hard-refresh this never yanks
 // the page out from under the reader/listener — the banner waits for a tap.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function useAutoUpdate(): void {
-  useEffect(() => watchForegroundVersion(), []);
+  useAtomMount(watchForUpdates);
 }

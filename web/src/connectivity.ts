@@ -13,16 +13,18 @@ import { nativeAudioRequestState, onNativeAudioEvent } from "./native-audio.ts";
 import { nativeSyncAvailable } from "./platform/shell.ts";
 import { pwaNetworkAvailable } from "./pwa.ts";
 import { setReplicaOfflineProbe } from "./replica/mod.ts";
+import type { ReadableStore } from "./_store/store.domain.ts";
 import { onServerReachability, serverReachability } from "./serverReachability.ts";
+import type { NetworkClass } from "./sync/downloads.domain.ts";
 
-export type NativeNetworkClass = "wifi" | "cell" | "none" | "unknown";
+export type { NetworkClass as NativeNetworkClass };
 
 /** Last-known shell offline state from online/offline events and NWPathMonitor. */
 let knownOffline = false;
-let knownNetworkClass: NativeNetworkClass = "unknown";
-const networkListeners = new Set<(net: NativeNetworkClass) => void>();
+let knownNetworkClass: NetworkClass = "unknown";
+const networkListeners = new Set<(net: NetworkClass) => void>();
 
-export function nativeNetworkClass(): NativeNetworkClass {
+export function nativeNetworkClass(): NetworkClass {
   if (!nativeSyncAvailable() && typeof navigator !== "undefined") {
     if (!pwaNetworkAvailable()) return "none";
     const type = (navigator as Navigator & { connection?: { type?: string } }).connection?.type;
@@ -34,7 +36,7 @@ export function nativeNetworkClass(): NativeNetworkClass {
 }
 
 export function onNativeNetworkClass(
-  listener: (net: NativeNetworkClass) => void,
+  listener: (net: NetworkClass) => void,
 ): () => void {
   networkListeners.add(listener);
   listener(knownNetworkClass);
@@ -78,11 +80,30 @@ export function onConnectivityChange(listener: () => void): () => void {
   };
 }
 
+/** A connectivity reading as a store. Subscribing never calls back at once:
+ *  the subscriber has just read the value. */
+function connectivityStore<T>(read: () => T): ReadableStore<T> {
+  return {
+    get: read,
+    subscribe(listener) {
+      let subscribed = false;
+      const stop = onConnectivityChange(() => {
+        if (subscribed) listener();
+      });
+      subscribed = true;
+      return stop;
+    },
+  };
+}
+
+export const readingOfflineStore = connectivityStore(readingOffline);
+export const networkClassStore = connectivityStore(nativeNetworkClass);
+
 /** Wire the device signals and the replica's offline probe. Call once at boot. */
 export function startConnectivity(): void {
   setReplicaOfflineProbe(nativeReportsOffline);
   if (!nativeSyncAvailable()) return;
-  const applyNetwork = (net: NativeNetworkClass): void => {
+  const applyNetwork = (net: NetworkClass): void => {
     if (knownNetworkClass === net) return;
     knownNetworkClass = net;
     // Update the derived flag first: listeners read `isLikelyOffline()`.

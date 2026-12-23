@@ -8,4 +8,4 @@ export { PlaybackSheet } from "./PlaybackSheet";
 export { SpatialPlaybackPreview } from "./SpatialPlaybackPreview";
 export { Landing } from "./Landing";
 export { ScrollToTopButton } from "./ScrollToTopButton";
-export { SyncIndicator } from "./SyncIndicator";
+export { SyncStatusConnector as SyncIndicator } from "@/sync/sync.connector.tsx";
