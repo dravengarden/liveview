@@ -1,6 +1,8 @@
 import { canvas, frame, section } from "@construct/core/canvas";
+import * as Bar from "./reader-bar.stories.tsx";
 import * as Content from "./content.stories.tsx";
 import * as Contents from "./contents.stories.tsx";
+import * as Notice from "./notice.stories.tsx";
 import * as Shortcuts from "./shortcuts.stories.tsx";
 
 const phone = { device: "iphone18Pro" } as const;
@@ -9,6 +11,26 @@ const tablet = { device: "ipadPro11" } as const;
 export default canvas({
   title: "Reader",
   sections: [
+    section("App bar", [
+      frame("Text and audiobook", Bar.BothEditions, phone),
+      frame("Text and audiobook, dark", Bar.BothEditions, { ...phone, theme: "dark" }),
+      frame("Text only", Bar.Text, phone),
+      frame("Reading aloud", Bar.Speaking, phone),
+      frame("Audiobook page", Bar.Audiobook, phone),
+      frame("Nothing open", Bar.Empty, phone),
+      frame("Chapter not in the contents", Bar.ChapterUnknown, phone),
+      frame("Not translated", Bar.NotTranslated, phone),
+      frame("Long titles", Bar.LongTitles, phone),
+      frame("Long text", Bar.LongLabels, phone),
+    ]),
+    section("Notices", [
+      frame("Position synced", Notice.Synced, phone),
+      frame("No audiobook", Notice.AudiobookMissing, phone),
+      frame("No audiobook, 中文", Notice.AudiobookMissing, { ...phone, fixture: "chinese" }),
+      frame("Nothing to tell", Notice.Empty, phone),
+      frame("Long text", Notice.Long, phone),
+      frame("Dismissed", Notice.Dismissed, phone),
+    ]),
     section("Chapter", [
       frame("Chapter", Content.Chapter, phone),
       frame("Chapter, dark", Content.Chapter, { ...phone, theme: "dark" }),
