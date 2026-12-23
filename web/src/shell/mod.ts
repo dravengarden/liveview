@@ -30,11 +30,12 @@ export type { ThemeChoice, ThemeMode } from "./theme-types.domain.ts";
 export { type SplashHtml, splashHtml, type SplashOptions } from "./splash.ts";
 export {
   compareNativeVersions,
-  getNativeAppVersion,
   type NativeReleaseChannel,
   type NativeReleaseChannelKind,
   type NativeReleaseManifest,
+} from "./native-release.domain.ts";
+export { getNativeAppVersion, openNativeReleaseUrl } from "./native-release.ts";
+export {
   NativeReleaseUpdatePrompt,
   type NativeReleaseUpdatePromptProps,
-  openNativeReleaseUrl,
 } from "./native-release-update.tsx";
