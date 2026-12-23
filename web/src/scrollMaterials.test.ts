@@ -54,18 +54,32 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     "ui/ScrollToTopButton.view.tsx",
   );
   const nowPlayingRow = await source("components/NowPlayingRow.tsx");
-  const navShell = await source("shell/nav-shell.tsx");
+  const navShell = await sources(
+    "shell/nav-shell.view.tsx",
+    "shell/nav-shell.tsx",
+    "shell/use-nav-shell.ts",
+  );
   const spatialDrawer = await source("shell/spatial-drawer.ts");
-  const temporaryNav = await source("shell/temporary-nav.tsx");
+  const temporaryNav = await sources(
+    "shell/temporary-nav.view.tsx",
+    "shell/temporary-nav.tsx",
+  );
   const sidebar = await source("components/Sidebar.tsx");
   const playbackBar = await sources(
     "components/PlaybackBar.tsx",
     "ui/ProgressFilament.view.tsx",
   );
   const spatialPlayback = await source("components/SpatialPlaybackPreview.tsx");
-  const detentSheet = await source("shell/detent-sheet.tsx");
+  const detentSheet = await sources(
+    "shell/use-detent-sheet.ts",
+    "shell/detent-sheet.tsx",
+    "shell/detent-sheet.view.tsx",
+  );
   const lightboxGestures = await source("shell/image-lightbox-gestures.ts");
-  const imageLightbox = await source("shell/image-lightbox.tsx");
+  const imageLightbox = await sources(
+    "shell/image-lightbox.view.tsx",
+    "shell/image-lightbox.tsx",
+  );
   const nativeSync = await source("native-sync.ts");
   const apm = await source("apm.ts");
   const preloadDriver = await source("hooks/useAudioPreloadDriver.ts");
@@ -540,7 +554,10 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     /backdropFilter|WebkitBackdropFilter|\bfilter:/,
     "the spatial playback companion",
   );
-  const bottomDock = await source("shell/bottom-dock.tsx");
+  const bottomDock = await sources(
+    "shell/bottom-dock.view.tsx",
+    "shell/bottom-dock.tsx",
+  );
   assertPresent(
     bottomDock,
     /data-lv-dock[\s\S]{0,700}bgcolor: "background\.default"/,
@@ -709,7 +726,10 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     /onImageLoad: settleGeometry[\s\S]{0,12000}onLoad=\{onImageLoad\}/,
     "lightbox image decode must refresh cached geometry before gestures",
   );
-  const bottomSheet = await source("shell/bottom-sheet.tsx");
+  const bottomSheet = await sources(
+    "shell/bottom-sheet.view.tsx",
+    "shell/bottom-sheet.tsx",
+  );
   assertPresent(
     imageLightbox,
     /<FloatingActionIsland maxWidth="100%" tone="dark">/,

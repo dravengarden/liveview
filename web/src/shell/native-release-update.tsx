@@ -1,16 +1,6 @@
-import {
-  Alert,
-  Button,
-  Chip,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  Stack,
-  Typography,
-} from "@mui/material";
-import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import { useEffect, useMemo, useState } from "react";
+
+import { NativeReleaseUpdateView } from "./native-release-update.view.tsx";
 
 export type NativeReleaseChannelKind = "testflight" | "app_store";
 
@@ -149,6 +139,14 @@ function channelLabel(channel: NativeReleaseChannel): string {
   return channel.label ?? (channel.kind === "testflight" ? "Open TestFlight" : "View in App Store");
 }
 
+const LABELS = {
+  title: "A new version is available",
+  mandatory: "This update is required to keep using the native app safely.",
+  storeHint: "The store will open so you can review and install the update manually.",
+  openFailed: "Could not open the update destination. Please open the store manually.",
+  later: "Later",
+} as const;
+
 export function NativeReleaseUpdatePrompt({
   appId,
   manifestUrl,
@@ -210,49 +208,18 @@ export function NativeReleaseUpdatePrompt({
   };
 
   return (
-    <Dialog
-      open
-      fullWidth
-      maxWidth="xs"
-      disableEscapeKeyDown={mandatory}
-      onClose={(_event, reason) => {
-        if (mandatory || reason === "backdropClick") return;
-        dismiss();
+    <NativeReleaseUpdateView
+      currentVersion={currentVersion}
+      latestVersion={manifest.latest_version}
+      mandatory={mandatory}
+      releaseNotes={manifest.release_notes}
+      openError={openError}
+      labels={{ ...LABELS, open: channelLabel(channel) }}
+      onDismiss={dismiss}
+      onOpen={() => {
+        setOpenError(false);
+        void openUrl(channel.url).catch(() => setOpenError(true));
       }}
-    >
-      <DialogTitle>A new version is available</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2}>
-          <Stack direction="row" spacing={1} alignItems="center">
-            <Chip size="small" label={currentVersion} variant="outlined" />
-            <Typography color="text.secondary">→</Typography>
-            <Chip size="small" color="primary" label={manifest.latest_version} />
-          </Stack>
-          {mandatory && <Alert severity="warning">This update is required to keep using the native app safely.</Alert>}
-          {manifest.release_notes && (
-            <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: "pre-wrap" }}>
-              {manifest.release_notes}
-            </Typography>
-          )}
-          <Typography variant="caption" color="text.secondary">
-            The store will open so you can review and install the update manually.
-          </Typography>
-          {openError && <Alert severity="error">Could not open the update destination. Please open the store manually.</Alert>}
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        {!mandatory && <Button onClick={dismiss}>Later</Button>}
-        <Button
-          variant="contained"
-          endIcon={<OpenInNewIcon />}
-          onClick={() => {
-            setOpenError(false);
-            void openUrl(channel.url).catch(() => setOpenError(true));
-          }}
-        >
-          {channelLabel(channel)}
-        </Button>
-      </DialogActions>
-    </Dialog>
+    />
   );
 }

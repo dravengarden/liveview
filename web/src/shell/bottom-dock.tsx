@@ -16,16 +16,19 @@
 // the document root: the tallest currently laid-out dock. A retained but
 // hidden surface measures 0 and does not count.
 
-import { Box, type SxProps, type Theme } from "@mui/material";
+import type { SxProps, Theme } from "@mui/material";
 import {
   createContext,
   type ReactNode,
+  type RefObject,
   useContext,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+
+import { BottomDockView } from "./bottom-dock.view.tsx";
 
 type Slot = "strip" | "accessory";
 
@@ -38,22 +41,8 @@ function publishMax(): void {
   document.documentElement.style.setProperty("--lv-dock-max-h", `${max}px`);
 }
 
-export interface BottomDockProps {
-  /** The surface's bar, rendered as the dock's last row. */
-  readonly bar?: ReactNode;
-  /** Extra bottom offset (a CSS length), e.g. the on-screen keyboard. It
-   *  lifts the dock and counts toward the published occlusion. */
-  readonly lift?: string;
-  /** The surface content; it may portal rows into the dock. */
-  readonly children?: ReactNode;
-  readonly sx?: SxProps<Theme>;
-}
-
-export function BottomDock({ bar, lift = "0px", children, sx }: BottomDockProps): ReactNode {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const [strip, setStrip] = useState<HTMLElement | null>(null);
-  const [accessory, setAccessory] = useState<HTMLElement | null>(null);
-
+/** Publish the dock's occlusion on its host element and the root maximum. */
+function usePublishedOcclusion(ref: RefObject<HTMLElement | null>, lift: string): void {
   useLayoutEffect(() => {
     const el = ref.current;
     const host = el?.parentElement;
@@ -74,35 +63,38 @@ export function BottomDock({ bar, lift = "0px", children, sx }: BottomDockProps)
       publishMax();
       host.style.removeProperty("--lv-dock-h");
     };
-  }, [lift]);
+  }, [lift, ref]);
+}
+
+export interface BottomDockProps {
+  /** The surface's bar, rendered as the dock's last row. */
+  readonly bar?: ReactNode;
+  /** Extra bottom offset (a CSS length), e.g. the on-screen keyboard. It
+   *  lifts the dock and counts toward the published occlusion. */
+  readonly lift?: string;
+  /** The surface content; it may portal rows into the dock. */
+  readonly children?: ReactNode;
+  readonly sx?: SxProps<Theme>;
+}
+
+export function BottomDock({ bar, lift = "0px", children, sx }: BottomDockProps): ReactNode {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [strip, setStrip] = useState<HTMLElement | null>(null);
+  const [accessory, setAccessory] = useState<HTMLElement | null>(null);
+
+  usePublishedOcclusion(ref, lift);
 
   return (
     <DockSlots.Provider value={{ strip, accessory }}>
       {children}
-      <Box
-        ref={ref}
-        data-lv-dock
-        sx={[
-          {
-            position: "absolute",
-            left: 0,
-            right: 0,
-            bottom: lift,
-            zIndex: (t) => t.zIndex.appBar,
-            display: "flex",
-            flexDirection: "column",
-            // The shared opaque material. No backdrop-filter: the reader and
-            // shelf scroll underneath, and WebKit would re-rasterize them
-            // every frame for a blur invisible at this opacity.
-            bgcolor: "background.default",
-          },
-          ...(Array.isArray(sx) ? sx : [sx]),
-        ]}
-      >
-        <Box ref={setStrip} data-lv-dock-slot="strip" sx={{ display: "contents" }} />
-        <Box ref={setAccessory} data-lv-dock-slot="accessory" sx={{ display: "contents" }} />
-        {bar}
-      </Box>
+      <BottomDockView
+        dockRef={ref}
+        stripRef={setStrip}
+        accessoryRef={setAccessory}
+        bar={bar}
+        lift={lift}
+        sx={sx}
+      />
     </DockSlots.Provider>
   );
 }
