@@ -119,6 +119,12 @@ function mermaidConfig(isDark: boolean): Record<string, unknown> {
   };
 }
 
+/** Resolves once the browser has painted what the document shows now. */
+const painted = (): Promise<void> =>
+  new Promise((resolve) => {
+    requestAnimationFrame(() => setTimeout(resolve));
+  });
+
 /** Enrich the chapter in `container`. `diagramsDrawn` runs once its mermaid
  *  diagrams exist: rendering is asynchronous, so they cannot be measured or
  *  opened before then. Interactive View fences are React portals and are never
@@ -194,6 +200,9 @@ export function enrichArticle(container: HTMLElement, diagramsDrawn: () => void)
     });
     if (pending.length > 0) {
       void ensureScript(publicAsset("/mermaid.min.js"))
+        // Drawing lays the whole chapter out once per diagram. With the library
+        // already loaded that would join the frame that shows the text.
+        .then(painted)
         .then(() => {
           if (!window.mermaid || !container.isConnected) return;
           window.mermaid.initialize(mermaidConfig(isDarkScheme()));
