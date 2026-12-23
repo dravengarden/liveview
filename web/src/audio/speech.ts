@@ -13,7 +13,7 @@ import {
   voicePreferenceKey,
 } from "./voice-model.domain";
 
-export async function speechCatalog(np: NowPlaying, fresh = false): Promise<SpeechCatalog | null> {
+export async function speechCatalog(np: Pick<NowPlaying, "bookSlug">, fresh = false): Promise<SpeechCatalog | null> {
   const path = `/api/speech/${encodeURIComponent(np.bookSlug)}`;
   if (!fresh) {
     const response = await contentFetch(path, { cacheFirst: true, connectMs: 2000 });

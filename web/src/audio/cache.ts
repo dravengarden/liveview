@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from "react";
+import type { ReadableStore } from "@/_store/store.domain.ts";
+import { useStore } from "@/_store/use-store.ts";
 import { probeCachedAudio, hostAudioAvailable } from "@/native-host";
 import { contentFetch, nativeRefreshManifest, offlineWifiOnly } from "@/native-sync";
 import { pwaOfflineAvailable } from "@/pwa";
@@ -26,11 +27,18 @@ function publish(): void {
   }, 200);
 }
 
-export function useAudioCache(): ReadonlyMap<string, AudioCacheState> {
-  return useSyncExternalStore(listener => {
+/** Cache state of each audio file the open book wants, by content hash. */
+export const audioCacheStates: ReadableStore<ReadonlyMap<string, AudioCacheState>> = {
+  get: () => snapshot,
+  subscribe: listener => {
     listeners.add(listener);
     return () => { listeners.delete(listener); };
-  }, () => snapshot);
+  },
+};
+
+/** For code that is not split into Connector and View yet. */
+export function useAudioCache(): ReadonlyMap<string, AudioCacheState> {
+  return useStore(audioCacheStates);
 }
 
 export function audioCacheAvailable(): boolean {

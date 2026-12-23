@@ -2,7 +2,8 @@ import { voicePreferenceKey } from "./voice-model.domain";
 import type { TreeNode } from "@/types/content.domain";
 import { contentFetch } from "@/native-sync";
 import { remoteUrl } from "@/apiBase";
-import { useEffect, useState } from "react";
+import type { ReadableStore } from "@/_store/store.domain.ts";
+import { voicePreference } from "@/signals.ts";
 import { cacheReplicaMetadata } from "@/replica/resolve";
 import { onPathIndexAdopted, pathRecordByUrl } from "@/replica/manifest";
 import { getBlobRecord, putBlob } from "@/replica/blobs";
@@ -43,58 +44,70 @@ export async function loadContentsTree(book: string, rendition: string, fresh = 
 }
 
 /** Refresh immutable identities on entry/root changes, then poll only unfinished
- * synthesis. Keep titles and audio together, including the offline snapshot. */
-export function useContentsSnapshot(initial: TreeNode[], book: string | undefined, rendition: string, visible: boolean): TreeNode[] {
-  const [updated, setUpdated] = useState<{ source: TreeNode[]; tree: TreeNode[] }>();
-  const tree = updated?.source === initial ? updated.tree : initial;
-  useEffect(() => {
-    if (!book || !visible) return;
-    const pending = (nodes: TreeNode[]): boolean => nodes.some(node =>
-      Object.values(node.audio ?? {}).some(chapter => chapter.voices.some(voice => voice.status === "queued" || voice.status === "running")) || pending(node.children));
-    let cancelled = false;
-    let inFlight = false;
-    let dirty = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const refresh = async (): Promise<void> => {
-      if (cancelled || document.hidden) return;
-      if (inFlight) { dirty = true; return; }
-      clearTimeout(timer);
-      inFlight = true;
-      try {
-        const next = await loadContentsTree(book, rendition, true);
-        if (!cancelled) {
-          setUpdated({ source: initial, tree: contentsSnapshotScope(initial, next, book) });
-          if (pending(next)) timer = setTimeout(() => void refresh(), 5000);
-        }
-      } catch {
-        // Preserve the complete snapshot. Reconnection/foreground can wake this
-        // earlier without rapid retries while the server is unreachable.
-        if (!cancelled) timer = setTimeout(() => void refresh(), 30_000);
-      } finally {
-        inFlight = false;
-        if (dirty && !cancelled) {
-          dirty = false;
-          clearTimeout(timer);
-          timer = setTimeout(() => void refresh(), 200);
-        }
+ * synthesis. Keep titles and audio together, including the offline snapshot.
+ * Reports each new snapshot until the returned function is called. */
+export function watchContents(
+  initial: TreeNode[],
+  book: string,
+  rendition: string,
+  report: (tree: TreeNode[]) => void,
+): () => void {
+  const pending = (nodes: TreeNode[]): boolean => nodes.some(node =>
+    Object.values(node.audio ?? {}).some(chapter => chapter.voices.some(voice => voice.status === "queued" || voice.status === "running")) || pending(node.children));
+  let cancelled = false;
+  let inFlight = false;
+  let dirty = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const refresh = async (): Promise<void> => {
+    if (cancelled || document.hidden) return;
+    if (inFlight) { dirty = true; return; }
+    clearTimeout(timer);
+    inFlight = true;
+    try {
+      const next = await loadContentsTree(book, rendition, true);
+      if (!cancelled) {
+        report(contentsSnapshotScope(initial, next, book));
+        if (pending(next)) timer = setTimeout(() => void refresh(), 5000);
       }
-    };
-    const wake = (): void => { void refresh(); };
-    const unsubscribe = onPathIndexAdopted(wake);
-    document.addEventListener("visibilitychange", wake);
-    globalThis.addEventListener("online", wake);
-    wake();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-      unsubscribe();
-      document.removeEventListener("visibilitychange", wake);
-      globalThis.removeEventListener("online", wake);
-    };
-  }, [initial, book, rendition, visible]);
-  return tree;
+    } catch {
+      // Preserve the complete snapshot. Reconnection/foreground can wake this
+      // earlier without rapid retries while the server is unreachable.
+      if (!cancelled) timer = setTimeout(() => void refresh(), 30_000);
+    } finally {
+      inFlight = false;
+      if (dirty && !cancelled) {
+        dirty = false;
+        clearTimeout(timer);
+        timer = setTimeout(() => void refresh(), 200);
+      }
+    }
+  };
+  const wake = (): void => { void refresh(); };
+  const unsubscribe = onPathIndexAdopted(wake);
+  document.addEventListener("visibilitychange", wake);
+  globalThis.addEventListener("online", wake);
+  wake();
+  return () => {
+    cancelled = true;
+    clearTimeout(timer);
+    unsubscribe();
+    document.removeEventListener("visibilitychange", wake);
+    globalThis.removeEventListener("online", wake);
+  };
 }
 
 export function contentsPreference(bookSlug: string | undefined, rendition: string, lang: string | undefined): string | null {
   return bookSlug && lang ? localStorage.getItem(voicePreferenceKey({ bookSlug, rendition, lang, bookLabel: "", cover: false, chapterPath: "", chapterLabel: "" })) : null;
+}
+
+/** The locally stored voice of one edition; a server push updates it too. */
+export function voicePreferenceStore(
+  book: string | undefined,
+  rendition: string,
+  lang: string,
+): ReadableStore<string | null> {
+  return {
+    get: () => contentsPreference(book, rendition, lang),
+    subscribe: listener => voicePreference.subscribe(listener),
+  };
 }
