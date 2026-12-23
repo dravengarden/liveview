@@ -6,6 +6,6 @@ export { AudiobookPlayer } from "./AudiobookPlayer";
 export { ChapterPager } from "./ChapterPager";
 export { PlaybackSheet } from "./PlaybackSheet";
 export { SpatialPlaybackPreview } from "./SpatialPlaybackPreview";
-export { Landing } from "./Landing";
+export { Landing } from "../library/landing.ts";
 export { ScrollToTopButton } from "./ScrollToTopButton";
 export { SyncIndicator } from "./SyncIndicator";

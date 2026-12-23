@@ -36,15 +36,20 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   // The shelf spans the screen and its card component; every shelf rule below
   // must hold across all of its files.
   const landing = [
-    await source("components/Landing.tsx"),
-    await source("components/ShelfCard.tsx"),
+    await source("library/library.connector.tsx"),
+    await source("library/ShelfScreen.view.tsx"),
+    await source("library/ShelfGrid.view.tsx"),
+    await source("library/SearchResults.view.tsx"),
+    await source("library/ContinueReading.view.tsx"),
+    await source("library/Directories.view.tsx"),
+    await source("library/ShelfToolbar.view.tsx"),
+    await source("library/card.domain.ts"),
     await source("ui/ShelfCard.view.tsx"),
-    await source("components/SearchHighlight.tsx"),
     await source("ui/SearchHighlight.view.tsx"),
-    await source("library/SearchField.tsx"),
     await source("ui/SearchField.view.tsx"),
-    await source("library/SortFilterSheet.tsx"),
-    await source("library/LocationSheet.tsx"),
+    await source("library/library-sheets.connector.tsx"),
+    await source("library/SortFilter.view.tsx"),
+    await source("library/Location.view.tsx"),
   ].join("\n");
   const artwork = await sources("components/CoverTile.tsx", "ui/CoverTile.view.tsx");
   const segmented = await source("ui/SegmentedPill.view.tsx");
@@ -941,7 +946,7 @@ test("focusing a text field never triggers the iOS page zoom", async () => {
     /pointer: coarse[\s\S]{0,40}"&:is\(input, textarea\)": \{ fontSize: "max\(16px, 1rem\)" \}/,
     "a Select's value display is not a text field and must follow the app font scale",
   );
-  const organizer = await source("components/LibraryOrganizer.tsx");
+  const organizer = await source("library/LibraryOrganizer.view.tsx");
   assertPresent(
     organizer,
     /component="select"[\s\S]{0,600}pointer: coarse[\s\S]{0,40}max\(16px, 1rem\)/,
@@ -951,7 +956,7 @@ test("focusing a text field never triggers the iOS page zoom", async () => {
 
 test("search highlighting stays a flat tint", async () => {
   const highlight = await sources(
-    "components/SearchHighlight.tsx",
+    "library/card.domain.ts",
     "ui/SearchHighlight.view.tsx",
   );
   assertAbsent(

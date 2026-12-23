@@ -1,63 +1,53 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { contentFetch } from "./native-sync.ts";
-import { cacheReplicaMetadata } from "./replica/mod.ts";
+import { memoryStore, type ReadableStore } from "./_store/store.domain.ts";
 import { remoteUrl } from "./apiBase.ts";
+import type { LibraryOperation, UserLibrary } from "./libraryOrganization.domain.ts";
 import {
   isLiveSocketConnected,
   onLibraryUpdate,
   onLiveSocketReconnect,
   pollTickDue,
 } from "./liveSocket.ts";
+import { contentFetch } from "./native-sync.ts";
+import { cacheReplicaMetadata } from "./replica/mod.ts";
 
-import type { UserLibrary } from "./libraryOrganization.domain.ts";
-export {
-  directoryAncestors,
-  directoryPath,
-  directoryTree,
-} from "./libraryOrganization.domain.ts";
-export type LibraryOperation =
-  | { op: "create"; id: string; name: string; parent: string | null }
-  | { op: "rename"; id: string; name: string }
-  | { op: "move_directory"; id: string; parent: string | null }
-  | { op: "delete"; id: string }
-  | { op: "place"; slug: string; directory: string | null };
+export interface UserLibraryClient {
+  /** The last acknowledged folders, refreshed while subscribed. */
+  readonly library: ReadableStore<UserLibrary | null>;
+  readonly canUndo: ReadableStore<boolean>;
+  /** Rejects with the server's reason when a change is not accepted. */
+  readonly change: (operations: readonly LibraryOperation[]) => Promise<void>;
+  readonly undo: () => Promise<void>;
+}
 
 /** Metadata reads use the replica; mutations require an acknowledged server revision. */
-export function useUserLibrary(): {
-  library: UserLibrary | null;
-  error: string;
-  busy: boolean;
-  change: (operations: LibraryOperation[]) => Promise<boolean>;
-  undo: (() => Promise<boolean>) | null;
-} {
-  const [library, setLibrary] = useState<UserLibrary | null>(null);
-  const [error, setError] = useState("");
-  const [undoRevision, setUndoRevision] = useState<number | null>(null);
-  const acknowledgedRevision = useRef<number | null>(null);
-  const [busy, setBusy] = useState(false);
-  const lastRefreshAt = useRef(0);
-  const refresh = useCallback(async () => {
-    lastRefreshAt.current = Date.now();
+export function userLibraryClient(): UserLibraryClient {
+  const library = memoryStore<UserLibrary | null>(null);
+  const canUndo = memoryStore(false);
+  let undoRevision: number | null = null;
+  let acknowledged: number | null = null;
+  let lastRefreshAt = 0;
+  let busy = false;
+
+  const setUndo = (revision: number | null): void => {
+    undoRevision = revision;
+    canUndo.set(revision !== null);
+  };
+
+  const refresh = async (): Promise<void> => {
+    lastRefreshAt = Date.now();
     try {
       const response = await contentFetch("/api/library", { fresh: true });
       if (!response.ok) throw new Error("Library organization unavailable");
       const next: UserLibrary = await response.json();
-      if (
-        acknowledgedRevision.current !== null &&
-        next.revision > acknowledgedRevision.current
-      ) setUndoRevision(null);
-      acknowledgedRevision.current = Math.max(
-        acknowledgedRevision.current ?? 0,
-        next.revision,
-      );
-      setLibrary((previous) =>
-        previous && previous.revision >= next.revision ? previous : next
-      );
+      if (acknowledged !== null && next.revision > acknowledged) setUndo(null);
+      acknowledged = Math.max(acknowledged ?? 0, next.revision);
+      library.set((previous) => previous && previous.revision >= next.revision ? previous : next);
     } catch { /* Keep the last acknowledged tree during an outage. */ }
-  }, []);
-  useEffect(() => {
+  };
+
+  const watch = (): () => void => {
     void refresh();
-    const onFocus = () => {
+    const onFocus = (): void => {
       void refresh();
     };
     globalThis.addEventListener("focus", onFocus);
@@ -66,13 +56,13 @@ export function useUserLibrary(): {
     // that is newer than what this client already acknowledged, and after a
     // reconnect that may have missed one.
     const offPush = onLibraryUpdate((revision) => {
-      if (revision > (acknowledgedRevision.current ?? -1)) void refresh();
+      if (revision > (acknowledged ?? -1)) void refresh();
     });
     const offReconnect = onLiveSocketReconnect(onFocus);
     const timer = globalThis.setInterval(() => {
       if (
         document.visibilityState === "visible" &&
-        pollTickDue(isLiveSocketConnected(), lastRefreshAt.current, Date.now())
+        pollTickDue(isLiveSocketConnected(), lastRefreshAt, Date.now())
       ) void refresh();
     }, 30000);
     return () => {
@@ -81,23 +71,20 @@ export function useUserLibrary(): {
       offReconnect();
       globalThis.clearInterval(timer);
     };
-  }, [refresh]);
+  };
+
   const mutate = async (
-    operations: LibraryOperation[],
+    operations: readonly LibraryOperation[],
     undo_revision?: number,
-  ): Promise<boolean> => {
-    if (!library || busy) return false;
-    setBusy(true);
-    setError("");
+  ): Promise<void> => {
+    const base = library.get();
+    if (!base || busy) throw new Error("Library organization unavailable");
+    busy = true;
     try {
       const response = await fetch(remoteUrl("/api/library"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          revision: library.revision,
-          operations,
-          undo_revision,
-        }),
+        body: JSON.stringify({ revision: base.revision, operations, undo_revision }),
       });
       if (!response.ok) {
         if (response.status === 409) await refresh();
@@ -105,26 +92,32 @@ export function useUserLibrary(): {
       }
       const next: UserLibrary = await response.json();
       await cacheReplicaMetadata("/api/library", next);
-      if ((acknowledgedRevision.current ?? 0) <= next.revision) {
-        acknowledgedRevision.current = next.revision;
-        setUndoRevision(undo_revision === undefined ? library.revision : null);
+      if ((acknowledged ?? 0) <= next.revision) {
+        acknowledged = next.revision;
+        setUndo(undo_revision === undefined ? base.revision : null);
       }
-      setLibrary((previous) =>
-        previous && previous.revision > next.revision ? previous : next
-      );
-      return true;
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-      return false;
+      library.set((previous) => previous && previous.revision > next.revision ? previous : next);
     } finally {
-      setBusy(false);
+      busy = false;
     }
   };
+
+  let watchers = 0;
+  let stop: (() => void) | undefined;
   return {
-    library,
-    error,
-    busy,
+    library: {
+      get: library.get,
+      subscribe: (listener) => {
+        const off = library.subscribe(listener);
+        if (++watchers === 1) stop = watch();
+        return () => {
+          off();
+          if (--watchers === 0) stop?.();
+        };
+      },
+    },
+    canUndo,
     change: (operations) => mutate(operations),
-    undo: undoRevision === null ? null : () => mutate([], undoRevision),
+    undo: () => undoRevision === null ? Promise.resolve() : mutate([], undoRevision),
   };
 }
