@@ -106,7 +106,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   const viteConfig = await source("../vite.config.ts");
   const mobileStyles = await source("styles/index.css");
   const markdownStyles = await source("styles/markdown.css");
-  const themeHook = await source("hooks/useTheme.ts");
+  const themeHook = await sources("hooks/useTheme.ts", "settings/reader-theme.ts");
 
   assertPresent(
     themeHook,
@@ -930,7 +930,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
 });
 
 test("focusing a text field never triggers the iOS page zoom", async () => {
-  const theme = await source("hooks/useTheme.ts");
+  const theme = await source("settings/reader-theme.ts");
   assertPresent(
     theme,
     /MuiInputBase:[\s\S]{0,200}pointer: coarse[\s\S]{0,60}max\(16px, 1rem\)/,

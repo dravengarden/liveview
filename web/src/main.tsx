@@ -10,6 +10,7 @@ import { ShellLabelsConnector } from "./i18n/i18n.connector.tsx";
 import { I18nLive } from "./i18n/i18n.live.ts";
 import { LibraryLive } from "./library/library.live.ts";
 import { ReaderLive } from "./reader/reader.live.ts";
+import { SettingsLive } from "./settings/settings.live.ts";
 import { SyncLive } from "./sync/sync.live.ts";
 import { installHaptics } from "./shell";
 import {
@@ -104,6 +105,7 @@ application.seedLive(
     I18nLive,
     LibraryLive,
     ReaderLive,
+    SettingsLive,
     SyncLive,
   ),
 );
