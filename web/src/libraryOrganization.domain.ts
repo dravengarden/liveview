@@ -9,6 +9,13 @@ export interface UserLibrary {
   directories: UserDirectory[];
   placements: Record<string, string>;
 }
+/** One edit of the user's organization; a request applies a list of them. */
+export type LibraryOperation =
+  | { op: "create"; id: string; name: string; parent: string | null }
+  | { op: "rename"; id: string; name: string }
+  | { op: "move_directory"; id: string; parent: string | null }
+  | { op: "delete"; id: string }
+  | { op: "place"; slug: string; directory: string | null };
 export function directoryAncestors(
   library: UserLibrary,
   id: string,

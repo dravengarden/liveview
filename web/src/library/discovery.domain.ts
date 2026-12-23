@@ -2,14 +2,23 @@
 // kind, reading state, tags) and the toolbar's Back behaviour. Pure; the
 // screen owns the state and renders the result.
 
-import type { BookSearchMatch } from "@/librarySearch.domain";
-import { matchesTagFacets, type ReadingFilter, readingState } from "@/libraryDiscovery.domain";
+import type { BookSearchMatch } from "@/librarySearch.domain.ts";
+import { matchesTagFacets, type ReadingFilter, readingState } from "@/libraryDiscovery.domain.ts";
 import type { ShelfEntry, ShelfSort } from "./shelf.domain";
 import type { Book, BookProgress } from "@/types/content.domain";
 
 /** The kind narrowing: everything, book-like titles, or raw docs trees.
  *  Audio-only titles share the book card, so they are "book". */
 export type FilterKind = "all" | "book" | "docs";
+
+/** Every choice in display order, with the key of its label. */
+export const FILTER_KIND_LABELS = {
+  all: "landing.kindAll",
+  book: "landing.filterBooks",
+  docs: "landing.filterDocs",
+} as const satisfies Record<FilterKind, string>;
+export const FILTER_KINDS: readonly FilterKind[] = ["all", "book", "docs"];
+export const READING_FILTERS: readonly ReadingFilter[] = ["all", "unread", "progress", "finished"];
 
 export interface Discovery {
   query: string;

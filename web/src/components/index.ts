@@ -5,6 +5,6 @@ export { AudiobookPlayerConnector as AudiobookPlayer } from "@/playback/transpor
 export { ChapterPagerConnector as ChapterPager } from "@/reader/content.connector.tsx";
 export { PlaybackSheetConnector as PlaybackSheet } from "@/playback/transport.connector.tsx";
 export { SpatialPlaybackPreviewConnector as SpatialPlaybackPreview } from "@/playback/now-playing.connector.tsx";
-export { Landing } from "./Landing";
+export { Landing } from "@/library/landing.ts";
 export { ScrollToTopButton } from "./ScrollToTopButton.ts";
 export { SyncStatusConnector as SyncIndicator } from "@/sync/sync.connector.tsx";

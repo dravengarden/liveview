@@ -1,0 +1,332 @@
+import { test } from "bun:test";
+import assert from "node:assert/strict";
+import { mergeFixtures, valueFixture } from "@construct/core";
+import { RegistryContext } from "@effect/atom-react";
+import { Effect, Layer } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import type { ReactNode } from "react";
+import { memoryStore } from "@/_store/store.domain.ts";
+import { English } from "@/i18n/i18n.fixtures.ts";
+import { I18n } from "@/i18n/i18n.service.ts";
+import type { UserLibrary } from "@/libraryOrganization.domain.ts";
+import { withDocument } from "@/testing/dom.ts";
+import { seededRegistry } from "@/testing/registry.ts";
+import { AT_ROOT } from "./browse.domain.ts";
+// Loaded here, before any document exists, so that the style engine does not
+// keep the document of the first test that mounts something.
+import { ShelfConnector } from "./library.connector.tsx";
+import { HugeLibrary, libraryFixture, reading, title } from "./library.fixtures.ts";
+import {
+  books,
+  browse,
+  currentDirectory,
+  openSheet,
+  organize,
+  results,
+  searchText,
+  shelfSort,
+} from "./library.model.ts";
+import {
+  OrganizationRejected,
+  Shelf,
+  ShelfPreferences,
+  UserOrganization,
+} from "./library.service.ts";
+import { createShelfPort } from "./shelf-port.ts";
+import type { ShelfGroup, ShelfSort } from "./shelf.domain.ts";
+import { shelfPreferences } from "./shelf-preferences.ts";
+
+type Registry = ReturnType<typeof seededRegistry>;
+
+const IDLE = { generating: new Set<string>(), unavailableOffline: undefined };
+
+/** English, counting how often each text is looked up. */
+function countedEnglish() {
+  const lookups = new Map<string, number>();
+  const en = new Proxy<Record<string, string>>({}, {
+    get: (_, key) => {
+      lookups.set(String(key), (lookups.get(String(key)) ?? 0) + 1);
+      return String(key);
+    },
+  });
+  return {
+    lookups,
+    layer: valueFixture(I18n, {
+      messages: { en, zh: {} },
+      language: memoryStore<"en" | "zh">("en"),
+      setLanguage: () => undefined,
+    }),
+  };
+}
+
+/** A keystroke as React sees it: the native value changes, then `input` fires. */
+function type(input: HTMLInputElement, value: string): void {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+/** Audio-only, so that each render of a card looks up its audio label once. */
+const catalog = (n: number, extra: object = {}) =>
+  Array.from({ length: n }, (_, i) =>
+    title(`t${i}`, `Title ${i}`, { author: "Author", ...extra }, ["audio"]));
+
+/** The shelf over a real port, and how many cards rendered since last asked. */
+async function mountShelf(run: (shelf: {
+  readonly registry: Registry;
+  readonly port: ReturnType<typeof createShelfPort>;
+  readonly host: HTMLElement;
+  readonly act: typeof import("react").act;
+  readonly flushSync: typeof import("react-dom").flushSync;
+  readonly cardRenders: () => number;
+  readonly settle: () => Promise<void>;
+}) => Promise<void>, phone = false): Promise<void> {
+  await withDocument(async () => {
+    const { act } = await import("react");
+    const { flushSync } = await import("react-dom");
+    const { createRoot } = await import("react-dom/client");
+    window.matchMedia = ((query: string) => ({
+      matches: phone && query.includes("max-width:599"),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+    })) as unknown as typeof window.matchMedia;
+
+    window.requestAnimationFrame = (run) => window.setTimeout(() => run(0), 0) as unknown as number;
+    window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+
+    const port = createShelfPort();
+    const { lookups, layer } = countedEnglish();
+    const registry = seededRegistry(Layer.mergeAll(
+      layer,
+      Layer.succeed(Shelf, port),
+      Layer.succeed(ShelfPreferences, {
+        sort: memoryStore<ShelfSort>("name"),
+        group: memoryStore<ShelfGroup>("none"),
+        collapsedGroups: memoryStore<ReadonlySet<string>>(new Set()),
+      }),
+      Layer.succeed(UserOrganization, {
+        library: memoryStore<UserLibrary | null>(null),
+        canUndo: memoryStore(false),
+        change: () => Effect.void,
+        undo: Effect.void,
+      }),
+    ));
+    const onOpen = (): void => undefined;
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    const app: ReactNode = (
+      <RegistryContext.Provider value={registry}>
+        <ShelfConnector onOpen={onOpen} navbarAtBottom settings={null} />
+      </RegistryContext.Provider>
+    );
+    await act(async () => root.render(app));
+    await run({
+      registry,
+      port,
+      host,
+      act,
+      flushSync,
+      cardRenders: () => {
+        const n = lookups.get("landing.audiobookBadge") ?? 0;
+        lookups.delete("landing.audiobookBadge");
+        return n;
+      },
+      // One batch of rows mounts per pass.
+      settle: async () => {
+        for (let pass = 0; pass < 6; pass++) {
+          await act(async () => new Promise((done) => setTimeout(done, 10)));
+        }
+      },
+    });
+    await act(async () => root.unmount());
+  });
+}
+
+test("a long shelf mounts in batches, up to one page", () =>
+  mountShelf(async ({ port, host, act, settle }) => {
+    await act(async () => port.publish({ books: catalog(100), progress: {}, ...IDLE }));
+    const cards = (): number => host.querySelectorAll("[data-lv-book]").length;
+    assert.ok(cards() >= 8 && cards() <= 16, `${cards()} rows in the first commits`);
+    await settle();
+    assert.equal(cards(), 40);
+  }));
+
+test("an unchanged refresh renders no shelf card, a change to one title only its own", () =>
+  mountShelf(async ({ port, act, cardRenders, settle }) => {
+    const progress = { t1: { audio: reading("t1", "One", 0.2, 1) } };
+    await act(async () => port.publish({ books: catalog(20), progress, ...IDLE }));
+    await settle();
+    // Every title once in the list, and t1 also under Continue.
+    assert.equal(cardRenders(), 21);
+
+    // A revalidation parses the same rows into new objects.
+    await act(async () =>
+      port.publish({
+        books: catalog(20),
+        progress: structuredClone(progress),
+        generating: new Set(),
+        unavailableOffline: undefined,
+      })
+    );
+    assert.equal(cardRenders(), 0);
+
+    await act(async () =>
+      port.publish({
+        books: catalog(20),
+        progress: { ...progress, t5: { audio: reading("t5", "Five", 0.5, 0) } },
+        ...IDLE,
+      })
+    );
+    assert.equal(cardRenders(), 2, "t5 in the list and under Continue");
+
+    await act(async () =>
+      port.publish({
+        books: catalog(20),
+        progress: { ...progress, t5: { audio: reading("t5", "Five", 0.5, 0) } },
+        ...IDLE,
+        generating: new Set(["t9"]),
+      })
+    );
+    assert.equal(cardRenders(), 1, "the title being narrated");
+  }));
+
+test("typing renders no shelf card in the keystroke, and each result once after it", () =>
+  mountShelf(async ({ port, host, registry, act, flushSync, cardRenders, settle }) => {
+    await act(async () => port.publish({ books: catalog(20), progress: {}, ...IDLE }));
+    await settle();
+    cardRenders();
+    let duringKeystroke = -1;
+    await act(async () => {
+      flushSync(() => type(host.querySelector("input")!, "title 1"));
+      duringKeystroke = cardRenders();
+      assert.equal(registry.get(searchText), "title 1");
+      assert.match(host.querySelector("h1")!.textContent!, /landing\.directories/);
+    });
+    assert.equal(duringKeystroke, 0);
+    assert.match(host.querySelector("h1")!.textContent!, /landing\.searchResults/);
+    const found = host.querySelectorAll("[data-lv-book]").length;
+    assert.ok(found > 0 && found < 20);
+    assert.ok(cardRenders() <= found);
+  }));
+
+test("opening a sheet or focusing the search renders no shelf card", () =>
+  mountShelf(async ({ port, host, registry, act, cardRenders, settle }) => {
+    await act(async () => port.publish({ books: catalog(20), progress: {}, ...IDLE }));
+    await settle();
+    cardRenders();
+    await act(async () => registry.set(openSheet, "sort-filter"));
+    await act(async () => host.querySelector("input")!.focus());
+    assert.equal(host.querySelector("[data-lv-search-editing]")!.getAttribute("data-lv-search-editing"), "true");
+    assert.equal(cardRenders(), 0);
+  }, true));
+
+test("each folder keeps its own scroll position", () =>
+  mountShelf(async ({ port, host, act, settle }) => {
+    const filed = catalog(60, { collection: "Deep" });
+    await act(async () => port.publish({ books: [...filed, title("loose", "Loose")], progress: {}, ...IDLE }));
+    await settle();
+    const scroller = host.querySelector<HTMLElement>("[data-lv-scroller]")!;
+    const scrollTo = (top: number) =>
+      act(async () => {
+        scroller.scrollTop = top;
+        scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+      });
+    await scrollTo(30);
+    await act(async () => host.querySelector<HTMLElement>("[data-lv-directory]")!.click());
+    await settle();
+    assert.equal(scroller.scrollTop, 0);
+    assert.equal(host.querySelector("h1")!.textContent, "Deep");
+    await scrollTo(900);
+    await act(async () => host.querySelector<HTMLElement>("[data-lv-directory-back]")!.click());
+    await settle();
+    assert.equal(scroller.scrollTop, 30);
+    await act(async () => host.querySelector<HTMLElement>("[data-lv-directory]")!.click());
+    await settle();
+    assert.equal(scroller.scrollTop, 900);
+  }));
+
+test("a refreshed catalog drops a selected folder and tag it no longer has, for good", () => {
+  const port = createShelfPort();
+  const library = memoryStore<UserLibrary | null>(null);
+  const registry = seededRegistry(Layer.mergeAll(
+    English,
+    Layer.succeed(Shelf, port),
+    Layer.succeed(UserOrganization, {
+      library,
+      canUndo: memoryStore(false),
+      change: () => Effect.void,
+      undo: Effect.void,
+    }),
+  ));
+  registry.mount(browse);
+  const tagged = [title("a", "A", { collection: "One", tags: ["x"] })];
+  port.publish({ books: tagged, progress: {}, ...IDLE });
+  registry.set(browse, { ...AT_ROOT, directory: "One", tags: new Set(["x"]) });
+  assert.equal(registry.get(currentDirectory)?.books.length, 1);
+
+  // An outage that empties the catalog leaves the folder selected.
+  port.publish({ books: [], progress: {}, ...IDLE });
+  assert.equal(registry.get(browse).directory, "One");
+  assert.equal(registry.get(browse).tags.size, 0);
+
+  port.publish({ books: tagged, progress: {}, ...IDLE });
+  assert.equal(registry.get(browse).tags.size, 0, "a dropped tag does not come back");
+  library.set({ revision: 1, directories: [], placements: {} });
+  assert.equal(registry.get(browse).directory, null);
+});
+
+test("a refused change reports the server's reason and clears on the next attempt", () => {
+  let refuse = true;
+  const registry = seededRegistry(Layer.succeed(UserOrganization, {
+    library: memoryStore<UserLibrary | null>(null),
+    canUndo: memoryStore(true),
+    change: () =>
+      Effect.suspend(() => refuse ? Effect.fail(new OrganizationRejected({ message: "taken" })) : Effect.void),
+    undo: Effect.void,
+  }));
+  registry.mount(organize);
+  registry.set(organize, [{ op: "delete", id: "x" }]);
+  const refused = registry.get(organize);
+  assert.ok(AsyncResult.isFailure(refused));
+  assert.match(JSON.stringify(refused.cause), /taken/);
+  refuse = false;
+  registry.set(organize, "undo");
+  assert.ok(AsyncResult.isSuccess(registry.get(organize)));
+});
+
+test("a search over the huge catalog ranks once and stays consistent with its folders", () => {
+  const registry = seededRegistry(mergeFixtures(English, HugeLibrary));
+  const all = registry.get(results(""));
+  assert.equal(all.atRoot, true);
+  assert.equal(all.visible.length, 2_000);
+  assert.equal(all.listed.length, 500, "unfiled titles");
+  const found = registry.get(results("volume 1999"));
+  assert.equal(found.listed[0]?.book.slug, "volume-1999");
+  assert.equal(registry.get(results("volume 1999")), found);
+});
+
+test("shelf preferences keep their stored formats and recover from corrupt values", () =>
+  withDocument(async () => {
+    localStorage.setItem("lv:shelf-sort", "name");
+    localStorage.setItem("lv:shelf-group", "nonsense");
+    localStorage.setItem("lv:shelf-collapsed", '["A",3,"B"]');
+    const preferences = shelfPreferences();
+    assert.equal(preferences.group.get(), "none");
+    assert.deepEqual([...preferences.collapsedGroups.get()], ["A", "B"]);
+
+    const registry = seededRegistry(Layer.succeed(ShelfPreferences, preferences));
+    assert.equal(registry.get(shelfSort), "name");
+    registry.set(shelfSort, "read");
+    assert.equal(localStorage.getItem("lv:shelf-sort"), "read");
+    preferences.collapsedGroups.set(new Set(["C"]));
+    assert.equal(localStorage.getItem("lv:shelf-collapsed"), '["C"]');
+    localStorage.setItem("lv:shelf-collapsed", "{");
+    assert.equal(shelfPreferences().collapsedGroups.get().size, 0);
+  }));
+
+test("the shelf atoms follow the port they are served from", () => {
+  const registry = seededRegistry(libraryFixture({ books: [title("a", "A")] }));
+  assert.equal(registry.get(books).length, 1);
+});

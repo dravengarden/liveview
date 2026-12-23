@@ -1,13 +1,6 @@
 [
   "App.tsx",
   "audio/player.tsx",
-  "components/Landing.tsx",
-  "components/LibraryOrganizer.tsx",
-  "components/SearchHighlight.tsx",
-  "components/ShelfCard.tsx",
-  "library/LocationSheet.tsx",
-  "library/SearchField.tsx",
-  "library/SortFilterSheet.tsx",
   "shell/bottom-dock.tsx",
   "shell/bottom-sheet.tsx",
   "shell/detent-sheet.tsx",
