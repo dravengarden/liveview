@@ -383,8 +383,12 @@ class Builder:
         project = os.path.join(apple, "project.yml")
         with open(project, encoding="utf-8") as source:
             text = source.read()
+        # Not a bare `true`: XcodeGen writes that as YES, and on macOS's
+        # case-insensitive file system YES runs `yes`, which never ends.
         text, count = re.subn(
-            r"- script: cargo tauri ios xcode-script[^\n]*", "- script: 'true'", text
+            r"- script: cargo tauri ios xcode-script[^\n]*",
+            "- script: /usr/bin/true",
+            text,
         )
         if count != 1:
             raise RuntimeError("project.yml builds Rust in a way the gate does not know")
