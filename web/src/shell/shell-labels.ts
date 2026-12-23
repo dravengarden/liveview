@@ -1,9 +1,10 @@
 // ShellLabels — the user-visible strings the shell primitives render on their
-// own (close buttons, navigation landmarks, lightbox controls). The primitives stay business-free and dependency-free: they read
-// these through a context whose default is plain English, and the host app
-// supplies translated labels once, near its i18n root.
+// own (close buttons, navigation landmarks, lightbox controls). The primitives
+// stay business-free: they read these through a context whose default is plain
+// English, and the host app supplies translated labels once, near its i18n root
+// (ShellLabelsProvider in shell-labels.view.tsx).
 
-import { createContext, type ReactNode, useContext, useMemo } from "react";
+import { createContext } from "react";
 
 export interface ShellLabels {
   readonly close: string;
@@ -33,15 +34,4 @@ export const DEFAULT_SHELL_LABELS: ShellLabels = {
   zoomOut: "Zoom out",
 };
 
-const ShellLabelsContext = createContext<ShellLabels>(DEFAULT_SHELL_LABELS);
-
-export function ShellLabelsProvider(
-  { labels, children }: { readonly labels: Partial<ShellLabels>; readonly children: ReactNode },
-): ReactNode {
-  const value = useMemo(() => ({ ...DEFAULT_SHELL_LABELS, ...labels }), [labels]);
-  return <ShellLabelsContext.Provider value={value}>{children}</ShellLabelsContext.Provider>;
-}
-
-export function useShellLabels(): ShellLabels {
-  return useContext(ShellLabelsContext);
-}
+export const ShellLabelsContext = createContext<ShellLabels>(DEFAULT_SHELL_LABELS);

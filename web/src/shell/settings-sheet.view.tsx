@@ -93,3 +93,21 @@ export function ThemeModeControlView(props: {
     </Box>
   );
 }
+
+const THEME_LABELS: Readonly<Record<ThemeChoice, string>> = {
+  system: "System",
+  light: "Light",
+  dark: "Dark",
+};
+
+/**
+ * Shared theme picker: a System / Light / Dark segmented control. Goes inside a
+ * {@link SettingsSheet}. Identical in every app so theme selection feels the
+ * same product-wide.
+ */
+export function ThemeModeControl(props: {
+  readonly value: ThemeChoice;
+  readonly onChange: (value: ThemeChoice) => void;
+}): ReactNode {
+  return <ThemeModeControlView heading="Theme" labels={THEME_LABELS} {...props} />;
+}

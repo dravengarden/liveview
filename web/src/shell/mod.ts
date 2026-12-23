@@ -21,7 +21,9 @@ export {
 export { SettingsSheet, type SettingsSheetProps, ThemeModeControl } from "./settings-sheet.tsx";
 export { NavShell, type NavShellApi, type NavShellProps } from "./nav-shell.tsx";
 export { type GalleryImage, ImageLightbox, type ImageLightboxProps } from "./image-lightbox.tsx";
-export { DEFAULT_SHELL_LABELS, type ShellLabels, ShellLabelsProvider, useShellLabels } from "./shell-labels.tsx";
+export { DEFAULT_SHELL_LABELS, type ShellLabels } from "./shell-labels.ts";
+export { ShellLabelsProvider } from "./shell-labels.view.tsx";
+export { useShellLabels } from "./use-shell-labels.ts";
 export { createSharedTheme, type SharedThemeOptions } from "./theme.ts";
 export { type ThemeModeState, useThemeMode } from "./theme-mode.ts";
 export type { ThemeChoice, ThemeMode } from "./theme-types.domain.ts";

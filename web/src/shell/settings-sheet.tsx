@@ -8,13 +8,17 @@
 // Apps fill it with their own settings rows via `children` (e.g. the shared
 // ThemeModeControl). Keeping the gear + surface here means every app's settings
 // look and behave identically.
+//
+// No layer suffix: it contains BottomSheet, which has none, and settings rows
+// read `useSettingsSurfaceOpen` from inside another Connector.
 
 import { createContext, type ReactNode, useContext, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { BottomSheet } from "./bottom-sheet.tsx";
-import { SettingsBodyView, SettingsGearView, ThemeModeControlView } from "./settings-sheet.view.tsx";
-import type { ThemeChoice } from "./theme-types.domain.ts";
+import { SettingsBodyView, SettingsGearView } from "./settings-sheet.view.tsx";
+
+export { ThemeModeControl } from "./settings-sheet.view.tsx";
 
 const SettingsSurfaceOpen = createContext(true);
 /** Retained settings panels suspend their UI-only work while hidden. */
@@ -70,22 +74,4 @@ export function SettingsSheet(
       {surfaceContainer ? createPortal(surface, surfaceContainer) : surface}
     </>
   );
-}
-
-const THEME_LABELS: Readonly<Record<ThemeChoice, string>> = {
-  system: "System",
-  light: "Light",
-  dark: "Dark",
-};
-
-/**
- * Shared theme picker: a System / Light / Dark segmented control. Goes inside a
- * {@link SettingsSheet}. Identical in every app so theme selection feels the
- * same product-wide.
- */
-export function ThemeModeControl(props: {
-  readonly value: ThemeChoice;
-  readonly onChange: (value: ThemeChoice) => void;
-}): ReactNode {
-  return <ThemeModeControlView heading="Theme" labels={THEME_LABELS} {...props} />;
 }

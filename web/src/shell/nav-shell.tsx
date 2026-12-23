@@ -20,15 +20,20 @@
 // shares one opaque material with any strip or accessory the app portals into
 // the dock, and content scrolls under it (padded by `--lv-dock-h`). A top bar
 // is a solid flex sibling above the content.
+//
+// The behaviour lives in use-nav-shell.ts, the markup in nav-shell.view.tsx.
+// This frame has no layer suffix: it runs hooks a View may not call, and a
+// Connector could not be used inside another Connector.
 
 import { type ReactNode, useMemo } from "react";
 
 import { BottomDock } from "./bottom-dock.tsx";
-import { MobileNavigation } from "./mobile-navigation.tsx";
+import { DetentSheet } from "./detent-sheet.tsx";
+import { MobileNavigationDrawerView } from "./mobile-navigation.view.tsx";
 import { NavShellBarView, NavShellView } from "./nav-shell.view.tsx";
-import { useShellLabels } from "./shell-labels.tsx";
-import { TemporaryNav } from "./temporary-nav.tsx";
+import { TemporaryNavView } from "./temporary-nav.view.tsx";
 import { type Breakpoint, useNavShell } from "./use-nav-shell.ts";
+import { useShellLabels } from "./use-shell-labels.ts";
 
 /** Handed to the `nav` render-prop so the body can drive the shell. */
 export interface NavShellApi {
@@ -112,17 +117,41 @@ export function NavShell(props: NavShellProps): ReactNode {
     [nav, closeMobile, isMobile, mobileOpen, collapsed],
   );
   const temporaryNavBody = (
-    <TemporaryNav
+    <TemporaryNavView
       title={navTitle}
       backLabel={backLabel}
       onBack={onBack}
       onClose={closeMobile}
       spatial={spatial}
       actions={navigationActions}
+      labels={labels}
     >
       {navBody}
-    </TemporaryNav>
+    </TemporaryNavView>
   );
+  // The `sidebar` presentation is the spatial drawer inside NavShellView. A
+  // `sheet` follows the bar: the momentum sheet over a bottom bar, a plain
+  // drawer that slides down from under a top bar.
+  const mobileNavigationOpen = isMobile && mobileOpen;
+  let mobileNavigation: ReactNode = null;
+  if (mobilePresentation === "sheet") {
+    mobileNavigation = bottom
+      ? (
+        <DetentSheet
+          open={mobileNavigationOpen}
+          onClose={closeMobile}
+          ariaLabel={labels.navigation}
+          peekDetent={false}
+        >
+          {temporaryNavBody}
+        </DetentSheet>
+      )
+      : (
+        <MobileNavigationDrawerView open={mobileNavigationOpen} onClose={closeMobile}>
+          {temporaryNavBody}
+        </MobileNavigationDrawerView>
+      );
+  }
   let toggleLabel = labels.openNavigation;
   if (sidebarShown) {
     toggleLabel = labels.collapseNavigation;
@@ -157,16 +186,7 @@ export function NavShell(props: NavShellProps): ReactNode {
       closeLabel={labels.closeNavigation}
       navBody={navBody}
       temporaryNavBody={temporaryNavBody}
-      mobileNavigation={
-        <MobileNavigation
-          presentation={mobilePresentation}
-          bottom={bottom}
-          open={isMobile && mobileOpen}
-          onClose={closeMobile}
-        >
-          {temporaryNavBody}
-        </MobileNavigation>
-      }
+      mobileNavigation={mobileNavigation}
       topBar={bottom ? undefined : bar}
       spatialAccessory={spatialAccessory}
       onClose={closeMobile}

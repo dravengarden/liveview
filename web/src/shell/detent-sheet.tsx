@@ -47,6 +47,9 @@
 // pointer-driven screen.
 //
 // The motion lives in use-detent-sheet.ts, the markup in detent-sheet.view.tsx.
+// This frame joins the two and has no layer suffix: the motion needs effects a
+// View may not run (timers, Escape, the status-bar tint, the open stack), and a
+// Connector could not be used inside the feature Connectors that open sheets.
 
 import type { ReactNode } from "react";
 

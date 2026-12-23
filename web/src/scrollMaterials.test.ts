@@ -69,10 +69,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     "shell/use-nav-shell.ts",
   );
   const spatialDrawer = await source("shell/spatial-drawer.ts");
-  const temporaryNav = await sources(
-    "shell/temporary-nav.view.tsx",
-    "shell/temporary-nav.tsx",
-  );
+  const temporaryNav = await source("shell/temporary-nav.view.tsx");
   const sidebar = await sources("reader/ContentsTree.view.tsx", "reader/ContentsHeader.view.tsx");
   const playbackBar = await sources(
     "playback/transport.connector.tsx",
@@ -93,6 +90,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   const lightboxGestures = await source("shell/image-lightbox-gestures.ts");
   const imageLightbox = await sources(
     "shell/image-lightbox.view.tsx",
+    "shell/use-image-lightbox.ts",
     "shell/image-lightbox.tsx",
   );
   const nativeSync = await source("native-sync.ts");

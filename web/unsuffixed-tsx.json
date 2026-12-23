@@ -5,10 +5,7 @@
   "shell/bottom-sheet.tsx",
   "shell/detent-sheet.tsx",
   "shell/image-lightbox.tsx",
-  "shell/mobile-navigation.tsx",
   "shell/native-release-update.tsx",
   "shell/nav-shell.tsx",
-  "shell/settings-sheet.tsx",
-  "shell/shell-labels.tsx",
-  "shell/temporary-nav.tsx"
+  "shell/settings-sheet.tsx"
 ]

@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { type ReactNode, useMemo } from "react";
-import { type ShellLabels, ShellLabelsProvider } from "@/shell/shell-labels.tsx";
+import type { ShellLabels } from "@/shell/shell-labels.ts";
+import { ShellLabelsProvider } from "@/shell/shell-labels.view.tsx";
 import { i18n } from "./i18n.model.ts";
 
 /** Hands the active language to the shell primitives (sheets, navigation,
