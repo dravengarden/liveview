@@ -1,6 +1,6 @@
 // What a chapter request asks for and what the reader can show for it.
 
-import type { FileContent } from "@/types/content.domain";
+import type { FileContent, FileType } from "@/types/content.domain";
 
 /** A page missing in the selected edition; `shown` is rendered instead. */
 export interface UntranslatedNotice {
@@ -29,3 +29,19 @@ export function chapterUrl({ path, lang, rendition }: ChapterRequest): string {
     encodeURIComponent(lang)
   }&rendition=${encodeURIComponent(rendition)}`;
 }
+
+/** What the reader currently has of the open chapter. */
+export interface ChapterState {
+  readonly fileType: FileType;
+  /** Rendered body; null while the first chapter is loading. */
+  readonly content: string | null;
+  readonly untranslated: UntranslatedNotice | null;
+  readonly error: ChapterError | null;
+}
+
+export const NO_CHAPTER: ChapterState = {
+  fileType: "markdown",
+  content: null,
+  untranslated: null,
+  error: null,
+};

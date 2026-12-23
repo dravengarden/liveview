@@ -50,7 +50,8 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   const segmented = await source("ui/SegmentedPill.view.tsx");
   const syncIndicator = await source("sync/sync-strip.view.tsx");
   const scrollToTop = await sources(
-    "components/ScrollToTopButton.tsx",
+    "reader/scroll-to-top.connector.tsx",
+    "reader/scroll-watch.ts",
     "ui/ScrollToTopButton.view.tsx",
   );
   const nowPlayingRow = await sources(
@@ -67,7 +68,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     "shell/temporary-nav.view.tsx",
     "shell/temporary-nav.tsx",
   );
-  const sidebar = await source("components/Sidebar.tsx");
+  const sidebar = await sources("reader/ContentsTree.view.tsx", "reader/ContentsHeader.view.tsx");
   const playbackBar = await sources(
     "playback/transport.connector.tsx",
     "playback/playback-bar.view.tsx",
@@ -111,7 +112,12 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     "utf8",
   );
   const shell = await source("App.tsx");
-  const markdownViewer = await source("components/MarkdownViewer.tsx");
+  const markdownViewer = await sources(
+    "reader/MarkdownArticle.view.tsx",
+    "reader/article-host.ts",
+    "reader/enrich.ts",
+    "reader/figures.ts",
+  );
   const viteConfig = await source("../vite.config.ts");
   const mobileStyles = await source("styles/index.css");
   const markdownStyles = await source("styles/markdown.css");
@@ -829,7 +835,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     "current WebKit must persist progress only after scrolling ends",
   );
   assertPresent(
-    await source("hooks/useInPlaceHighlight.ts"),
+    await source("reader/content.connector.tsx"),
     /useAudioTime\(active\)/,
     "an unrelated audio clock must not re-render the reader while scrolling",
   );

@@ -1,6 +1,6 @@
 // Loading one reader chapter: the response decision and the stale-request
-// guard. React-free so every outcome is testable; the hook in
-// useChapterContent.ts applies the outcome to state.
+// guard. Pure of state so every outcome is testable; chapter-store.ts
+// applies the outcome to the reader.
 
 import { bookSlugOf } from "./location.domain.ts";
 import type { FileContent } from "@/types/content.domain";

@@ -1,0 +1,338 @@
+// The reader's location and every way it changes: opening books and chapters,
+// edition and rendition switches, the URL hash, back/forward, the cold-relaunch
+// resume and the return to the shelf. One navigation epoch orders all of them;
+// see reader/history.domain.ts for the history policy.
+
+import type { Context } from "effect";
+import { memoryStore, type ReadableStore } from "@/_store/store.domain.ts";
+import { logEvent } from "@/apm";
+import { nativeNavPop, nativeNavPush, nativeNavReady } from "@/native-nav";
+import { findFirstFile, hasFilePath } from "@/readerTree.domain";
+import type { Book } from "@/types/content.domain";
+import type { BookPrefs } from "./book-prefs.ts";
+import type { ReaderCatalog } from "./catalog.ts";
+import { createChapterStore } from "./chapter-store.ts";
+import {
+  entryLang,
+  hashEntryLang,
+  hashEntryRendition,
+  resolveRendition,
+  resumeTextPath,
+} from "./entry.domain.ts";
+import { historyMode } from "./history.domain.ts";
+import {
+  bookSlugOf,
+  hashTokens,
+  ON_SHELF,
+  type ReaderLocation,
+} from "./location.domain.ts";
+import { getHashState, readResume, writeHash, writeResume } from "./location.ts";
+import type { ReadingProgress } from "./progress.ts";
+import { returnToShelf } from "./shelfTransition.ts";
+import type { ReaderNavigation as ReaderNavigationTag } from "./reader.service.ts";
+
+export type ReaderNavigation = Context.Service.Shape<typeof ReaderNavigationTag>;
+
+export interface NavigationDeps {
+  readonly catalog: Pick<ReaderCatalog, "books" | "recent" | "loadSpine" | "putSpine">;
+  readonly prefs: Pick<BookPrefs, "of" | "save" | "load">;
+  readonly progress: Pick<ReadingProgress, "loadBook">;
+  /** Reads cannot reach the server. */
+  readonly offline: ReadableStore<boolean>;
+  /** A book turned out to have no audiobook to open. */
+  readonly noAudiobook: () => void;
+}
+
+export function createReaderNavigation(
+  { catalog, prefs, progress, offline, noAudiobook }: NavigationDeps,
+): ReaderNavigation {
+  const location = memoryStore<ReaderLocation>(ON_SHELF);
+  const move = (next: Partial<ReaderLocation>): void =>
+    location.set((prev) => ({ ...prev, ...next }));
+  // The reading location saved on this device, read ONCE here — before `start`
+  // clears it on the shelf — so the cold-relaunch resume sees it.
+  const initialResume = readResume();
+  let uiLanguage = (): string => "";
+  let restored = false;
+  // The navigation epoch: every open, restore and return to the shelf claims
+  // it, and each async continuation checks it, so only the newest navigation
+  // may change the reader.
+  let epoch = 0;
+  const bookOf = (path: string): Book | undefined =>
+    catalog.books.get().find((b) => b.slug === bookSlugOf(path));
+
+  const chapter = createChapterStore((req) =>
+    openFile(req.path, req.lang, req.rendition, "redirect")
+  );
+
+  // Load the body of a text chapter in `lang`. A page missing in that edition
+  // falls back to the book's default edition with an "untranslated" notice;
+  // `lang` stays the selected edition regardless.
+  const loadBody = (path: string, lang: string, rendition: string): void => {
+    const claimed = ++epoch;
+    void chapter.load({ path, lang, rendition }, () => claimed === epoch);
+  };
+
+  // The audio rendition renders in the player off the location, so it needs no
+  // /api/file fetch — just the path and the hash.
+  const openFile: ReaderNavigation["openFile"] = (path, lang, rendition, source) => {
+    const replace = historyMode(source, location.get().path === null) === "replace";
+    logEvent("open_chapter", { book: bookSlugOf(path), chapter: path, lang, rendition });
+    // The hash is the source of truth across a reload; see hashTokens for why
+    // the language is always pinned and only a default rendition is omitted.
+    const tokens = hashTokens(lang, rendition, bookOf(path));
+    writeHash(path, tokens.lang, tokens.rendition, replace);
+    location.set({ path, lang, rendition });
+    if (rendition === "audio") epoch += 1;
+    else loadBody(path, lang, rendition);
+  };
+
+  const openChapter: ReaderNavigation["openChapter"] = (path, source) => {
+    const { lang, rendition } = location.get();
+    openFile(path, lang, rendition, source);
+  };
+
+  // Open a book's AUDIO rendition INLINE (a normal page with the audio spine in
+  // the contents and the read-along in the content area — not a popup). Target:
+  // an explicit chapter (deep link / resume from the bubble), else this
+  // rendition's resume chapter, else the first. Audio chapter ids differ from
+  // text, so we never map a text position across — it lands on the audio
+  // rendition's own chapter.
+  const openAudiobook: ReaderNavigation["openAudiobook"] = (slug, path, source) => {
+    const book = catalog.books.get().find((b) => b.slug === slug);
+    const audio = book?.renditions.find((r) => r.kind === "audio");
+    if (!book || !audio) {
+      noAudiobook();
+      return;
+    }
+    const lang = entryLang(audio, prefs.of(slug)?.lang, uiLanguage());
+    // Still ENTER the book when no audio chapter can be opened: a tap that only
+    // answers with a toast is a dead end.
+    const enterAsText = (): void => openFile(`${slug}/README.md`, lang, "text", source);
+    void (async () => {
+      try {
+        const spine = await catalog.loadSpine(slug, "audio");
+        const root = spine.find((n) => n.path === slug);
+        const scope = root ? [root] : spine;
+        let target = path && hasFilePath(scope, path) ? path : null;
+        if (!target) {
+          // Resume the newest AUDIO chapter (the newest row whose path is in the
+          // audio spine) — not the globally-newest row, which may be a text
+          // chapter after reading.
+          const rows = await progress.loadBook(slug);
+          target = rows.find((r) => hasFilePath(scope, r.path))?.path ?? findFirstFile(scope);
+        }
+        if (!target) {
+          enterAsText();
+          return;
+        }
+        catalog.putSpine(slug, "audio", spine);
+        openFile(target, lang, "audio", source);
+      } catch (e) {
+        // Offline and the audio spine isn't cached: reading still works, and
+        // reconnecting (prefetchTrees warms both spines) restores audio.
+        console.error("Failed to open audiobook:", e);
+        enterAsText();
+      }
+    })();
+  };
+
+  const enterBook: ReaderNavigation["enterBook"] = (slug, renditionKind, source = "shelf") => {
+    const book = catalog.books.get().find((b) => b.slug === slug);
+    if (!book) return;
+    // Native iOS shell only: snapshot the SHELF (the current view) as the pop
+    // destination, but ONLY when entering FROM the shelf — chapter/rendition
+    // switches inside a book keep the single shelf snapshot. No-op off-shell.
+    if (location.get().path === null) nativeNavPush(slug);
+    // No explicit kind (a shelf-card tap) ⇒ open in the rendition last used for
+    // this book (server-side pref), else its default. An explicit kind (the
+    // navbar switch) wins.
+    const pref = prefs.of(slug);
+    const rendition = resolveRendition(book, renditionKind, pref?.rendition);
+    if (!rendition) return;
+    if (rendition.kind === "audio") {
+      openAudiobook(slug, undefined, source);
+      return;
+    }
+    // OFFLINE-FIRST: NAVIGATE IMMEDIATELY — NEVER await the network before
+    // showing the reader, or a card tap freezes whenever a read hangs. The entry
+    // chapter comes SYNCHRONOUSLY from already-loaded recent progress (the
+    // resume), else the book's README; its body then renders cache-first (or a
+    // calm offline placeholder).
+    openFile(
+      resumeTextPath(catalog.recent.get(), slug) ?? `${slug}/README.md`,
+      entryLang(rendition, pref?.lang, uiLanguage()),
+      rendition.kind,
+      source,
+    );
+    // Load this rendition's contents in the background, cache-first; it never
+    // gates navigation.
+    void catalog.loadSpine(slug, rendition.kind)
+      .then((spine) => catalog.putSpine(slug, rendition.kind, spine))
+      .catch(() => {
+        // Offline and uncached: the reader still works from the entry above.
+      });
+  };
+
+  const showShelf = (): void => {
+    epoch += 1;
+    move({ path: null });
+    chapter.reset();
+  };
+
+  // Restore the view (path, lang, rendition) encoded in the hash. Fetches the
+  // matching rendition's spine, then loads the chapter (audio chapters route to
+  // the player). Shared by the initial load and browser back/forward.
+  const restoreFromHash = async (replaceHash: boolean): Promise<void> => {
+    const { path, lang: hashLang, rendition: hashRendition } = getHashState();
+    if (!path) {
+      showShelf();
+      return;
+    }
+    // Any later navigation (another back/forward, opening a chapter, returning
+    // to the shelf) claims the epoch; this restore then stops after its awaits
+    // instead of applying a stale tree or chapter over the newer view.
+    const claimed = ++epoch;
+    const book = bookOf(path);
+    const rendition = hashEntryRendition(book, hashRendition);
+    const lang = hashEntryLang(book, rendition, hashLang, uiLanguage());
+    move({ lang, rendition });
+    if (replaceHash) {
+      // Normalise the hash without a history entry (see hashTokens).
+      const tokens = hashTokens(lang, rendition, book);
+      writeHash(path, tokens.lang, tokens.rendition, true);
+    }
+    const slug = bookSlugOf(path);
+    try {
+      // Cache-first (offline-safe), same as enterBook.
+      catalog.putSpine(slug, rendition, await catalog.loadSpine(slug, rendition));
+    } catch (e) {
+      console.error("Failed to fetch rendition tree:", e);
+    }
+    if (claimed !== epoch) return;
+    // Load the book's progress first so the doc restores its scroll.
+    if (slug) await progress.loadBook(slug);
+    if (claimed !== epoch) return;
+    move({ path });
+    if (rendition !== "audio") loadBody(path, lang, rendition);
+  };
+
+  // Resume the last reading location saved on this device. Fault-tolerant: the
+  // saved book may have been removed since — log a warning, clear the stale
+  // entry, and fall back to the shelf rather than crashing. Re-enters via the
+  // hash so the normal restore path does the spine fetch, chapter load and
+  // scroll restore.
+  const resumeLastLocation = async (): Promise<void> => {
+    if (!initialResume) return;
+    if (!bookOf(initialResume.path)) {
+      console.warn(
+        `liveview: saved book "${bookSlugOf(initialResume.path)}" no longer exists; returning to the shelf`,
+      );
+      writeResume(null);
+      return;
+    }
+    try {
+      writeHash(initialResume.path, initialResume.lang, initialResume.rendition, true);
+      await restoreFromHash(true);
+    } catch (e) {
+      console.warn(`liveview: failed to resume "${initialResume.path}":`, e);
+      writeHash(null, null, null, true); // reset the URL so the shelf is clean
+    }
+  };
+
+  // Waits for the books so deep-link rendition/language/fallback resolution
+  // works. A native-shell cold relaunch loads the base URL (no hash), so without
+  // a deep link try the last book read on this device.
+  const restoreOnce = (): void => {
+    if (restored || catalog.books.get().length === 0) return;
+    restored = true;
+    void (getHashState().path ? restoreFromHash(true) : resumeLastLocation());
+  };
+
+  const retry = (): void => {
+    const { path, lang, rendition } = location.get();
+    if (path !== null) loadBody(path, lang, rendition);
+  };
+
+  return {
+    location,
+    chapter: chapter.shown,
+    openFile,
+    openChapter,
+    retry,
+    enterBook,
+    openAudiobook,
+    // On the native shell the held shelf snapshot covers the shelf's
+    // re-composite; see reader/shelfTransition.ts for the ordering.
+    backToLanding: () =>
+      returnToShelf(
+        { push: nativeNavPush, pop: nativeNavPop, ready: nativeNavReady, frame: requestAnimationFrame },
+        () => {
+          writeHash(null, null, null, false);
+          showShelf();
+        },
+      ),
+    // The page and rendition stay.
+    switchLang: (lang) => {
+      const { path, rendition } = location.get();
+      if (path === null) return;
+      prefs.save(bookSlugOf(path), { lang });
+      openFile(path, lang, rendition, "lang");
+    },
+    // In place, and remembered per book so re-opening it from the shelf lands in
+    // the same mode.
+    switchRendition: (kind) => {
+      const { path, rendition } = location.get();
+      if (path === null || kind === rendition) return;
+      const slug = bookSlugOf(path);
+      prefs.save(slug, { rendition: kind });
+      if (kind === "audio") openAudiobook(slug, undefined, "rendition");
+      else enterBook(slug, kind, "rendition");
+    },
+    followAudioChapter: (path) => {
+      const { lang, rendition } = location.get();
+      move({ path });
+      chapter.clearUntranslated();
+      const tokens = hashTokens(lang, rendition, bookOf(path));
+      writeHash(path, tokens.lang, tokens.rendition, true);
+    },
+    applyLive: (path, lang, fileType, content) => {
+      if (path === location.get().path) chapter.applyLive(lang, fileType, content);
+    },
+    start: (env) => {
+      uiLanguage = env.uiLanguage;
+      prefs.load();
+      // Persist the last reading location on THIS device whenever it changes;
+      // clear it on the shelf.
+      const persist = (): void => {
+        const { path, lang, rendition } = location.get();
+        writeResume(path === null ? null : { path, lang, rendition });
+      };
+      // A chapter that was not downloaded opens by itself once the server
+      // answers again (landing, or paying for in-flight Wi-Fi), without a Retry
+      // tap. Checked after the change that caused it has fully applied: opening
+      // a chapter moves the location before it clears the last error.
+      let stopped = false;
+      const retryWhenReachable = (): void =>
+        queueMicrotask(() => {
+          if (!stopped && chapter.shown.get().error === "offline" && !offline.get()) retry();
+        });
+      const onPopState = (): void => void restoreFromHash(false);
+      const stops = [
+        location.subscribe(persist),
+        location.subscribe(retryWhenReachable),
+        chapter.shown.subscribe(retryWhenReachable),
+        offline.subscribe(retryWhenReachable),
+        catalog.books.subscribe(restoreOnce),
+      ];
+      window.addEventListener("popstate", onPopState);
+      persist();
+      restoreOnce();
+      return () => {
+        stopped = true;
+        window.removeEventListener("popstate", onPopState);
+        for (const stop of stops) stop();
+      };
+    },
+  };
+}
