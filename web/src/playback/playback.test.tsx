@@ -12,7 +12,7 @@ import { I18n } from "@/i18n/i18n.service.ts";
 import { withDocument } from "@/testing/dom.ts";
 import { seededRegistry } from "@/testing/registry.ts";
 import { createEnginePort, enginePort, type PublishedEngine } from "./engine-port.ts";
-import { Covers, Noon } from "./playback.fixtures.ts";
+import { Around } from "./playback.fixtures.ts";
 import {
   openPlaybackSheet,
   playbackClock,
@@ -109,7 +109,7 @@ test("play, resume and a sentence tap reach play() in the tap; a new source play
     const registry = seededRegistry(
       Layer.merge(
         Layer.succeed(Playback, enginePort),
-        mergeFixtures(English, mergeFixtures(Covers, Noon)),
+        mergeFixtures(English, Around),
       ),
     );
     const root = createRoot(document.body.appendChild(document.createElement("div")));

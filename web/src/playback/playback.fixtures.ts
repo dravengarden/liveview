@@ -7,6 +7,8 @@ import type {
   SpeechPreparation,
   VoiceChoice,
 } from "@/audio/voice-model.domain.ts";
+import type { NetworkClass } from "@/sync/downloads.domain.ts";
+import { Reachability } from "@/sync/sync.service.ts";
 import type { PlaybackCommands, PlaybackTransport } from "./playback.domain.ts";
 import {
   Artwork,
@@ -172,7 +174,14 @@ const Policies = valueFixture(SpeechPolicies, {
   save: () => Effect.succeed(CATALOG),
 });
 
-const Surroundings = mergeFixtures(mergeFixtures(Covers, Noon), mergeFixtures(Offline, Policies));
+const Online = valueFixture(Reachability, {
+  offline: memoryStore(false),
+  network: memoryStore<NetworkClass>("wifi"),
+  storedTextPaths: Effect.succeed(null),
+});
+/** What every playback surface reads besides the engine. */
+export const Around = mergeFixtures(mergeFixtures(Covers, Noon), Online);
+const Surroundings = mergeFixtures(Around, mergeFixtures(Offline, Policies));
 const showing = (state: Partial<EngineState>) =>
   mergeFixtures(engine({ ...PLAYING_STATE, ...state }).fixture, Surroundings);
 const transport = (change: Partial<PlaybackTransport>): PlaybackTransport => ({
@@ -247,7 +256,7 @@ const MediaFailed = showing({
 });
 const withPolicies = (policies: Context.Service.Shape<typeof SpeechPolicies>) =>
   mergeFixtures(
-    mergeFixtures(engine(PLAYING_STATE).fixture, mergeFixtures(Covers, Noon)),
+    mergeFixtures(engine(PLAYING_STATE).fixture, Around),
     mergeFixtures(Offline, valueFixture(SpeechPolicies, policies)),
   );
 /** The server is too old to have speech policies. */

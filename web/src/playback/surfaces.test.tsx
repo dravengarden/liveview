@@ -18,12 +18,11 @@ import { withDocument } from "@/testing/dom.ts";
 import { seededRegistry } from "@/testing/registry.ts";
 import type { PlaybackCommands } from "./playback.domain.ts";
 import {
+  Around,
   CATALOG,
-  Covers,
   engine,
   type EngineState,
   INERT,
-  Noon,
   PLAYING_STATE,
 } from "./playback.fixtures.ts";
 import { CLOSED_SHEET } from "./playback-sheet.domain.ts";
@@ -87,7 +86,7 @@ const surface = (
     const registry = seededRegistry(
       Layer.merge(
         Layer.succeed(Playback, { ...stores, clock, commands }),
-        mergeFixtures(English, mergeFixtures(Covers, Noon)),
+        mergeFixtures(English, Around),
       ),
     );
     let renders = 0;
