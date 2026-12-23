@@ -15,9 +15,9 @@
     "storybook:build": "storybook build --output-dir storybook-static"
   },
   "devDependencies": {
-    "@construct/core": "https://github.com/dravengarden/construct/releases/download/packages-v0.1.0/construct-core-0.1.0.tgz",
-    "@construct/device-catalogue": "https://github.com/dravengarden/construct/releases/download/packages-v0.1.0/construct-device-catalogue-0.1.0.tgz",
-    "@construct/react": "https://github.com/dravengarden/construct/releases/download/packages-v0.1.0/construct-react-0.1.0.tgz",
+    "@construct/core": "https://github.com/dravengarden/construct/releases/download/packages-v0.2.0/construct-core-0.2.0.tgz",
+    "@construct/device-catalogue": "https://github.com/dravengarden/construct/releases/download/packages-v0.2.0/construct-device-catalogue-0.2.0.tgz",
+    "@construct/react": "https://github.com/dravengarden/construct/releases/download/packages-v0.2.0/construct-react-0.2.0.tgz",
     "@happy-dom/global-registrator": "^20.0.0",
     "@storybook/react": "11.0.4",
     "@storybook/react-vite": "11.0.4",
@@ -30,7 +30,7 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "@construct/runtime": "https://github.com/dravengarden/construct/releases/download/packages-v0.1.0/construct-runtime-0.1.0.tgz",
+    "@construct/runtime": "https://github.com/dravengarden/construct/releases/download/packages-v0.2.0/construct-runtime-0.2.0.tgz",
     "@effect/atom-react": "4.2.1",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
