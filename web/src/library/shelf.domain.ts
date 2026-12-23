@@ -9,6 +9,33 @@ import type { Book } from "@/types/content.domain";
  *  - `name`: by title, A→Z (locale-aware) */
 export type ShelfSort = "updated" | "read" | "added" | "name";
 
+/** Every order, as offered to the reader. */
+export const SHELF_SORTS: readonly ShelfSort[] = ["updated", "read", "added", "name"];
+export const DEFAULT_SHELF_SORT: ShelfSort = "updated";
+
+/** How the bookshelf is grouped: one flat list, or a section per collection. */
+export type ShelfGroup = "none" | "collection";
+export const DEFAULT_SHELF_GROUP: ShelfGroup = "none";
+
+// A corrupt or legacy stored value snaps to the default rather than selecting
+// an unknown order.
+export const parseShelfSort = (raw: string): ShelfSort =>
+  SHELF_SORTS.find((sort) => sort === raw) ?? DEFAULT_SHELF_SORT;
+export const parseShelfGroup = (raw: string): ShelfGroup =>
+  raw === "collection" ? raw : DEFAULT_SHELF_GROUP;
+
+/** Stored names of collapsed groups; anything malformed reads as none. */
+export function parseCollapsedGroups(raw: string): ReadonlySet<string> {
+  try {
+    const names: unknown = JSON.parse(raw);
+    return new Set(
+      Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [],
+    );
+  } catch {
+    return new Set();
+  }
+}
+
 /** The shelf splits into three mutually-exclusive kinds, each with its own card
  *  treatment and filter chip. A `book.toml` book that ships an audio rendition
  *  is an "audiobook" — it still carries text, but the listen affordance is its

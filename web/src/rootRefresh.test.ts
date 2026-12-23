@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EPOCH_REFRESH_INTERVAL_MS, rootRefreshDue } from "./rootRefresh.ts";
+import { EPOCH_REFRESH_INTERVAL_MS, rootRefreshDue } from "./rootRefresh.domain.ts";
 
 test("an unchanged root never refreshes", () => {
   assert.equal(rootRefreshDue("abc.3", "abc.3", 0, 1e12), false);
