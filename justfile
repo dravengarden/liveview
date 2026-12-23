@@ -11,7 +11,7 @@ toolchain-check:
 
 # Verify the repository-owned UI primitives are present.
 shell:
-  @test -f web/src/_shell/mod.ts
+  @test -f web/src/shell/mod.ts
 
 # Verify the standalone product website's metadata, anchors, and local assets.
 website-check:

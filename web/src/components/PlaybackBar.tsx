@@ -15,14 +15,16 @@ import {
   SkipPrevious,
   Tune,
 } from "@mui/icons-material";
-import { Forward15Icon, Replay15Icon } from "./Skip15Icons";
+import { ProgressFilament } from "@/ui/ProgressFilament.view.tsx";
+import { Forward15Icon, Replay15Icon } from "@/ui/Skip15Icons.view.tsx";
 import { fmtTime } from "@/audio/playback.domain";
-import { SleepChip, SpeedChip, useScrubber } from "@/audio/playback-ui";
+import { useScrubber } from "@/audio/use-scrubber";
+import { SleepChip, SpeedChip } from "./PlaybackChips";
 import { useAudioPlayer, useAudioTime } from "@/audio/player";
 import { useI18n } from "@/i18n";
 import { PlaybackPreparation } from "./PlaybackPreparation";
 import { playbackControls } from "@/signals.ts";
-import { DockPortal } from "@/_shell/bottom-dock.tsx";
+import { DockPortal } from "@/shell/bottom-dock.tsx";
 
 /** Read-along follow control for the host reader (audiobook page OR the in-place
  *  text read-aloud). The bar renders the toggle; the host owns the scroll. */
@@ -272,7 +274,11 @@ export function PlaybackBar(
           ? (
             <>
               <PlaybackPreparation timeline={duration > 0}>
-                <ProgressFilament position={scrub.value} duration={duration} />
+                <ProgressFilament
+                  position={scrub.value}
+                  duration={duration}
+                  valueText={`${fmtTime(scrub.value)} / ${fmtTime(duration)}`}
+                />
               </PlaybackPreparation>
               <Box
                 sx={{
@@ -337,27 +343,5 @@ export function PlaybackBar(
           )}
       </Box>
     </DockPortal>
-  );
-}
-
-/** Listening progress as a thin, non-interactive line. Seeking lives in the
- *  playback sheet's full scrubber and on the sentences themselves; a slider
- *  this thin would be below the 40-44 px touch-target floor. */
-function ProgressFilament(
-  { position, duration }: { position: number; duration: number },
-): React.JSX.Element {
-  const pct = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
-  return (
-    <Box
-      data-lv-progress-filament
-      role="progressbar"
-      aria-valuemin={0}
-      aria-valuemax={Math.round(duration)}
-      aria-valuenow={Math.round(position)}
-      aria-valuetext={`${fmtTime(position)} / ${fmtTime(duration)}`}
-      sx={{ flex: 1, height: 3, my: 0.5, borderRadius: 2, bgcolor: "action.hover", overflow: "hidden" }}
-    >
-      <Box sx={{ height: "100%", width: `${pct}%`, bgcolor: "primary.main", transition: "width .25s linear" }} />
-    </Box>
   );
 }

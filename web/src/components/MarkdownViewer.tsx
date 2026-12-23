@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Box } from "@mui/material";
 import { READING_COLUMN_MAX } from "@/types/settings.domain";
-import { ImageLightbox } from "../_shell";
+import { ImageLightbox } from "../shell";
 import { ScrollToTopButton } from "./ScrollToTopButton";
 import { PlaybackBar } from "./PlaybackBar";
 import { InteractiveViewInline } from "./viewers/InteractiveViewViewer";

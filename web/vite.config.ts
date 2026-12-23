@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import { resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { splashHtml } from "./src/_shell/splash.ts";
+import { splashHtml } from "./src/shell/splash.ts";
 
 const ReactCompilerConfig = {
   target: "19",

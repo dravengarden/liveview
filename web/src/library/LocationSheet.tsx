@@ -5,7 +5,7 @@ import {
   FolderOutlined as FolderIcon,
   DriveFileMove as OrganizeIcon,
 } from "@mui/icons-material";
-import { BottomSheet } from "@/_shell";
+import { BottomSheet } from "@/shell";
 import { useI18n } from "@/i18n";
 
 export interface Ancestor {

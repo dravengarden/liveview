@@ -1,43 +1,9 @@
-// ImageLightbox — a fullscreen image gallery with zoom + pan, driven by pointer
-// events so one code path serves mouse, touch, and pen:
-//
-//   - wheel / pinch          → zoom toward the cursor / pinch midpoint (ANYWHERE
-//                              over the backdrop, not just on the image)
-//   - tap the image          → toggle zoom (in at the tap point, or back to fit)
-//   - tap the backdrop        → close
-//   - drag (zoomed in)       → pan
-//   - drag sideways (at fit) → previous / next image
-//   - drag down (at fit)     → swipe-to-dismiss, backdrop fades with distance
-//   - ← / → arrows           → previous / next image
-//   - Esc / ✕                → close
-//
-// Pointer events are bound to the OVERLAY (not the <img>), so every gesture
-// works over the whole near-black backdrop; the dock bar stops propagation so a
-// control tap isn't read as a dismiss.
-//
-// The gesture machinery lives in ./image-lightbox-gestures (imperative refs
-// written straight to the DOM, no React re-render per frame); this file is the
-// presentation + the open/index plumbing.
-//
-// Document side effects, deliberately scoped: this DOES `createPortal` to
-// document.body — a fullscreen lightbox must escape any transformed /
-// `overflow:hidden` ancestor to cover the viewport, and portal alone appends a
-// fixed node without touching body overflow or `#root`. It does NOT lock body
-// scroll (no `document.body.style.overflow`): that mutation perturbs the iOS
-// visual viewport, which a cross-origin portal host mirrors into the iframe
-// height — the same flash the sheet primitives avoid. `touchAction: none` on the
-// overlay + image blocks touch-scrolling the background instead.
-//
-// Business-free: presentational only. The caller owns the gallery array and the
-// open/index state.
+// The lightbox's presentation: the near-black backdrop, the image and one bottom
+// dock of controls. Gestures, keys and the portal live in image-lightbox.tsx.
 
-import { useCallback, useEffect, useRef } from "react";
-import { createPortal } from "react-dom";
-import { Box, IconButton, SvgIcon, useTheme } from "@mui/material";
-import { FloatingActionIsland } from "./bottom-sheet.tsx";
-import { useLightboxGestures } from "./image-lightbox-gestures.ts";
-import { haptic as fireHaptic } from "./haptics.ts";
-import { useShellLabels } from "./shell-labels.tsx";
+import type { PointerEvent as ReactPointerEvent, Ref } from "react";
+import { Box, IconButton, SvgIcon } from "@mui/material";
+import { FloatingActionIsland } from "./bottom-sheet.view.tsx";
 
 export interface GalleryImage {
   src: string;
@@ -54,124 +20,74 @@ export interface GalleryImage {
   themed?: boolean;
 }
 
-export interface ImageLightboxProps {
-  /** All zoomable images in the current context, in reading order. */
-  images: GalleryImage[];
-  /** Index of the open image, or `null` to keep the lightbox closed. */
-  index: number | null;
-  /** Request a different image (prev/next, swipe, arrow keys). */
-  onIndex: (index: number) => void;
-  onClose: () => void;
-  /**
-   * Paint a white plate (background + padding) behind the image. ON by default:
-   * white-bg diagrams and transparent line art would glare or vanish on the
-   * near-black backdrop, so docs/figure galleries want it. Set `false` for
-   * arbitrary screenshots / photos (e.g. a chat transcript) where a white frame
-   * looks wrong.
-   */
-  plate?: boolean;
-  /**
-   * Optional clearance below the control dock. Hosts with persistent bottom
-   * chrome can lift the dock above it instead of visually colliding with that
-   * chrome when the previewed image is itself an app screenshot.
-   */
-  controlsBottom?: number | string;
+export interface ImageLightboxViewProps {
+  readonly overlayRef: Ref<HTMLDivElement>;
+  readonly imgRef: Ref<HTMLImageElement>;
+  readonly image: GalleryImage;
+  /** Position of `image` in the gallery. */
+  readonly index: number;
+  /** Gallery size; a single image has no previous/next controls. */
+  readonly count: number;
+  readonly canPrev: boolean;
+  readonly canNext: boolean;
+  /** Paint a plate behind the image (see ImageLightboxProps.plate). */
+  readonly plate: boolean;
+  /** In dark mode a plated FIXED-colour figure (white-bg diagram / line art) goes
+   *  dark-native via invert + hue-rotate — the same the in-page figure plate uses
+   *  — so it reads identically enlarged instead of glaring white. */
+  readonly darkMode: boolean;
+  /** Clearance below the control dock; default is its own safe-area padding. */
+  readonly controlsBottom?: number | string | undefined;
+  readonly labels: {
+    readonly imagePreview: string;
+    readonly previousImage: string;
+    readonly nextImage: string;
+    readonly zoomIn: string;
+    readonly zoomOut: string;
+    readonly close: string;
+  };
+  readonly onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  readonly onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  readonly onPointerEnd: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  readonly onPointerCancel: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  readonly onImageLoad: () => void;
+  readonly zoomBy: (factor: number) => void;
+  readonly goPrev: () => void;
+  readonly goNext: () => void;
+  readonly onClose: () => void;
 }
 
-export function ImageLightbox(props: ImageLightboxProps): React.JSX.Element | null {
-  const {
-    images,
-    index,
-    onIndex,
-    onClose,
-    plate = true,
-    controlsBottom,
-  } = props;
-  // In dark mode a plated FIXED-colour figure (white-bg diagram / line art) goes
-  // dark-native via invert + hue-rotate — the same the in-page figure plate uses
-  // — so it reads identically enlarged instead of glaring white. A self-themed
-  // image (themed:true, e.g. a mermaid SVG re-rendered per mode) is already right
-  // for the mode and is NEVER inverted (see the per-image block below). Photos
-  // (plate=false) are never touched. (useTheme runs unconditionally — never gate
-  // a hook behind `&&`.)
-  const isDarkMode = useTheme().palette.mode === "dark";
-  const labels = useShellLabels();
-  const overlayRef = useRef<HTMLDivElement>(null);
-  const imgRef = useRef<HTMLImageElement>(null);
-
-  const open = index !== null && index >= 0 && index < images.length;
-  // Light tap when the lightbox DISMISSES — one central hook covering every close
-  // path (backdrop tap, Esc, ✕, swipe-down, programmatic). Open is covered by the
-  // thumbnail's own press. (Open isn't a custom MuiModal, so the global delegation
-  // can't see its dismiss; this is the equivalent of DetentSheet's dismiss tap.)
-  const wasOpen = useRef(false);
-  useEffect(() => {
-    if (wasOpen.current && !open) {
-      fireHaptic("light");
-    }
-    wasOpen.current = open;
-  }, [open]);
-  const current = open && index !== null ? images[index] : undefined;
-  const src = current?.src ?? null;
-  const canPrev = open && index !== null && index > 0;
-  const canNext = open && index !== null && index < images.length - 1;
-
-  const goPrev = useCallback(() => {
-    if (index !== null && index > 0) {
-      onIndex(index - 1);
-    }
-  }, [index, onIndex]);
-  const goNext = useCallback(() => {
-    if (index !== null && index < images.length - 1) {
-      onIndex(index + 1);
-    }
-  }, [index, images.length, onIndex]);
-
-  const { onPointerDown, onPointerMove, onPointerEnd, onPointerCancel, onImageLoad, zoomBy } = useLightboxGestures({
-    imgRef,
-    overlayRef,
-    open,
-    src,
-    canPrev,
-    canNext,
-    goPrev,
-    goNext,
-    onClose,
-  });
-
-  // Key shortcuts while open. No body-scroll lock — see the file header.
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      } else if (e.key === "ArrowLeft") {
-        goPrev();
-      } else if (e.key === "ArrowRight") {
-        goNext();
-      }
-    };
-    globalThis.addEventListener("keydown", onKey);
-    return () => {
-      globalThis.removeEventListener("keydown", onKey);
-    };
-  }, [open, onClose, goPrev, goNext]);
-
-  if (!open || index === null || current === undefined) {
-    return null;
-  }
-
+export function ImageLightboxView({
+  overlayRef,
+  imgRef,
+  image,
+  index,
+  count,
+  canPrev,
+  canNext,
+  plate,
+  darkMode,
+  controlsBottom,
+  labels,
+  onPointerDown,
+  onPointerMove,
+  onPointerEnd,
+  onPointerCancel,
+  onImageLoad,
+  zoomBy,
+  goPrev,
+  goNext,
+  onClose,
+}: ImageLightboxViewProps): React.JSX.Element {
   // Per-image plate: a self-themed figure (mermaid) is already correct for the
   // mode, so it's never inverted and gets a mode-matched plate (a subtle dark
   // card in dark mode, white in light); a fixed-colour figure keeps the white
   // plate + dark-mode invert.
-  const selfThemed = current.themed === true;
-  const invertPlate = plate && !selfThemed && isDarkMode;
+  const selfThemed = image.themed === true;
+  const invertPlate = plate && !selfThemed && darkMode;
   let plateBg = "transparent";
   if (plate) {
-    plateBg = selfThemed && isDarkMode ? "rgba(255, 255, 255, 0.06)" : "#ffffff";
+    plateBg = selfThemed && darkMode ? "rgba(255, 255, 255, 0.06)" : "#ffffff";
   }
   const previousIcon = <ControlIcon path="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z" />;
   const nextIcon = <ControlIcon path="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />;
@@ -181,7 +97,7 @@ export function ImageLightbox(props: ImageLightboxProps): React.JSX.Element | nu
     <ControlIcon path="M18.3 5.71 16.89 4.3 12 9.17 7.11 4.3 5.7 5.71 10.59 10.6 5.7 15.49 7.11 16.9 12 12.01 16.89 16.9 18.3 15.49 13.41 10.6z" />
   );
 
-  return createPortal(
+  return (
     <Box
       ref={overlayRef}
       role="dialog"
@@ -221,8 +137,8 @@ export function ImageLightbox(props: ImageLightboxProps): React.JSX.Element | nu
     >
       <img
         ref={imgRef}
-        src={current.src}
-        alt={current.alt}
+        src={image.src}
+        alt={image.alt}
         onLoad={onImageLoad}
         draggable={false}
         style={{
@@ -267,7 +183,7 @@ export function ImageLightbox(props: ImageLightboxProps): React.JSX.Element | nu
         onPointerDown={(e) => e.stopPropagation()}
         onPointerUp={(e) => e.stopPropagation()}
       >
-        {current.alt ? <div style={captionStyle}>{current.alt}</div> : null}
+        {image.alt ? <div style={captionStyle}>{image.alt}</div> : null}
         <Box
           sx={{
             // Three 44 px targets already consume 132 px before the flex gaps
@@ -276,21 +192,21 @@ export function ImageLightbox(props: ImageLightboxProps): React.JSX.Element | nu
             // a real 12 px optical inset on both sides, and let the dock grow
             // with the root rem scale used by the controls. Galleries reserve
             // the same inset around their five controls and counter.
-            width: images.length > 1 ? "max(308px, calc(16.5rem + 44px))" : "max(164px, calc(8.25rem + 32px))",
+            width: count > 1 ? "max(308px, calc(16.5rem + 44px))" : "max(164px, calc(8.25rem + 32px))",
             maxWidth: "100%",
             pointerEvents: "auto",
           }}
         >
           <FloatingActionIsland maxWidth="100%" tone="dark">
             <Box sx={barSx}>
-              {images.length > 1
+              {count > 1
                 ? (
                   <>
                     <IconButton aria-label={labels.previousImage} onClick={goPrev} disabled={!canPrev} sx={ctrlBtnSx}>
                       {previousIcon}
                     </IconButton>
                     <Box component="span" sx={counterSx}>
-                      {index + 1} / {images.length}
+                      {index + 1} / {count}
                     </Box>
                     <IconButton aria-label={labels.nextImage} onClick={goNext} disabled={!canNext} sx={ctrlBtnSx}>
                       {nextIcon}
@@ -311,8 +227,7 @@ export function ImageLightbox(props: ImageLightboxProps): React.JSX.Element | nu
           </FloatingActionIsland>
         </Box>
       </div>
-    </Box>,
-    document.body,
+    </Box>
   );
 }
 

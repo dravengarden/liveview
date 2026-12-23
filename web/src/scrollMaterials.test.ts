@@ -7,6 +7,11 @@ async function source(path: string): Promise<string> {
   return await readFile(new URL(path, ROOT), "utf8");
 }
 
+/** A surface split across files: every rule below must hold across all of them. */
+async function sources(...paths: string[]): Promise<string> {
+  return (await Promise.all(paths.map(source))).join("\n");
+}
+
 function assertAbsent(
   contents: string,
   pattern: RegExp,
@@ -29,27 +34,52 @@ function assertPresent(
 
 test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   // The shelf spans the screen and its card component; every shelf rule below
-  // must hold across both files.
+  // must hold across all of its files.
   const landing = [
     await source("components/Landing.tsx"),
     await source("components/ShelfCard.tsx"),
+    await source("ui/ShelfCard.view.tsx"),
+    await source("components/SearchHighlight.tsx"),
+    await source("ui/SearchHighlight.view.tsx"),
     await source("library/SearchField.tsx"),
+    await source("ui/SearchField.view.tsx"),
     await source("library/SortFilterSheet.tsx"),
     await source("library/LocationSheet.tsx"),
   ].join("\n");
-  const artwork = await source("components/CoverTile.tsx");
-  const segmented = await source("components/SegmentedPill.tsx");
+  const artwork = await sources("components/CoverTile.tsx", "ui/CoverTile.view.tsx");
+  const segmented = await source("ui/SegmentedPill.view.tsx");
   const syncIndicator = await source("components/SyncIndicator.tsx");
-  const scrollToTop = await source("components/ScrollToTopButton.tsx");
+  const scrollToTop = await sources(
+    "components/ScrollToTopButton.tsx",
+    "ui/ScrollToTopButton.view.tsx",
+  );
   const nowPlayingRow = await source("components/NowPlayingRow.tsx");
-  const navShell = await source("_shell/nav-shell.tsx");
-  const spatialDrawer = await source("_shell/spatial-drawer.ts");
-  const temporaryNav = await source("_shell/temporary-nav.tsx");
+  const navShell = await sources(
+    "shell/nav-shell.view.tsx",
+    "shell/nav-shell.tsx",
+    "shell/use-nav-shell.ts",
+  );
+  const spatialDrawer = await source("shell/spatial-drawer.ts");
+  const temporaryNav = await sources(
+    "shell/temporary-nav.view.tsx",
+    "shell/temporary-nav.tsx",
+  );
   const sidebar = await source("components/Sidebar.tsx");
-  const playbackBar = await source("components/PlaybackBar.tsx");
+  const playbackBar = await sources(
+    "components/PlaybackBar.tsx",
+    "ui/ProgressFilament.view.tsx",
+  );
   const spatialPlayback = await source("components/SpatialPlaybackPreview.tsx");
-  const detentSheet = await source("_shell/detent-sheet.tsx");
-  const lightboxGestures = await source("_shell/image-lightbox-gestures.ts");
+  const detentSheet = await sources(
+    "shell/use-detent-sheet.ts",
+    "shell/detent-sheet.tsx",
+    "shell/detent-sheet.view.tsx",
+  );
+  const lightboxGestures = await source("shell/image-lightbox-gestures.ts");
+  const imageLightbox = await sources(
+    "shell/image-lightbox.view.tsx",
+    "shell/image-lightbox.tsx",
+  );
   const nativeSync = await source("native-sync.ts");
   const apm = await source("apm.ts");
   const preloadDriver = await source("hooks/useAudioPreloadDriver.ts");
@@ -186,7 +216,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   );
   assertPresent(
     artwork,
-    /src=\{cardBackdropSrc\(slug\)\}/,
+    /<ShelfCardArtworkView\s+src=\{cardBackdropSrc\(slug\)\}/,
     "shelf cards must use the compact DAG artwork rendition",
   );
   assertPresent(
@@ -236,13 +266,23 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   );
   assertPresent(
     landing,
-    /data-lv-search-clear[\s\S]{0,300}landing\.searchClear/,
+    /data-lv-search-clear[\s\S]{0,300}labels\.clear/,
     "expanded phone search must expose a clear action",
   );
   assertPresent(
     landing,
-    /data-lv-search-dismiss[\s\S]{0,900}landing\.searchHideKeyboard/,
+    /<SearchFieldView[\s\S]{0,200}clear: t\("landing\.searchClear"\)/,
+    "the clear action must carry its localized name",
+  );
+  assertPresent(
+    landing,
+    /data-lv-search-dismiss[\s\S]{0,900}labels\.hideKeyboard/,
     "expanded phone search must expose a keyboard-dismiss action",
+  );
+  assertPresent(
+    landing,
+    /<SearchFieldView[\s\S]{0,300}hideKeyboard: t\("landing\.searchHideKeyboard"\)/,
+    "the keyboard-dismiss action must carry its localized name",
   );
   assertPresent(
     landing,
@@ -514,7 +554,10 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     /backdropFilter|WebkitBackdropFilter|\bfilter:/,
     "the spatial playback companion",
   );
-  const bottomDock = await source("_shell/bottom-dock.tsx");
+  const bottomDock = await sources(
+    "shell/bottom-dock.view.tsx",
+    "shell/bottom-dock.tsx",
+  );
   assertPresent(
     bottomDock,
     /data-lv-dock[\s\S]{0,700}bgcolor: "background\.default"/,
@@ -654,7 +697,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     "settled lightbox zoom must bake scale into layout before 1:1 panning",
   );
   assertAbsent(
-    await source("_shell/image-lightbox.tsx"),
+    imageLightbox,
     /willChange:\s*"transform"/,
     "the lightbox image must not be permanently promoted before its zoom scale is known",
   );
@@ -664,7 +707,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     "cancelled lightbox gestures must only clean up and settle",
   );
   assertPresent(
-    await source("_shell/image-lightbox.tsx"),
+    imageLightbox,
     /onPointerCancel=\{onPointerCancel\}[\s\S]{0,80}onLostPointerCapture=\{onPointerCancel\}/,
     "the lightbox must settle system-cancelled and capture-lost gestures",
   );
@@ -679,12 +722,14 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     "lightbox viewport changes must invoke geometry settling and clean up the listener",
   );
   assertPresent(
-    `${lightboxGestures}\n${await source("_shell/image-lightbox.tsx")}`,
+    `${lightboxGestures}\n${imageLightbox}`,
     /onImageLoad: settleGeometry[\s\S]{0,12000}onLoad=\{onImageLoad\}/,
     "lightbox image decode must refresh cached geometry before gestures",
   );
-  const imageLightbox = await source("_shell/image-lightbox.tsx");
-  const bottomSheet = await source("_shell/bottom-sheet.tsx");
+  const bottomSheet = await sources(
+    "shell/bottom-sheet.view.tsx",
+    "shell/bottom-sheet.tsx",
+  );
   assertPresent(
     imageLightbox,
     /<FloatingActionIsland maxWidth="100%" tone="dark">/,
@@ -905,7 +950,10 @@ test("focusing a text field never triggers the iOS page zoom", async () => {
 });
 
 test("search highlighting stays a flat tint", async () => {
-  const highlight = await source("components/SearchHighlight.tsx");
+  const highlight = await sources(
+    "components/SearchHighlight.tsx",
+    "ui/SearchHighlight.view.tsx",
+  );
   assertAbsent(
     highlight,
     /backdrop-filter|backdropFilter|mixBlendMode|filter:/,

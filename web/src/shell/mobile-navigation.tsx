@@ -1,7 +1,7 @@
-import { Drawer } from "@mui/material";
 import type { ReactNode } from "react";
 
 import { DetentSheet } from "./detent-sheet.tsx";
+import { MobileNavigationDrawerView } from "./mobile-navigation.view.tsx";
 import { useShellLabels } from "./shell-labels.tsx";
 
 export function MobileNavigation({
@@ -29,23 +29,8 @@ export function MobileNavigation({
     );
   }
   return (
-    <Drawer
-      anchor="top"
-      open={open}
-      onClose={onClose}
-      ModalProps={{ keepMounted: true }}
-      slotProps={{
-        paper: {
-          sx: {
-            maxHeight: "85dvh",
-            pt: "env(safe-area-inset-top, 0px)",
-            display: "flex",
-            flexDirection: "column",
-          },
-        },
-      }}
-    >
+    <MobileNavigationDrawerView open={open} onClose={onClose}>
       {children}
-    </Drawer>
+    </MobileNavigationDrawerView>
   );
 }

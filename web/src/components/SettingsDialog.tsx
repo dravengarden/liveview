@@ -15,14 +15,15 @@ import {
   ExpandMore as ExpandIcon,
 } from "@mui/icons-material";
 import { useState } from "react";
-import { SettingsSheet } from "../_shell";
+import { SettingsSheet } from "../shell";
 import type { MenuBarSettings, Theme, ThemeMode, ThemeVariant } from "@/types/settings.domain";
 import { THEME_VARIANTS, VARIANT_OPTIONS } from "@/types/settings.domain";
 import { FONT_PRESETS } from "@/fonts";
 import { UI_LANGUAGES, useI18n } from "@/i18n";
 import { OfflineSection } from "./OfflineSection";
 import { AudioPreparation } from "./AudioPreparation";
-import { SegmentedPill } from "./SegmentedPill";
+import { SegmentedPill } from "@/ui/SegmentedPill.view.tsx";
+import { SettingRow } from "@/ui/SettingRow.view.tsx";
 import { offlineDownloadsAvailable } from "@/native-sync";
 import { useStore } from "@/_store/mod.ts";
 import { sleepDefault } from "@/audio/sleep-default";
@@ -144,33 +145,6 @@ function getThemeColors(themeValue: Theme): ThemeColors {
     case "plum":
       return { bg: "#171321", fg: "#f0ebf7", accent: "#ae8dde" };
   }
-}
-
-/** A settings row: a label + one-line description on the left, a compact control
- *  on the right (the Matrix settings pattern — taps cleanly, self-documents). */
-function Row(
-  { label, desc, control }: {
-    label: string;
-    desc: string;
-    control: React.ReactNode;
-  },
-): React.JSX.Element {
-  return (
-    <Stack
-      direction="row"
-      alignItems="center"
-      justifyContent="space-between"
-      spacing={2}
-    >
-      <Stack sx={{ minWidth: 0 }}>
-        <Typography variant="body2">{label}</Typography>
-        <Typography variant="caption" color="text.secondary">
-          {desc}
-        </Typography>
-      </Stack>
-      {control}
-    </Stack>
-  );
 }
 
 export function SettingsButton({
@@ -483,9 +457,9 @@ export function SettingsButton({
                 /* Reading font size — a multiplier on the reading text only (shown
               as a percentage); the chrome stays at its fixed size. */
               }
-              <Row
+              <SettingRow
                 label={t("settings.fontSize")}
-                desc={t("settings.fontSizeDesc")}
+                hint={t("settings.fontSizeDesc")}
                 control={
                   <Select
                     size="small"
@@ -509,9 +483,9 @@ export function SettingsButton({
                 /* Reading margin — left/right padding of the reading column (works on
               mobile, unlike a max-width). */
               }
-              <Row
+              <SettingRow
                 label={t("settings.margin")}
-                desc={t("settings.marginDesc")}
+                hint={t("settings.marginDesc")}
                 control={
                   <Select
                     size="small"
@@ -532,9 +506,9 @@ export function SettingsButton({
                 }
               />
 
-              <Row
+              <SettingRow
                 label={t("settings.lineHeight")}
-                desc={t("settings.lineHeightDesc")}
+                hint={t("settings.lineHeightDesc")}
                 control={
                   <Select
                     size="small"
@@ -566,9 +540,9 @@ export function SettingsButton({
                 {t("settings.playback")}
               </Typography>
               <AudioPreparation />
-              <Row
+              <SettingRow
                 label={t("settings.sleepDefault")}
-                desc={t("settings.sleepDefaultDesc")}
+                hint={t("settings.sleepDefaultDesc")}
                 control={
                   <Select
                     size="small"

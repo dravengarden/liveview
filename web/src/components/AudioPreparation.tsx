@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Box, Button, Collapse, Typography } from "@mui/material";
 import { BUNDLED, REMOTE } from "@/apiBase";
 import { useI18n } from "@/i18n";
-import { useSettingsSurfaceOpen } from "@/_shell/settings-sheet.tsx";
+import { useSettingsSurfaceOpen } from "@/shell/settings-sheet.tsx";
 
 interface Status { paused: boolean; total: number; ready: number; running: number; waiting: number; failed: number }
 const base = (): string => BUNDLED ? REMOTE : "";

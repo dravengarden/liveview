@@ -2,7 +2,6 @@ import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import CloseIcon from "@mui/icons-material/Close";
 import { alpha, Box, Button, ButtonBase, IconButton, Typography } from "@mui/material";
 import type { ReactNode } from "react";
-import { useShellLabels } from "./shell-labels.tsx";
 
 function DrawerActionIsland(
   { width, children }: { readonly width: number; readonly children: ReactNode },
@@ -51,18 +50,26 @@ function DrawerActionIsland(
   );
 }
 
-export function TemporaryNav(
-  { title, backLabel, onBack, onClose, spatial, actions, children }: {
-    readonly title?: string | undefined;
-    readonly backLabel?: string | undefined;
-    readonly onBack?: (() => void) | undefined;
-    readonly onClose: () => void;
-    readonly spatial: boolean;
-    readonly actions?: ReactNode;
-    readonly children: ReactNode;
-  },
+export interface TemporaryNavViewProps {
+  readonly title?: string | undefined;
+  readonly backLabel?: string | undefined;
+  readonly onBack?: (() => void) | undefined;
+  readonly onClose: () => void;
+  /** Full-height side rail with bottom action islands, instead of a header. */
+  readonly spatial: boolean;
+  readonly actions?: ReactNode;
+  readonly labels: {
+    /** Fallback name of the back control. */
+    readonly back: string;
+    readonly closeNavigation: string;
+  };
+  readonly children: ReactNode;
+}
+
+/** The frame around the navigation body while it is temporary. */
+export function TemporaryNavView(
+  { title, backLabel, onBack, onClose, spatial, actions, labels, children }: TemporaryNavViewProps,
 ): ReactNode {
-  const labels = useShellLabels();
   if (spatial) {
     return (
       <Box

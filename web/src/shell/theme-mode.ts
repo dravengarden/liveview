@@ -13,7 +13,7 @@
 import { useMediaQuery } from "@mui/material";
 import { useState } from "react";
 
-import type { ThemeChoice, ThemeMode } from "./theme-types.ts";
+import type { ThemeChoice, ThemeMode } from "./theme-types.domain.ts";
 
 const CHOICES: readonly ThemeChoice[] = ["system", "light", "dark"];
 

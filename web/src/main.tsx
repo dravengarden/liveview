@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { I18nProvider } from "./i18n";
 import { AudioPlayerProvider } from "./audio/player";
-import { installHaptics } from "./_shell";
+import { installHaptics } from "./shell";
 import {
   BUNDLED,
   installApiShim,
@@ -79,7 +79,7 @@ try {
 // and popup app-wide — the "don't miss any" baseline, with coalescing so an
 // explicit haptic() never double-buzzes. On iOS only the native Tauri haptics
 // plugin fires (Safari/PWA has no reliable web haptic); a harmless no-op
-// elsewhere. See _shell/haptic-delegation.
+// elsewhere. See shell/haptic-delegation.
 installHaptics();
 
 const rootElement = document.getElementById("root");

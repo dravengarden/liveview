@@ -71,10 +71,10 @@ import {
 import { LocationButton, LocationSheet } from "@/library/LocationSheet";
 import { SearchField } from "@/library/SearchField";
 import { FILTER_KIND_LABEL, SortFilterSheet } from "@/library/SortFilterSheet";
-import { BrandMark } from "./BrandMark";
+import { BrandMark } from "@/ui/BrandMark.view.tsx";
 import { ScrollToTopButton } from "./ScrollToTopButton";
 import { SyncIndicator } from "./SyncIndicator";
-import { BottomDock } from "@/_shell/bottom-dock.tsx";
+import { BottomDock } from "@/shell/bottom-dock.tsx";
 import { Highlighted } from "./SearchHighlight";
 import { ShelfCard } from "./ShelfCard";
 import { shelfEntries, type ShelfEntry } from "@/library/shelf.domain";

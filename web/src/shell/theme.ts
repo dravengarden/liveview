@@ -5,7 +5,7 @@
 
 import { createTheme, type Theme } from "@mui/material/styles";
 
-import type { ThemeMode } from "./theme-types.ts";
+import type { ThemeMode } from "./theme-types.domain.ts";
 
 // A device whose primary input can't hover (phone/tablet). Read ONCE — pointer
 // capability doesn't change at runtime. Drives the MuiTooltip default below.

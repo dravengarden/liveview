@@ -8,7 +8,7 @@
 // (web/src/hooks/useAutoUpdate.ts). Only the banner is shared React state (read
 // via useConnectionBanner); the WebSocket stays in the single useWebSocket hook.
 
-import { type Banner, type BannerKind, createConnectionStore } from "@/_shell";
+import { type Banner, type BannerKind, createConnectionStore } from "@/shell";
 import { applyReaderUpdate } from "./pwa-update.ts";
 import { setPwaBackendConnected } from "./pwa.ts";
 

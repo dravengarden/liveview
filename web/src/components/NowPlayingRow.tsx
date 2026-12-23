@@ -1,7 +1,7 @@
 import { rem, tap } from "@/px";
 import { Box, ButtonBase, CircularProgress, IconButton, Typography } from "@mui/material";
 import { Pause, PlayArrow, Tune } from "@mui/icons-material";
-import { DockPortal } from "@/_shell/bottom-dock.tsx";
+import { DockPortal } from "@/shell/bottom-dock.tsx";
 import { useAudioPlayer, useAudioTime } from "@/audio/player";
 import { useI18n } from "@/i18n";
 import { playbackControls } from "@/signals.ts";
