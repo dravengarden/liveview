@@ -49,4 +49,5 @@ export const WarmNight = meta.story({
 export const Empty = meta.story({
   args: { children: null },
   ...scene({ fixtureName: "following-system", fixtures: FollowingSystem }),
+  tags: ["scene", "renders-nothing"],
 });

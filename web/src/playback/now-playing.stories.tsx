@@ -24,6 +24,7 @@ export const Row = meta.story({
 });
 export const RowEmpty = meta.story({
   ...scene({ fixtureName: "nothing", fixtures: Nothing }),
+  tags: ["scene", "renders-nothing"],
   render: () => <NowPlayingRowConnector hidden={false} onGoTo={nothing} />,
 });
 export const RowHuge = meta.story({
@@ -39,8 +40,11 @@ export const RowVerbose = meta.story({
   render: () => <NowPlayingRowConnector hidden={false} onGoTo={nothing} />,
 });
 
+// A phone shows this control in every state. A wide screen, which is what the
+// story check renders, shows it only while nothing is loaded.
 export const Rail = meta.story({
   ...scene({ fixtureName: "playing", fixtures: Playing, alternatives, failures }),
+  tags: ["scene", "renders-nothing"],
   render: () => <SpatialPlaybackPreviewConnector onStartCurrent={nothing} />,
 });
 export const RailReady = meta.story({
@@ -49,10 +53,12 @@ export const RailReady = meta.story({
 });
 export const RailPaused = meta.story({
   ...scene({ fixtureName: "paused", fixtures: Paused }),
+  tags: ["scene", "renders-nothing"],
   render: () => <SpatialPlaybackPreviewConnector onStartCurrent={nothing} />,
 });
 export const RailLoading = meta.story({
   ...scene({ fixtureName: "buffering", fixtures: Buffering }),
+  tags: ["scene", "renders-nothing"],
   render: () => <SpatialPlaybackPreviewConnector onStartCurrent={nothing} />,
 });
 

@@ -30,6 +30,7 @@ export const Banner = meta.story({
 export const Empty = meta.story({
   args: { shelf: () => null },
   ...scene({ fixtureName: "on-shelf", fixtures: OnShelf }),
+  tags: ["scene", "renders-nothing"],
 });
 /** The screen never scrolls; the surface in it does. */
 export const Huge = meta.story({

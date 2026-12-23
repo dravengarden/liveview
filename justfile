@@ -94,6 +94,11 @@ test:
   CARGO_TARGET_DIR={{native-target-dir}} cargo test --locked --manifest-path app/src-tauri/Cargo.toml --all-targets
   cd web && bun install --frozen-lockfile && bun run test
 
+# Build every web component story and render it in the dev shell's Chromium.
+stories:
+  cd web && bun install --frozen-lockfile && bun run storybook:build --quiet
+  cd web && bun run storybook:check --chromium "${CHROMIUM:?run just through nix develop}"
+
 # Run the PostgreSQL-backed store tests. Unlike `just test`, a missing
 # DATABASE_URL fails instead of skipping.
 test-db:
@@ -135,10 +140,10 @@ plugin-check:
   bash tools/check-ios-simulator-plugin.sh
 
 # Run the complete local quality gate.
-verify: toolchain-check check dependencies test build native-metadata plugin-check
+verify: toolchain-check check dependencies test stories build native-metadata plugin-check
 
 # Remove generated Rust and web build output.
 clean:
   cargo clean
   cargo clean --manifest-path app/src-tauri/Cargo.toml
-  rm -rf web/dist web/node_modules
+  rm -rf web/dist web/storybook-static web/node_modules

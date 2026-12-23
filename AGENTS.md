@@ -17,6 +17,7 @@ just build            # build the embedded release binary
 just check            # formatting, linting, and type checks
 just storybook        # component stories (development only)
 just test             # Rust, native-host, and web tests
+just stories          # build and render every component story in Chromium
 just verify           # the complete local quality gate
 nix build             # reproducible package build
 ```
@@ -36,6 +37,8 @@ store. The TypeScript IDB replica is the content store; `lvsync://localhost`
 remains the document origin and thin host scheme. Native refreshes overlay
 bytes from a configured LiveView server. Do not reintroduce `lv-sync/` or
 `plugins/lvsync/` as a content store.
+
+`just stories` takes Chromium from the development shell; do not install a browser.
 
 Before changing `web/src/`, read
 [specs/architecture/web-modules.md](specs/architecture/web-modules.md): the

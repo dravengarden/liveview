@@ -112,6 +112,8 @@
         };
       });
       kokoroTts = import ./nix/kokoro.nix { inherit pkgs; };
+      # Chromium without its window system: about a third of the full package.
+      chromium = pkgs.playwright-driver.components.chromium-headless-shell;
 
       # Vendor only npm dependencies in the fixed-output derivation. Application
       # source is compiled later in a normal derivation, so source changes can
@@ -289,6 +291,8 @@
           pkgs.sqlite
           edgeTts
         ];
+        # `just stories` renders every component story in this browser.
+        CHROMIUM = "${chromium}/chrome-headless-shell-linux64/chrome-headless-shell";
         # Tauri's Linux host build compiles the desktop webview backend even
         # though the primary native target is iOS/macOS. Keeping these here lets
         # `just verify` type-check and test the plugin on a clean Linux checkout.

@@ -58,7 +58,9 @@ function nativeHaptic(command: string, args?: unknown): boolean {
 function webVibrate(ms: number): void {
   try {
     const nav = globalThis.navigator;
-    if (typeof nav?.vibrate === "function") {
+    // Before the first tap on the page a browser refuses to vibrate and logs an
+    // error, for example for a sheet that is open from the start.
+    if (typeof nav?.vibrate === "function" && nav.userActivation?.hasBeenActive !== false) {
       nav.vibrate(ms);
     }
   } catch {

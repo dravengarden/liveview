@@ -20,6 +20,7 @@ export const Offline = meta.story({
 });
 export const Empty = meta.story({
   ...scene({ fixtureName: "connected", fixtures: Connected }),
+  tags: ["scene", "renders-nothing"],
 });
 export const Reconnected = meta.story({
   ...scene({ fixtureName: "recovered", fixtures: Recovered }),

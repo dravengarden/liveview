@@ -63,6 +63,7 @@ export const Chapter = meta.story({
 });
 export const ChapterEmpty = meta.story({
   ...scene({ fixtureName: "empty-chapter", fixtures: EmptyChapter }),
+  tags: ["scene", "renders-nothing"],
 });
 export const ChapterHuge = meta.story({
   ...scene({ fixtureName: "huge-chapter", fixtures: HugeChapter }),
@@ -90,6 +91,7 @@ export const CsvHuge = meta.story({ ...scene({ fixtureName: "huge-csv", fixtures
 export const Json = meta.story({ ...scene({ fixtureName: "json", fixtures: JsonDocument }) });
 export const JsonEmpty = meta.story({
   ...scene({ fixtureName: "empty-json", fixtures: EmptyJson }),
+  tags: ["scene", "renders-nothing"],
 });
 export const JsonHuge = meta.story({ ...scene({ fixtureName: "huge-json", fixtures: HugeJson }) });
 export const JsonBroken = meta.story({
@@ -153,6 +155,7 @@ export const InteractiveChanged = meta.story({
 });
 export const InteractiveEmpty = meta.story({
   ...scene({ fixtureName: "empty-interactive", fixtures: EmptyInteractive }),
+  tags: ["scene", "renders-nothing"],
 });
 export const InteractiveHuge = meta.story({
   ...scene({ fixtureName: "huge-interactive", fixtures: HugeInteractive }),

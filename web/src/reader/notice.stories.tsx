@@ -15,12 +15,14 @@ export const AudiobookMissing = meta.story({
 });
 export const Empty = meta.story({
   ...scene({ fixtureName: "no-notice", fixtures: NoNotice }),
+  tags: ["scene", "renders-nothing"],
 });
 export const Long = meta.story({
   ...scene({ fixtureName: "long-notice", fixtures: LongNotice }),
 });
 export const Dismissed = meta.story({
   ...scene({ fixtureName: "dismissed", fixtures: PositionSynced }),
+  tags: ["scene", "renders-nothing"],
   play: scriptPlay<StoryContext>(
     step("close the notice", async ({ canvas, userEvent }) => {
       await userEvent.click(await canvas.findByRole("button", { name: "close" }));

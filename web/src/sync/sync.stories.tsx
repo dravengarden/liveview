@@ -26,6 +26,7 @@ export const Reader = meta.story({
 });
 export const Empty = meta.story({
   ...scene({ fixtureName: "quiet", fixtures: Quiet }),
+  tags: ["scene", "renders-nothing"],
 });
 export const HugeReader = meta.story({
   ...scene({ fixtureName: "huge-book", fixtures: HugeQueue }),

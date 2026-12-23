@@ -62,6 +62,7 @@ export const Huge = meta.story({
 /** No book is open: there is nothing to stage. */
 export const Empty = meta.story({
   ...scene({ fixtureName: "on-shelf", fixtures: staged(OnShelf) }),
+  tags: ["scene", "renders-nothing"],
 });
 export const LongLabels = meta.story({
   ...scene({

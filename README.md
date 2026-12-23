@@ -528,6 +528,7 @@ just dev          # Start the frontend and backend development servers
 just build        # Build the embedded release binary
 just check        # Formatting, Clippy, and TypeScript checks
 just test         # Rust and web test suites
+just stories      # Render every web component story in the pinned Chromium
 just dependencies # Vulnerability, license, and dependency hygiene checks
 just verify       # Full local verification gate
 ```

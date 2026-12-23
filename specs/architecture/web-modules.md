@@ -128,11 +128,19 @@ Storybook, Fixtures and every Construct package except `@construct/runtime` MUST
 
 - Verified-by: `test:web/scripts/production-boundary.test.ts::the production build rejects Storybook, fixtures and Construct's development packages`
 
+### req-wm0011: Every story renders
+
+`just stories`, part of `just verify`, MUST build the Storybook and render every story in the pinned Chromium of the development shell. A render, uncaught or console error, a failed play function, a missing Service, or a story that shows nothing without the tag `renders-nothing` MUST fail it. A story that has the tag and shows something fails too.
+
+- Verified-by: `check:stories`
+
 ## Stories and tests
 
-Run `just storybook`. Each Connector gets Fixtures for the normal, empty, huge and failure cases, a `scene()` story for each, and a `x.canvas.ts` that lays them out. Import the preview as `#storybook/preview.tsx`; it already provides English, Chinese and `Verbose` strings.
+Run `just storybook`. Each Connector and Frame gets a `scene()` story for the normal, empty, huge and failure cases, with a Fixture for each, and a `x.canvas.ts` that lays them out. Import the preview as `#storybook/preview.tsx`; it already provides English, Chinese and `Verbose` strings.
 
 - Prefer `valueFixture`. A story can replace a value from the preview, but not one built with `effectFixture`.
 - Test rules as plain functions, Models through `seededRegistry(layer)`, and Views with `renderToStaticMarkup`. Use `withDocument` only when commits or events are the subject, and import React DOM inside it.
-- A story provides every Service its Connector reads. The gate builds the stories but does not run them, so after changing a Service's members or a Connector's Models, open the affected stories.
+- A story provides every Service its Connector reads. After changing a Service's members or a Connector's Models, run `just stories`; to render one story again, run `bun run storybook:check --chromium "$CHROMIUM" --story <id>` from `web/`.
+- The check renders a wide window (1280 × 800). A story that shows nothing there on purpose, such as a closed prompt or an empty file, has `tags: ["scene", "renders-nothing"]`.
+- A story about a Frame mounts it directly, with `emptyFixture()` when its slots need no Service. A decorator keeps what the owner would keep, such as whether the sheet is open. Use `ShellLabelsConnector` around it only when the story is about translated strings.
 - When a file moves, a source-reading test follows its path. Its assertions stay.

@@ -30,6 +30,7 @@ export const HugeNotes = meta.story({
 /** Nothing newer, or a check that failed: nothing is shown. */
 export const NothingToOffer = meta.story({
   ...scene({ fixtureName: "none", fixtures: NoRelease }),
+  tags: ["scene", "renders-nothing"],
 });
 export const StoreUnavailable = meta.story({
   ...scene({ fixtureName: "store-unavailable", fixtures: failures["store-unavailable"] }),

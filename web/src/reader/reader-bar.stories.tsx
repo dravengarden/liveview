@@ -65,6 +65,7 @@ export const Audiobook = meta.story({
 });
 export const Empty = meta.story({
   ...scene({ fixtureName: "nothing-open", fixtures: NothingOpen }),
+  tags: ["scene", "renders-nothing"],
 });
 export const ChapterUnknown = meta.story({
   ...scene({ fixtureName: "unknown-chapter", fixtures: UnknownChapter }),
