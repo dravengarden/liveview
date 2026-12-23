@@ -266,7 +266,13 @@ export function createReaderNavigation(
     // re-composite; see reader/shelfTransition.ts for the ordering.
     backToLanding: () =>
       returnToShelf(
-        { push: nativeNavPush, pop: nativeNavPop, ready: nativeNavReady, frame: requestAnimationFrame },
+        {
+          push: nativeNavPush,
+          pop: nativeNavPop,
+          ready: nativeNavReady,
+          // Not the bare function: WebKit rejects it as a method of this object.
+          frame: (cb) => void requestAnimationFrame(cb),
+        },
         () => {
           writeHash(null, null, null, false);
           showShelf();

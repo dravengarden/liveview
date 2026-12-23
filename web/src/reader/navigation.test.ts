@@ -233,3 +233,34 @@ test("a live push replaces only the chapter and edition on screen", () =>
     navigation.applyLive("book/README.md", "zh", "markdown", "new");
     assert.equal(navigation.chapter.get().content, "new");
   }));
+
+test("the native shell learns that the shelf has painted after a return", () =>
+  withReader(async ({ navigation, books }) => {
+    books.set([book]);
+    navigation.enterBook("book");
+    await shows({ navigation }, "book/README.md");
+    const posted: string[] = [];
+    Reflect.set(globalThis, "webkit", {
+      messageHandlers: {
+        lvNativeNav: { postMessage: ({ type }: { type: string }) => void posted.push(type) },
+      },
+    });
+    // WebKit rejects a call whose receiver is another object, unlike happy-dom.
+    const frame = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = function (this: unknown, callback) {
+      if (this !== undefined && this !== globalThis && this !== window) {
+        throw new TypeError(
+          "Can only call Window.requestAnimationFrame on instances of Window",
+        );
+      }
+      return Reflect.apply(frame, window, [callback]);
+    };
+    try {
+      navigation.backToLanding();
+      await until(() => posted.includes("ready"), "ready");
+      assert.deepEqual(posted, ["pop", "ready"]);
+    } finally {
+      globalThis.requestAnimationFrame = frame;
+      Reflect.deleteProperty(globalThis, "webkit");
+    }
+  }));
