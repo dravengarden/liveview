@@ -4,6 +4,7 @@
 # Web frontend
 /web/node_modules
 /web/dist
+/web/storybook-static
 
 # Root tool dependencies
 /node_modules

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "diagnostics": [
+    {
+      "path": "otaUpdater.test.ts",
+      "message": "Dynamic import/require cannot be verified by the authoring graph",
+      "count": 1
+    }
+  ]
+}

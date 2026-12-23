@@ -35,6 +35,10 @@ dev: shell
 dev-web:
   cd web && bun install --frozen-lockfile && bun run dev
 
+# Start Storybook for the web components (development only).
+storybook:
+  cd web && bun install --frozen-lockfile && bun run storybook
+
 # Start only the backend development server.
 dev-server:
   cargo run --locked -- --port 4159
@@ -74,6 +78,7 @@ check: shell website-check spec-check
   nixfmt --check flake.nix
   cd web && bun install --frozen-lockfile && bun run typecheck
   cd web && bun run lint
+  cd web && bun run authoring
 
 # Audit each independently locked Rust workspace that can be resolved on Linux.
 dependencies:
