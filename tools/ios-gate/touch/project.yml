@@ -1,0 +1,28 @@
+name: GateTouch
+options:
+  bundleIdPrefix: xyz.liveview.gate
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  GateTouch:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: GateTouch.m
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.liveview.gate.touch
+        GENERATE_INFOPLIST_FILE: YES
+        CLANG_ENABLE_MODULES: YES
+        CLANG_ENABLE_OBJC_ARC: YES
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+schemes:
+  GateTouch:
+    build:
+      targets:
+        GateTouch: [test]
+    test:
+      config: Debug
+      targets:
+        - GateTouch

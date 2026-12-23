@@ -1,0 +1,220 @@
+"""Finding, touching and reading the reader's page through a device.
+
+A device offers js(body), gesture(points), type(text), launch(), terminate(),
+home(), resume(), audio(command) and screenshot(path); see device.py.
+"""
+import json
+import time
+
+READER = "[data-lv-scroller=reader]"
+CLOSE = '[role=dialog] [aria-label="Close"]'
+PLAY = '[aria-label="Play"]'
+PAUSE = '[aria-label="Pause"]'
+PLAYBACK = '[aria-label="Playback"]'
+
+# The visible, topmost element for `label:`, `text:` or a CSS selector. An
+# element that something covers is not returned, so a tap always reaches it.
+FIND = """
+const query = %s;
+const prefix = (value) => (value || '').trim();
+let found;
+if (query.startsWith('label:'))
+  found = [...document.querySelectorAll('[aria-label]')]
+    .filter((e) => prefix(e.getAttribute('aria-label')).startsWith(query.slice(6)));
+else if (query.startsWith('text:'))
+  found = [...document.querySelectorAll(
+    'button,a,label,[role=button],[role=option],[role=tab],[role=menuitem]')]
+    .filter((e) => prefix(e.textContent).startsWith(query.slice(5)));
+else found = [...document.querySelectorAll(query)];
+const element = found.find((e) => {
+  const r = e.getBoundingClientRect();
+  const x = r.x + r.width / 2, y = r.y + r.height / 2;
+  if (!r.width || !r.height || x < 0 || y < 0 || x > innerWidth || y > innerHeight)
+    return false;
+  const top = document.elementFromPoint(x, y);
+  return !!top && (e.contains(top) || (e.tagName === 'INPUT' && top.contains(e)));
+});
+"""
+
+DIALOG = """
+const open = [...document.querySelectorAll('[role=dialog]')]
+  .filter((e) => getComputedStyle(e).visibility === 'visible' && !e.closest('[inert]'))
+  .map((e) => {
+  const r = e.getBoundingClientRect();
+  return { label: e.getAttribute('aria-label') || '', x: r.x, y: r.y, w: r.width, h: r.height };
+}).filter((r) => r.w && r.y < innerHeight - 40 && r.y + r.h > 40 && r.x < innerWidth - 40);
+return open[open.length - 1] || null;
+"""
+
+
+class Missing(RuntimeError):
+    pass
+
+
+class Page:
+    def __init__(self, device):
+        self.device = device
+        self.js = device.js
+        self.width, self.height = 0, 0
+
+    def measure(self):
+        self.width, self.height = self.js("return [innerWidth, innerHeight]")
+
+    def wait(self, condition, seconds=15, what=None):
+        """Wait for a JavaScript expression; return how long that took."""
+        begun = time.monotonic()
+        while time.monotonic() - begun < seconds:
+            if self.js(f"return !!({condition})"):
+                return time.monotonic() - begun
+            time.sleep(0.1)
+        raise Missing(what or condition[:80])
+
+    def box(self, query):
+        return self.js(
+            FIND % json.dumps(query)
+            + "if (!element) return null; const r = element.getBoundingClientRect();"
+            "return { x: r.x, y: r.y, w: r.width, h: r.height };"
+        )
+
+    def text(self, query):
+        return self.js(
+            FIND % json.dumps(query) + "return element ? element.textContent : null"
+        )
+
+    def tap_at(self, x, y):
+        self.device.gesture([(0, x, y), (0.05, x, y)])
+
+    def tap(self, query, seconds=8):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            box = self.box(query)
+            if box:
+                self.tap_at(box["x"] + box["w"] / 2, box["y"] + box["h"] / 2)
+                return box
+            time.sleep(0.15)
+        raise Missing(query)
+
+    def drag(self, x1, y1, x2, y2, seconds=0.25, hold=0.0):
+        steps = max(6, int(seconds * 60))
+        points = [
+            (seconds * i / steps, x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps)
+            for i in range(steps + 1)
+        ]
+        if hold:
+            points.append((seconds + hold, x2, y2))
+        self.device.gesture(points)
+
+    def flick(self, up=True, reach=0.42):
+        x = self.width * (0.45 if self.width < 600 else 0.6)
+        start = 0.72 if up else 0.3
+        end = start - reach if up else start + reach
+        self.drag(x, self.height * start, x, self.height * end, 0.13)
+
+    # -- places ---------------------------------------------------------------
+
+    def ready(self, seconds=40):
+        self.wait(
+            "document.querySelector('#root *') && globalThis.__LV_BOOTED__ === true",
+            seconds, "the reader did not start",
+        )  # fmt: skip
+        self.measure()
+
+    def launch(self):
+        self.device.launch()
+        self.ready()
+
+    def on_shelf(self):
+        return self.box("label:Sort & Filter") is not None
+
+    def shelf(self):
+        for _ in range(6):
+            if self.on_shelf():
+                time.sleep(0.6)
+                if self.on_shelf():
+                    return
+            elif self.dialog():
+                self.dismiss()
+            else:
+                self.js("location.hash = ''")
+            time.sleep(0.8)
+        raise Missing("the shelf")
+
+    def open(self, path, rendition="text"):
+        extra = "&lang=en&rendition=audio" if rendition == "audio" else ""
+        target = json.dumps("#" + path.replace("/", "%2F") + extra)
+        self.js(f"location.hash = {target}")
+        self.wait(
+            f"(document.querySelector('{READER}')?.textContent || '').length > 400",
+            20, f"chapter {path}",
+        )  # fmt: skip
+        time.sleep(1.2)
+
+    def reader_top(self):
+        return self.js(f"return document.querySelector('{READER}')?.scrollTop ?? null")
+
+    def reader_share(self):
+        """Where the reader stands in the chapter, from 0 to 1."""
+        return self.js(
+            f"const e = document.querySelector('{READER}');"
+            "return e ? e.scrollTop / Math.max(1, e.scrollHeight - e.clientHeight) : null"
+        )
+
+    def shelf_top(self):
+        return self.js(
+            """const all = [...document.querySelectorAll('[data-lv-scroller]')]
+              .filter((e) => e.getBoundingClientRect().width && e.dataset.lvScroller !== 'reader');
+              return all.length ? Math.max(...all.map((e) => e.scrollTop)) : null"""
+        )
+
+    # -- sheets ---------------------------------------------------------------
+
+    def dialog(self):
+        return self.js(DIALOG)
+
+    def dismiss(self):
+        """Drag the open sheet away, or tap beside a dialog that has no drag."""
+        for attempt in range(6):
+            box = self.dialog()
+            if not box:
+                return
+            if attempt and self.box(CLOSE):
+                self.tap(CLOSE)  # a full-height sheet may scroll instead
+            elif box["y"] + box["h"] < self.height - 20:
+                self.tap_at(8, self.height * 0.5)
+            else:
+                x = box["x"] + box["w"] / 2
+                top = max(box["y"], 0) + (14 if box["y"] > 30 else 78)
+                self.drag(x, top, x, self.height * 0.93, 0.22)
+            time.sleep(0.6)
+        raise Missing(f"the {box['label'] or 'open'} sheet stays")
+
+    # -- playback -------------------------------------------------------------
+
+    def playing(self):
+        return bool((self.device.audio() or {}).get("playing"))
+
+    def play(self, seconds=20):
+        """Start playback in the open chapter and wait until it really runs."""
+        if not self.playing():
+            # A text chapter offers to be read aloud before it shows a player.
+            aloud = "label:Read this page aloud"
+            self.wait(
+                """[...document.querySelectorAll('[aria-label]')].some((e) =>
+                   /^(Play|Read this page aloud)$/.test(e.getAttribute('aria-label')))""",
+                10, "a play control",
+            )  # fmt: skip
+            self.tap(PLAY if self.box(PLAY) else aloud)
+        begun = time.monotonic()
+        while time.monotonic() - begun < seconds:
+            if self.playing():
+                return time.monotonic() - begun
+            time.sleep(0.15)
+        raise Missing("playback did not start")
+
+    def stop_playback(self):
+        for _ in range(3):
+            if not self.playing():
+                return
+            if self.box(PAUSE):
+                self.tap(PAUSE)
+            time.sleep(0.5)

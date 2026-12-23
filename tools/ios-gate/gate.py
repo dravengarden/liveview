@@ -1,0 +1,739 @@
+#!/usr/bin/env python3
+"""LiveView's acceptance gate in the real iOS Simulator WKWebView.
+
+    python3 -B tools/ios-gate/gate.py --suite probe|functional|perf|update \\
+        --out DIR --cache DIR --budget-s SECONDS
+
+Exit 0: complete and passed. 1: failed. 2: out of budget, call again.
+See README.md in this directory.
+"""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+import traceback
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import backend as backends  # noqa: E402
+import build  # noqa: E402
+import checks  # noqa: E402
+import device as devices  # noqa: E402
+import library  # noqa: E402
+import netlib  # noqa: E402
+import perf  # noqa: E402
+from page import Missing, Page  # noqa: E402
+from proc import Children, OutOfBudget  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CLEANUP = 40  # seconds kept free to stop everything and write the result
+SESSION = 130  # least time worth booting a simulator for
+CHECK = 75  # least time worth starting one function check for
+LONG_CHECKS = {"offline": 200, "cold_resume": 110, "background_audio": 90}
+UPDATE = 330
+MAX_SHOTS = 16
+MAX_NOTES = 40
+MAX_LOG = 1_000_000
+MAX_OUT = 14 * 1024 * 1024  # the whole output directory
+URGENT = ("FAILED", "missing", "out of budget", "stopped")
+MAX_RUNS = 7
+SYNC_RATE = 300_000  # bytes per second of content during a load run
+CONTROLS = (checks.shelf_return, checks.cold_resume)
+
+
+class Stopped(BaseException):
+    """SIGTERM or SIGINT arrived."""
+
+
+class Clock:
+    def __init__(self, seconds):
+        self.begun = time.monotonic()
+        self.end = self.begun + seconds
+
+    def left(self):
+        return self.end - CLEANUP - time.monotonic()
+
+    def need(self, seconds, what):
+        if self.left() < seconds:
+            raise OutOfBudget(what)
+
+
+class Report:
+    """gate.json, rewritten after every step so that it is always current."""
+
+    def __init__(self, out, suite):
+        self.out = out
+        self.path = os.path.join(out, "gate.json")
+        self.shots = 0
+        shutil.rmtree(os.path.join(out, "screenshots"), ignore_errors=True)
+        self.log = open(os.path.join(out, "gate.log"), "a", encoding="utf-8")
+        self.data = {
+            "suite": suite, "ok": False, "complete": False, "step": "start",
+            "tests_passed": 0, "tests_failed": 0, "tests_skipped": 0,
+            "build_ms": 0, "test_ms": 0, "notes": [],
+        }  # fmt: skip
+        self.write()
+
+    def write(self):
+        with open(self.path + ".new", "w", encoding="utf-8") as out:
+            json.dump(self.data, out, indent=1, ensure_ascii=False)
+            out.write("\n")
+        os.replace(self.path + ".new", self.path)
+
+    def say(self, text):
+        line = f"{time.strftime('%H:%M:%S')} {text}"
+        print(line, flush=True)
+        self.log.write(line + "\n")
+        self.log.flush()
+
+    def step(self, text, done=False):
+        if done:
+            self.note(text)
+        else:
+            self.data["step"] = text
+        self.say(text)
+        self.write()
+
+    def note(self, text):
+        """Keep the most telling lines: what failed comes first."""
+        text = " ".join(str(text).split())[:300]
+        notes = self.data["notes"]
+        if text not in notes:
+            notes.append(text)
+            notes.sort(key=lambda line: not line.startswith(URGENT))
+            del notes[MAX_NOTES:]
+
+    def raw(self, name, value):
+        with open(os.path.join(self.out, name), "w", encoding="utf-8") as out:
+            json.dump(value, out, separators=(",", ":"))
+
+    def shot(self, device, name):
+        if self.shots >= MAX_SHOTS:
+            return
+        self.shots += 1
+        directory = os.path.join(self.out, "screenshots")
+        os.makedirs(directory, exist_ok=True)
+        safe = re.sub(r"[^A-Za-z0-9_-]+", "-", name)
+        try:
+            device.screenshot(os.path.join(directory, f"{safe}.jpg"))
+        except Exception as problem:  # a picture is never worth a failure
+            self.say(f"no screenshot: {problem}")
+
+    def close(self):
+        self.write()
+        self.log.close()
+        for name in os.listdir(self.out):
+            path = os.path.join(self.out, name)
+            if name.endswith(".log") and os.path.getsize(path) > MAX_LOG:
+                with open(path, "rb") as source:
+                    source.seek(-MAX_LOG, os.SEEK_END)
+                    tail = source.read()
+                with open(path, "wb") as out:
+                    out.write(b"[shortened]\n" + tail)
+        self.trim()
+
+    def trim(self):
+        """Drop the largest files until the directory is small enough."""
+        files = [
+            os.path.join(directory, name)
+            for directory, _, names in os.walk(self.out)
+            for name in names
+            if name != "gate.json"
+        ]
+        files.sort(key=os.path.getsize)
+        total = sum(map(os.path.getsize, files))
+        while files and total > MAX_OUT:
+            total -= os.path.getsize(files[-1])
+            os.unlink(files.pop())
+
+
+class State:
+    """Finished work of one suite, kept in the cache between calls."""
+
+    def __init__(self, path, key):
+        self.path = path
+        self.data = {"key": key, "results": {}, "earlier": []}
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as source:
+                saved = json.load(source)
+            if saved.get("key") == key:
+                self.data = saved
+        self.results = self.data["results"]
+
+    def save(self):
+        with open(self.path + ".new", "w", encoding="utf-8") as out:
+            json.dump(self.data, out, separators=(",", ":"))
+        os.replace(self.path + ".new", self.path)
+
+    def put(self, name, value):
+        self.results[name] = value
+        self.save()
+
+
+def output_of(*command):
+    try:
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=60,
+            stdin=subprocess.DEVNULL,
+        )  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    text = (result.stdout or result.stderr).strip()
+    return text if result.returncode == 0 else None
+
+
+def machine():
+    """An opaque name for this Mac: old and new must come from the same one."""
+    text = output_of("/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice") or ""
+    found = re.search(r'"IOPlatformUUID" = "([^"]+)"', text)
+    name = found.group(1) if found else platform.node()
+    return hashlib.sha256(name.encode()).hexdigest()[:12]
+
+
+def probe(report, cache):
+    """Versions and what is missing. Installs nothing."""
+    missing = []
+    report.step("probe")
+    facts = {
+        "macOS": output_of("/usr/bin/sw_vers", "-productVersion"),
+        "chip": output_of("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"),
+        "cores": output_of("/usr/sbin/sysctl", "-n", "hw.ncpu"),
+        "memory_bytes": output_of("/usr/sbin/sysctl", "-n", "hw.memsize"),
+        "python": platform.python_version(),
+        "xcode": output_of("/usr/bin/xcodebuild", "-version"),
+        "git": output_of("/usr/bin/git", "--version"),
+    }
+    for name, value in facts.items():
+        report.note(f"{name}: {value or 'MISSING'}")
+        if not value:
+            missing.append(name)
+    if facts["xcode"] and output_of("/usr/bin/xcodebuild", "-checkFirstLaunchStatus") is None:
+        missing.append("Xcode first launch: sudo xcodebuild -runFirstLaunch")
+    for kind in ("iphone", "ipad"):
+        try:
+            name, _, _, runtime = devices.choose(kind)
+            report.note(f"{kind} simulator: {name}, {runtime}")
+        except Exception as problem:
+            missing.append(f"{kind} simulator: {problem}")
+    sound = output_of("/usr/sbin/system_profiler", "SPAudioDataType") or ""
+    report.note(
+        "audio output: "
+        + ("present" if "Output" in sound else "none found; playback may not run")
+    )
+    free = shutil.disk_usage(cache).free // 10**9
+    report.note(f"free disk: {free} GB")
+    if free < 15:
+        missing.append("15 GB of free disk space")
+    for name in build.PINS:
+        marker = os.path.join(cache, "steps", f"tool-{name}")
+        present = os.path.exists(marker)
+        report.note(f"tool {name}: {'installed' if present else 'installed on first use'}")
+    for port in (4160, 4161, 4162, 4163, 4170, 4171):
+        if backends.listening(port):
+            missing.append(f"loopback port {port} is in use")
+    for name in missing:
+        report.note(f"missing: {name}")
+    report.data.update(ok=not missing, complete=True, tests_passed=len(facts))
+    report.data["tests_failed"] = len(missing)
+    return 0 if not missing else 1
+
+
+class Gate:
+    def __init__(self, arguments, report, clock, children):
+        self.suite = arguments.suite
+        self.cache = arguments.cache
+        self.out = arguments.out
+        self.report = report
+        self.clock = clock
+        self.children = children
+        self.backend = None
+        self.device = None
+        self.page = None
+        with open(os.path.join(HERE, "recorder.js"), encoding="utf-8") as source:
+            self.recorder = source.read()
+
+    # -- shared set-up --------------------------------------------------------
+
+    def build(self):
+        begun = time.monotonic()
+        builder = build.Builder(self.cache, self.out, self.children, self.clock)
+        try:
+            built = builder.everything(self.report.step)
+        finally:
+            self.report.data["build_ms"] = int((time.monotonic() - begun) * 1000)
+        self.built = built
+        self.old = netlib.Bundle(built["old web bundle"])
+        self.new = netlib.Bundle(built["new web bundle"])
+        self.app_key = open(os.path.join(builder.steps, "app"), encoding="utf-8").read()
+        inputs = [
+            machine(), self.app_key, builder.web_key("new")[2],
+            open(os.path.join(builder.steps, "server"), encoding="utf-8").read(),
+            build.key_of(HERE, sorted(n for n in os.listdir(HERE) if n.endswith((".py", ".js")))),
+        ]  # fmt: skip
+        key = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()[:20]
+        states = os.path.join(self.cache, "state")
+        os.makedirs(states, exist_ok=True)
+        self.state = State(os.path.join(states, f"{self.suite}.json"), key)
+        self.report.note(f"old bundle {self.old.version}, new bundle {self.new.version}")
+
+    def start_backend(self):
+        if self.backend:
+            return
+        self.report.step("start the server and publish the library")
+        tools = os.path.join(self.cache, "tools", "postgresql", "bin")
+        self.backend = backends.Backend(
+            os.path.join(self.cache, "backend"), self.built["server"], tools,
+            self.out, self.children,
+        )  # fmt: skip
+        self.backend.start()
+        self.backend.prepare_library()
+        books = {book["slug"]: book["label"] for book in self.backend.books()}
+        self.first_book = books[library.LONG_BOOK]
+
+    def open_device(self, kind):
+        """Boot the gate's simulator of this kind with the app installed."""
+        if self.device and self.device.kind == kind:
+            return
+        self.close_device()
+        self.clock.need(SESSION, f"boot the {kind} simulator")
+        self.start_backend()
+        states = os.path.join(self.cache, "state")
+        self.report.step(f"boot the {kind} simulator")
+        self.device = devices.Device(kind, states, self.children, self.out)
+        self.device.create()
+        self.device.boot()
+        self.report.note(f"{kind}: {self.device.label}")
+        self.report.step(f"start the {kind} touch runner")
+        self.device.start_touch(self.built["touch runner"])
+        self.page = Page(self.device)
+        self.page.first_book = self.first_book
+        self.synced = False
+        marker = os.path.join(states, f"installed-{kind}")
+        wanted = f"{self.device.udid} {self.app_key}"
+        have = open(marker, encoding="utf-8").read() if os.path.exists(marker) else ""
+        if have != wanted:
+            self.install()
+            with open(marker, "w", encoding="utf-8") as out:
+                out.write(wanted)
+
+    def close_device(self):
+        if self.device:
+            self.device.shutdown()
+            self.device = None
+
+    def install(self):
+        """A clean app. It starts once so that its directories exist."""
+        self.backend.origin.bundle = None  # the embedded bundle stays
+        self.device.install(self.built["app"], fresh=True)
+        self.page.launch()
+        self.synced = False
+
+    def use(self, side):
+        """Start a run: this side's bundle, and a reader without history."""
+        bundle = self.old if side == "old" else self.new
+        self.device.terminate()
+        self.device.use_bundle(self.old, self.recorder)
+        self.device.use_bundle(self.new, self.recorder)
+        self.device.use_bundle(bundle, self.recorder)
+        self.backend.origin.bundle = bundle
+        self.backend.forget_reader()
+        self.page.launch()
+        perf.reset_reader(self.page)
+        self.page.launch()
+        running = checks.running_version(self.page)
+        if running != bundle.version:
+            raise RuntimeError(f"the app runs {running} instead of {bundle.version}")
+
+    def settle(self):
+        if not self.synced:
+            self.report.step("wait until the library is synchronized")
+            checks.wait_synced(self.page, self.backend)
+            self.synced = True
+
+    # -- functional -----------------------------------------------------------
+
+    @staticmethod
+    def functional_plan():
+        """(device, check, bundle); the old bundle proves the checks can fail."""
+        plan = [("iphone", c, "new") for c in checks.ALL]
+        plan += [("iphone", c, "old") for c in CONTROLS]
+        return plan + [("ipad", c, "new") for c in checks.ALL]
+
+    def functional(self):
+        plan = self.functional_plan()
+        names = [f"{k}/{side}/{c.__name__}" for k, c, side in plan]
+        self.retry_failed(names)
+        side_in_use = None
+        for (kind, check, side), name in zip(plan, names):
+            if name in self.state.results:
+                continue
+            self.clock.need(LONG_CHECKS.get(check.__name__, CHECK), name)
+            fresh = not (self.device and self.device.kind == kind)
+            self.open_device(kind)
+            self.clock.need(LONG_CHECKS.get(check.__name__, CHECK) - 20, name)
+            if fresh or side_in_use != side:
+                self.use(side)
+                self.settle()
+                side_in_use = side
+            self.judge(name, lambda c=check: c(self.page, self.backend))
+        self.tally(names)
+
+    def judge(self, name, function):
+        """Run one check and keep its verdict."""
+        self.report.step(name)
+        begun = time.monotonic()
+        try:
+            verdict, remark = "passed", function()
+        except checks.Unclear as problem:
+            verdict, remark = "skipped", str(problem)
+        except (AssertionError, Missing) as problem:
+            verdict, remark = "failed", str(problem)
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError) as problem:
+            verdict, remark = "failed", f"harness: {problem}"
+            self.report.say(traceback.format_exc())
+        seconds = round(time.monotonic() - begun, 1)
+        self.report.say(f"{name}: {verdict} in {seconds} s: {remark}")
+        if verdict != "passed":
+            self.report.shot(self.device, f"{name}-{verdict}")
+        self.state.put(name, {"verdict": verdict, "remark": remark, "seconds": seconds})
+        if verdict == "failed" and self.page:
+            try:  # leave a clean page for the next check
+                self.page.launch()
+            except (RuntimeError, Missing) as problem:
+                self.report.say(f"relaunch: {problem}")
+        return verdict
+
+    def retry_failed(self, names):
+        """A call after a completed failure repeats what failed, openly."""
+        if not all(name in self.state.results for name in names):
+            return
+        for name in names:
+            result = self.state.results[name]
+            if result["verdict"] == "failed" and "/old/" not in name:
+                self.state.data["earlier"].append(f"{name}: {result['remark']}")
+                del self.state.results[name]
+        self.state.save()
+
+    def tally(self, names):
+        """Count what is known; the suite is complete when nothing is missing."""
+        counts = {"passed": 0, "failed": 0, "skipped": 0}
+        for name in names:
+            result = self.state.results.get(name)
+            if not result:
+                continue
+            if "/old/" in name:
+                seen = "shows the known defect" if result["verdict"] == "failed" else "is clean"
+                self.report.note(f"control {name} {seen}: {result['remark']}")
+                continue
+            counts[result["verdict"]] += 1
+            prefix = "" if result["verdict"] == "passed" else result["verdict"].upper() + " "
+            self.report.note(f"{prefix}{name}: {result['remark']}")
+        for line in self.state.data["earlier"]:
+            self.report.note(f"earlier attempt failed: {line}")
+        self.report.raw(f"{self.suite}.json", self.state.data)
+        self.report.data.update({f"tests_{k}": v for k, v in counts.items()})
+        self.report.data["complete"] = all(n in self.state.results for n in names)
+        self.report.data["ok"] = self.report.data["complete"] and not counts["failed"]
+
+    # -- update ---------------------------------------------------------------
+
+    def update(self):
+        names = [
+            "prepare the old app", "interrupted download", "update to the new bundle",
+            "back to the old bundle", "update again", "cold start after the update",
+        ]  # fmt: skip
+        finished = all(name in self.state.results for name in names)
+        failed = any(r["verdict"] == "failed" for r in self.state.results.values())
+        if finished and not failed:
+            self.tally(names)
+            return
+        if finished:
+            self.retry_failed(names)
+        # The story only makes sense in one piece, so it is told from the start.
+        self.state.results.clear()
+        self.clock.need(UPDATE, "the update story")
+        self.open_device("iphone")
+        self.clock.need(UPDATE - 90, "the update story")
+        self.install()
+        marker = os.path.join(self.cache, "state", "installed-iphone")
+        if os.path.exists(marker):
+            os.unlink(marker)  # the next suite starts from a clean app again
+
+        def record(name, function):
+            broken = any(r["verdict"] == "failed" for r in self.state.results.values())
+            if broken:
+                self.state.put(
+                    name,
+                    {"verdict": "skipped", "remark": "an earlier part failed", "seconds": 0},
+                )
+                return
+            self.clock.need(20, name)
+            self.judge(name, function)
+
+        try:
+            checks.Update(self.page, self.backend, self.old, self.new, record).run()
+        except OutOfBudget:
+            self.state.results.clear()
+            self.state.save()
+            raise
+        self.report.shot(self.device, "after-the-update")
+        self.tally(names)
+
+    # -- perf -----------------------------------------------------------------
+
+    def perf_units(self, runs_for):
+        for kind, load, cases, runs in perf.PLANS:
+            most = max(runs_for(kind, load, case, runs) for case in cases)
+            for run in range(1, most + 1):
+                order = ("old", "new") if run % 2 else ("new", "old")
+                for side in order:
+                    wanted = [c for c in cases if run <= runs_for(kind, load, c, runs)]
+                    yield kind, load, side, run, wanted
+
+    def perf(self):
+        results = self.state.results
+        extra = self.state.data.setdefault("extra_runs", {})
+
+        def runs_for(kind, load, case, runs):
+            return min(MAX_RUNS, runs + extra.get(f"{kind} {load} {case}", 0))
+
+        def missing():
+            return [
+                (kind, load, side, run, case)
+                for kind, load, side, run, cases in self.perf_units(runs_for)
+                for case in cases
+                if f"{kind}/{load}/{case}/{side}/{run}" not in results
+            ]
+
+        if not missing():
+            # A call after a completed failure adds runs to the failed cases.
+            _, failures, _ = perf.compare(results)
+            for where in {failure.split(":")[0] for failure in failures}:
+                extra[where] = extra.get(where, 0) + 2
+            self.state.save()
+        try:
+            for kind, load, side, run, cases in self.perf_units(runs_for):
+                todo = [
+                    c for c in cases if f"{kind}/{load}/{c}/{side}/{run}" not in results
+                ]
+                if todo:
+                    self.perf_group(kind, load, side, run, todo)
+        finally:
+            self.perf_verdict(not missing())
+
+    def perf_group(self, kind, load, side, run, cases):
+        self.clock.need(perf.SLOWEST_CASE + 30, f"{kind} {load} {side} run {run}")
+        self.open_device(kind)
+        self.clock.need(perf.SLOWEST_CASE + 20, f"{kind} {load} {side} run {run}")
+        stop = threading.Event()
+        publisher = None
+        if load == "load":
+            self.backend.origin.rate = SYNC_RATE
+            self.install()  # an empty replica, so that synchronizing takes long
+        try:
+            self.use(side)
+            if load == "load":
+                publisher = threading.Thread(target=self.publish, args=(stop,), daemon=True)
+                publisher.start()
+            else:
+                self.settle()
+            for case in cases:
+                name = f"{kind}/{load}/{case}/{side}/{run}"
+                self.clock.need(perf.SLOWEST_CASE, name)
+                self.report.step(name)
+                self.perf_case(name, case, load)
+        finally:
+            stop.set()
+            if publisher:
+                publisher.join(30)
+            self.backend.origin.rate = 0
+
+    def perf_case(self, name, case, load):
+        lost = []  # what broke while measuring; a repeat must not hide it
+        for attempt in (1, 2):
+            mark = time.time()
+            try:
+                result = perf.measure(self.page, case)
+            except (Missing, RuntimeError, OSError, ValueError) as problem:
+                self.report.say(f"{name}: {problem}")
+                result = {
+                    "frames": 0, "loops": 0, "p50": 0, "p95": 0, "p99": 0, "max": 0,
+                    "over50": 0, "late": 0, "gaps": [], "error": f"set-up: {problem}"[:300],
+                }  # fmt: skip
+            result["lost"] = lost
+            result["load_average"] = round(os.getloadavg()[0], 1)
+            result["content_requests"] = sum(
+                1 for when, _, t in self.backend.origin.requests if when > mark and "/api/blob" in t
+            )
+            if not result.get("error"):
+                break
+            self.report.shot(self.device, name)
+            self.state.data["earlier"].append(f"{name}: {result['error']}")
+            if not result["error"].startswith("set-up"):
+                lost.append(result["error"])
+            self.page.launch()
+        self.state.put(name, result)
+        self.report.say(
+            f"{name}: frames {result['frames']} loops {result['loops']} "
+            f"p95 {result['p95']} p99 {result['p99']} max {result['max']} "
+            f">50 {result['over50']} {result.get('error', '')}"
+        )
+
+    def publish(self, stop):
+        """Deploy changed content again and again, as an active library does."""
+        revision = 0
+        while not stop.is_set():
+            revision += 1
+            try:
+                library.publish(self.backend.library, revision)
+                self.backend.sync("--no-audio")
+            except (OSError, subprocess.CalledProcessError) as problem:
+                self.report.say(f"publish: {problem}")
+            stop.wait(3)
+
+    def perf_verdict(self, complete):
+        rows, failures, remarks = perf.compare(self.state.results)
+        self.report.raw("perf.json", {"rows": rows, "runs": self.state.data})
+        with open(os.path.join(self.out, "perf-table.log"), "w", encoding="utf-8") as out:
+            out.write(perf.table(rows))
+        counted = [r for r in rows if min(r["old"]["runs"], r["new"]["runs"]) >= 2]
+        bad = {failure.split(":")[0] for failure in failures}
+        if complete:
+            for failure in failures:
+                self.report.note(f"FAILED {failure}")
+        for row in rows:
+            if row["case"] == "idle" and row["old"]["runs"] and row["old"]["p95"] > 20:
+                self.report.note(
+                    f"{row['device']} idles at p95 {row['old']['p95']:.0f} ms: this Mac "
+                    "does not hold 60 frames per second, so read the numbers as relative"
+                )
+            if row["load"] == "load" and row["new"]["runs"]:
+                busy = [
+                    r["content_requests"]
+                    for key, r in self.state.results.items()
+                    if key.startswith(f"{row['device']}/load/{row['case']}/")
+                ]
+                if not any(busy):
+                    self.report.note(f"no sync traffic during {row['device']} {row['case']}")
+        for line in self.state.data["earlier"]:
+            self.report.note(f"attempt failed: {line}")
+        for remark in remarks:
+            self.report.note(f"remark: {remark}")
+        self.report.note(f"{len(self.state.results)} measured runs; table in perf-table.log")
+        self.report.data.update(
+            tests_passed=max(0, len(counted) - len(bad)) if complete else len(counted),
+            tests_failed=len(bad) if complete else 0,
+            complete=complete,
+            ok=complete and not failures,
+        )
+
+    # -- the whole call -------------------------------------------------------
+
+    def run(self):
+        self.build()
+        begun = time.monotonic()
+        try:
+            {"functional": self.functional, "update": self.update, "perf": self.perf}[
+                self.suite
+            ]()
+        except (OutOfBudget, Stopped):
+            if self.suite == "functional":
+                names = [f"{k}/{s}/{c.__name__}" for k, c, s in self.functional_plan()]
+                self.tally(names)
+            raise
+        finally:
+            self.report.data["test_ms"] = int((time.monotonic() - begun) * 1000)
+        return 0 if self.report.data["ok"] else 1
+
+    def stop(self):
+        """Stop everything this call started. Never raises."""
+        for action in (
+            self.close_device,
+            lambda: self.backend and self.backend.stop(),
+            self.children.stop_all,
+        ):
+            try:
+                action()
+            except Exception as problem:
+                self.report.say(f"cleanup: {problem}")
+
+
+def parse(argv):
+    parser = argparse.ArgumentParser(description="LiveView iOS Simulator gate")
+    parser.add_argument(
+        "--suite", required=True, choices=("probe", "functional", "perf", "update")
+    )
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--cache", required=True)
+    parser.add_argument("--budget-s", type=float, default=720.0)
+    arguments = parser.parse_args(argv)
+    if arguments.budget_s < 60:
+        parser.error("--budget-s must be at least 60")
+    arguments.out = os.path.abspath(arguments.out)
+    arguments.cache = os.path.abspath(arguments.cache)
+    return arguments
+
+
+def main(argv=None):
+    clock_start = time.monotonic()
+    arguments = parse(argv)
+    os.makedirs(arguments.out, exist_ok=True)
+    os.makedirs(arguments.cache, exist_ok=True)
+    report = Report(arguments.out, arguments.suite)
+    clock = Clock(arguments.budget_s - (time.monotonic() - clock_start))
+    children = Children()
+    gate = None
+
+    def stop(number, _):
+        # Cleaning up must finish: later signals are ignored.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        raise Stopped(signal.Signals(number).name)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    code = 1
+    try:
+        if arguments.suite == "probe":
+            code = probe(report, arguments.cache)
+        elif platform.system() != "Darwin":
+            report.note("missing: this suite needs macOS with Xcode")
+        else:
+            with open(os.path.join(arguments.cache, "lock"), "w", encoding="utf-8") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                gate = Gate(arguments, report, clock, children)
+                code = gate.run()
+    except OutOfBudget as reason:
+        report.note(f"out of budget at: {reason}; call again to continue")
+        report.data.update(ok=False, complete=False)
+        code = 2
+    except Stopped as reason:
+        report.note(f"stopped by {reason}; finished work is kept")
+        report.data.update(ok=False, complete=False)
+        code = 2
+    except BlockingIOError:
+        report.note("another gate call uses this cache")
+    except Exception as problem:
+        report.say(traceback.format_exc())
+        report.note(f"{type(problem).__name__}: {problem}")
+        report.data.update(ok=False)
+    finally:
+        if gate:
+            gate.stop()
+        else:
+            children.stop_all()
+        report.close()
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

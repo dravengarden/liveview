@@ -1,0 +1,343 @@
+"""Tests of the gate's own logic. They need neither macOS nor a network."""
+import contextlib
+import io
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import types
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import build  # noqa: E402
+import checks  # noqa: E402
+import gate  # noqa: E402
+import perf  # noqa: E402
+from proc import Children, OutOfBudget  # noqa: E402
+
+REQUIRED = {
+    "ok", "complete", "step", "tests_passed", "tests_failed", "tests_skipped",
+    "build_ms", "test_ms", "notes",
+}  # fmt: skip
+
+
+def run_of(p95=17.0, p99=20.0, longest=30.0, over50=0, lost=(), late=0):
+    return {
+        "frames": 600, "loops": 4, "p50": 16.7, "p95": p95, "p99": p99,
+        "max": longest, "over50": over50, "late": late, "gaps": [], "lost": list(lost),
+    }  # fmt: skip
+
+
+def runs(old, new, case="shelf", count=3):
+    return {
+        f"iphone/quiet/{case}/{side}/{n}": dict(value)
+        for side, value in (("old", old), ("new", new))
+        for n in range(1, count + 1)
+    }
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.out = os.path.join(holder.name, "out")
+        self.cache = os.path.join(holder.name, "cache")
+        quiet = contextlib.redirect_stdout(io.StringIO())
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
+        for number in (signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+
+    def arguments(self, suite="functional", budget=600):
+        return [
+            "--suite", suite, "--out", self.out, "--cache", self.cache,
+            "--budget-s", str(budget),
+        ]  # fmt: skip
+
+    def result(self):
+        with open(os.path.join(self.out, "gate.json"), encoding="utf-8") as source:
+            data = json.load(source)
+        self.assertLessEqual(REQUIRED, set(data))
+        self.assertTrue(all(isinstance(n, str) and "\n" not in n for n in data["notes"]))
+        return data
+
+    def call(self, suite, body, budget=600):
+        """Run main() with `body` in place of everything that needs a Mac."""
+
+        def fake_build(self_):
+            os.makedirs(os.path.join(self_.cache, "state"), exist_ok=True)
+            self_.state = gate.State(os.path.join(self_.cache, "state", "s.json"), "key")
+
+        with mock.patch.object(gate.platform, "system", return_value="Darwin"), \
+                mock.patch.object(gate.Gate, "build", fake_build), \
+                mock.patch.multiple(gate.Gate, **body):  # fmt: skip
+            code = gate.main(self.arguments(suite, budget))
+        return code, self.result()
+
+
+class Arguments(Fixture):
+    def test_wrong_arguments_are_refused(self):
+        for wrong in ([], ["--suite", "all"], self.arguments(budget=5)):
+            with contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as stopped:
+                    gate.parse(wrong)
+            self.assertEqual(stopped.exception.code, 2)
+
+    def test_paths_become_absolute(self):
+        parsed = gate.parse(["--suite", "probe", "--out", "o", "--cache", "c"])
+        self.assertTrue(os.path.isabs(parsed.out) and os.path.isabs(parsed.cache))
+
+
+class Functional(Fixture):
+    """The functional suite with its real plan, state and tally."""
+
+    def body(self, verdicts, seconds=0.0):
+        self.ran = []
+
+        def judge(self_, name, _):
+            self.ran.append(name)
+            time.sleep(seconds)
+            verdict = verdicts.get(name, "passed")
+            self_.state.put(name, {"verdict": verdict, "remark": "r", "seconds": 0})
+
+        return {"judge": judge, "open_device": lambda *_: None,
+                "use": lambda *_: None, "settle": lambda *_: None}  # fmt: skip
+
+    def test_everything_passes(self):
+        code, data = self.call("functional", self.body({}))
+        self.assertEqual((code, data["ok"], data["complete"]), (0, True, True))
+        self.assertEqual(data["tests_passed"], 2 * len(checks.ALL))
+
+    def test_a_failure_is_reported_first_and_repeated_by_the_next_call(self):
+        name = "ipad/new/offline"
+        code, data = self.call("functional", self.body({name: "failed"}))
+        self.assertEqual((code, data["complete"], data["tests_failed"]), (1, True, 1))
+        self.assertTrue(data["notes"][0].startswith(f"FAILED {name}"))
+        code, data = self.call("functional", self.body({}))
+        self.assertEqual((code, self.ran), (0, [name]))
+        self.assertIn(f"earlier attempt failed: {name}: r", data["notes"])
+
+    def test_the_old_bundle_only_informs(self):
+        controls = {f"iphone/old/{c.__name__}": "failed" for c in gate.CONTROLS}
+        code, data = self.call("functional", self.body(controls))
+        self.assertEqual((code, data["tests_failed"]), (0, 0))
+        self.assertTrue(any("shows the known defect" in n for n in data["notes"]))
+
+    def test_out_of_budget_resumes_where_it_stopped(self):
+        with mock.patch.multiple(gate, CLEANUP=0, CHECK=59.0, LONG_CHECKS={}):
+            code, data = self.call("functional", self.body({}, 0.4), budget=60)
+        first = list(self.ran)
+        self.assertEqual((code, data["ok"], data["complete"]), (2, False, False))
+        self.assertEqual(data["tests_passed"], len(first))
+        self.assertTrue(data["notes"][0].startswith("out of budget"))
+        code, _ = self.call("functional", self.body({}))
+        self.assertEqual(code, 0)
+        self.assertFalse(set(first) & set(self.ran))
+
+
+class Calls(Fixture):
+    def test_a_crash_is_a_failure_with_a_reason(self):
+        def broken(_):
+            raise ValueError("boom")
+
+        code, data = self.call("perf", {"perf": broken})
+        self.assertEqual((code, data["ok"]), (1, False))
+        self.assertIn("ValueError: boom", data["notes"])
+
+    def test_a_second_call_on_the_same_cache_is_refused(self):
+        import fcntl
+
+        os.makedirs(self.cache)
+        with open(os.path.join(self.cache, "lock"), "w", encoding="utf-8") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            code, data = self.call("perf", {"perf": lambda _: None})
+        self.assertEqual((code, data["ok"]), (1, False))
+
+    def test_sigterm_stops_children_and_writes_the_result(self):
+        script = f"""
+import sys; sys.path.insert(0, {HERE!r})
+import gate, time
+gate.platform.system = lambda: "Darwin"
+def build(self):
+    log = open(self.out + "/x.log", "w")
+    # A child with a child of its own, as xcodebuild has.
+    self.children.start(["sh", "-c", "sleep 97 & echo $! ; wait"], log)
+gate.Gate.build = build
+gate.Gate.perf = lambda self: time.sleep(60)
+sys.exit(gate.main({self.arguments("perf")!r}))
+"""
+        process = subprocess.Popen(
+            [sys.executable, "-B", "-c", script], stdout=subprocess.DEVNULL
+        )
+        log = os.path.join(self.out, "x.log")
+        deadline = time.monotonic() + 20
+        while not (os.path.exists(log) and os.path.getsize(log)):
+            self.assertLess(time.monotonic(), deadline, "the child did not start")
+            time.sleep(0.05)
+        with open(log, encoding="utf-8") as source:
+            grandchild = int(source.read())
+        process.send_signal(signal.SIGTERM)
+        self.assertEqual(process.wait(20), 2)
+        self.assertFalse(alive(grandchild))
+        self.assertIn("stopped by SIGTERM; finished work is kept", self.result()["notes"])
+
+
+def alive(pid):
+    for _ in range(40):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        time.sleep(0.05)  # init may still have to collect it
+    return True
+
+
+class Output(Fixture):
+    def test_the_directory_stays_small(self):
+        os.makedirs(self.out)
+        report = gate.Report(self.out, "perf")
+        for number in range(3):
+            with open(os.path.join(self.out, f"{number}.json"), "wb") as out:
+                out.write(b"x" * (1000 + number))
+        with open(os.path.join(self.out, "a.log"), "wb") as out:
+            out.write(b"y" * 5000 + b"end")
+        with mock.patch.multiple(gate, MAX_OUT=3000, MAX_LOG=500):
+            report.close()
+        self.assertTrue(os.path.exists(report.path))
+        self.assertFalse(os.path.exists(os.path.join(self.out, "2.json")))
+        with open(os.path.join(self.out, "a.log"), "rb") as source:
+            self.assertTrue(source.read().endswith(b"end"))
+
+    def test_failures_survive_the_limit_of_notes(self):
+        os.makedirs(self.out)
+        report = gate.Report(self.out, "perf")
+        for number in range(gate.MAX_NOTES + 5):
+            report.note(f"line {number}")
+        report.note("FAILED last")
+        report.close()
+        notes = self.result()["notes"]
+        self.assertEqual((notes[0], len(notes)), ("FAILED last", gate.MAX_NOTES))
+
+
+class Compare(unittest.TestCase):
+    def failures(self, *arguments, **options):
+        return perf.compare(runs(*arguments, **options))[1]
+
+    def test_equal_runs_pass(self):
+        self.assertEqual(self.failures(run_of(), run_of(p95=20.0, p99=33.0)), [])
+
+    def test_slower_frames_fail(self):
+        self.assertIn("p95", self.failures(run_of(), run_of(p95=34.0))[0])
+        self.assertIn("p99", self.failures(run_of(), run_of(p99=60.0, longest=60.0))[0])
+
+    def test_a_split_gap_is_a_remark_and_a_later_one_a_failure(self):
+        old = run_of(longest=216.0, over50=4, late=730)
+        split = run_of(p99=83.0, longest=166.0, over50=8, late=700)
+        _, failures, remarks = perf.compare(runs(old, split))
+        self.assertEqual(failures, [])
+        self.assertTrue(any("not later" in remark for remark in remarks))
+        self.assertTrue(self.failures(old, dict(split, late=800)))
+        self.assertIn("late by", self.failures(old, dict(old, late=1200))[0])
+
+    def test_a_longer_worst_gap_fails(self):
+        self.assertIn("longest gap", self.failures(run_of(), run_of(longest=200.0))[0])
+
+    def test_a_periodic_pattern_fails_even_if_the_old_bundle_has_it(self):
+        both = run_of(over50=40)
+        self.assertIn("per loop", self.failures(both, both, case="followlong")[0])
+
+    def test_lost_steps_are_not_hidden_by_a_repeat(self):
+        self.assertTrue(self.failures(run_of(), run_of(lost=["no sheet"])))
+        self.assertEqual(self.failures(run_of(lost=["x"]), run_of(lost=["x"])), [])
+
+    def test_too_few_runs_never_pass(self):
+        self.assertIn("too few", self.failures(run_of(), run_of(), count=1)[0])
+
+
+class Order(unittest.TestCase):
+    def test_old_and_new_alternate_and_swap(self):
+        units = list(gate.Gate.perf_units(None, lambda kind, load, case, count: count))
+        for old, new in zip(units[::2], units[1::2]):
+            self.assertEqual({old[2], new[2]}, {"old", "new"})
+            self.assertEqual((old[0], old[1], old[3], old[4]), (new[0], new[1], new[3], new[4]))
+        self.assertEqual([u[2] for u in units[:4]], ["old", "new", "new", "old"])
+
+
+class State(Fixture):
+    def test_results_belong_to_their_inputs(self):
+        os.makedirs(self.cache)
+        path = os.path.join(self.cache, "perf.json")
+        gate.State(path, "one").put("a", 1)
+        self.assertEqual(gate.State(path, "one").results, {"a": 1})
+        self.assertEqual(gate.State(path, "two").results, {})
+
+
+class Build(Fixture):
+    def builder(self, left=100):
+        os.makedirs(self.out)
+        clock = types.SimpleNamespace(left=lambda: left)
+        return build.Builder(self.cache, self.out, Children(), clock)
+
+    def test_a_step_is_done_only_for_the_same_inputs(self):
+        builder = self.builder()
+        builder.finish("server", "one")
+        self.assertTrue(builder.done("server", "one"))
+        self.assertFalse(builder.done("server", "two"))
+
+    def test_a_download_with_another_checksum_is_refused(self):
+        builder = self.builder()
+
+        def write(command, log, env=None, cwd=None):
+            with open(command[command.index("-o") + 1], "wb") as out:
+                out.write(b"something else")
+
+        builder.run = write
+        with self.assertRaisesRegex(RuntimeError, "checksum"):
+            builder.fetch("bun")
+        self.assertEqual(os.listdir(os.path.join(self.cache, "downloads")), [])
+        self.assertFalse(os.path.exists(os.path.join(builder.steps, "tool-bun")))
+
+    def test_a_build_stops_when_the_time_is_over(self):
+        begun = time.monotonic()
+        with self.assertRaises(OutOfBudget):
+            self.builder().children.run(
+                ["sleep", "60"], os.path.join(self.out, "b.log"), 0.3
+            )
+        self.assertLess(time.monotonic() - begun, 10)
+        with self.assertRaises(OutOfBudget):
+            build.Builder(
+                self.cache, self.out, Children(), types.SimpleNamespace(left=lambda: 3)
+            ).run(["true"], "b")
+
+    def test_mirror_leaves_unchanged_files_alone(self):
+        source, target = self.out, self.cache
+        os.makedirs(os.path.join(source, "web"))
+        for name in ("a", "b"):
+            with open(os.path.join(source, "web", name), "w", encoding="utf-8") as out:
+                out.write(name)
+        build.mirror(source, target, ["web"])
+        os.utime(os.path.join(target, "web", "a"), (1, 1))
+        os.unlink(os.path.join(source, "web", "b"))
+        build.mirror(source, target, ["web"])
+        self.assertEqual(os.stat(os.path.join(target, "web", "a")).st_mtime, 1)
+        self.assertEqual(os.listdir(os.path.join(target, "web")), ["a"])
+
+    def test_the_checked_in_project_still_calls_tauri_once(self):
+        project = os.path.join(build.CHECKOUT, "app", "src-tauri", "gen", "apple")
+        with open(os.path.join(project, "project.yml"), encoding="utf-8") as source:
+            self.assertEqual(source.read().count("- script: cargo tauri ios xcode-script"), 1)
+
+    def test_the_pinned_rust_is_the_repository_toolchain(self):
+        path = os.path.join(build.CHECKOUT, "rust-toolchain.toml")
+        with open(path, encoding="utf-8") as source:
+            self.assertIn(f'"{build.RUST}"', source.read())
+
+
+if __name__ == "__main__":
+    unittest.main()
