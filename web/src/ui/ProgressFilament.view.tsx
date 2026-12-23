@@ -26,7 +26,14 @@ export function ProgressFilament(
       aria-valuetext={valueText}
       sx={{ flex: 1, height: 3, my: 0.5, borderRadius: 2, bgcolor: "action.hover", overflow: "hidden" }}
     >
-      <Box sx={{ height: "100%", width: `${pct}%`, bgcolor: "primary.main", transition: "width .25s linear" }} />
+      {
+        /* `sx` turns every new value into a new CSS rule, and WebKit then restyles
+        the whole document: ~130 ms per clock tick over a long chapter. */
+      }
+      <Box
+        style={{ width: `${pct}%` }}
+        sx={{ height: "100%", bgcolor: "primary.main", transition: "width .25s linear" }}
+      />
     </Box>
   );
 }

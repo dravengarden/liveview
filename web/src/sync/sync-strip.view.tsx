@@ -123,9 +123,10 @@ export function SyncStripView(
       {progress
         ? (
           <Box
+            // Not `sx`: a new CSS rule per value restyles the whole document.
+            style={{ width: `${progress.pct}%` }}
             sx={{
               height: 2,
-              width: `${progress.pct}%`,
               bgcolor: "primary.main",
               opacity: 0.8,
               transition: "width .3s ease",

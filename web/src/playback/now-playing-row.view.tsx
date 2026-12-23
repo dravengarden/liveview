@@ -49,7 +49,9 @@ export function NowPlayingRowView(
     >
       <Box
         aria-hidden
-        sx={{ position: "absolute", top: -1, left: 0, height: 2, width: `${percent}%`, bgcolor: "primary.main" }}
+        // Not `sx`: a new CSS rule per value restyles the whole document.
+        style={{ width: `${percent}%` }}
+        sx={{ position: "absolute", top: -1, left: 0, height: 2, bgcolor: "primary.main" }}
       />
       <ButtonBase
         onClick={onGoTo}

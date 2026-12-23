@@ -139,22 +139,23 @@ export function DownloadGaugeView(
         }}
       >
         <Box
+          // Not `sx`: a new CSS rule per value restyles the whole document.
+          style={{ width: `${targetPct}%` }}
           sx={{
             position: "absolute",
             inset: 0,
-            width: `${targetPct}%`,
             bgcolor: "primary.main",
             opacity: 0.22,
             transition: "width .5s ease",
           }}
         />
         <Box
+          style={{ width: `${usedPct}%` }}
           sx={{
             position: "absolute",
             top: 0,
             left: 0,
             bottom: 0,
-            width: `${usedPct}%`,
             borderRadius: 3,
             bgcolor: TONE_COLOR[tone],
             transition: "width .5s ease",
