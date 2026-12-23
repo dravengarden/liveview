@@ -40,11 +40,9 @@ export const RowVerbose = meta.story({
   render: () => <NowPlayingRowConnector hidden={false} onGoTo={nothing} />,
 });
 
-// A phone shows this control in every state. A wide screen, which is what the
-// story check renders, shows it only while nothing is loaded.
+/** A wide screen shows the rail only while nothing is loaded. */
 export const Rail = meta.story({
   ...scene({ fixtureName: "playing", fixtures: Playing, alternatives, failures }),
-  tags: ["scene", "renders-nothing"],
   render: () => <SpatialPlaybackPreviewConnector onStartCurrent={nothing} />,
 });
 export const RailReady = meta.story({
@@ -53,12 +51,10 @@ export const RailReady = meta.story({
 });
 export const RailPaused = meta.story({
   ...scene({ fixtureName: "paused", fixtures: Paused }),
-  tags: ["scene", "renders-nothing"],
   render: () => <SpatialPlaybackPreviewConnector onStartCurrent={nothing} />,
 });
 export const RailLoading = meta.story({
   ...scene({ fixtureName: "buffering", fixtures: Buffering }),
-  tags: ["scene", "renders-nothing"],
   render: () => <SpatialPlaybackPreviewConnector onStartCurrent={nothing} />,
 });
 

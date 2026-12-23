@@ -1,52 +1,86 @@
 import { canvas, frame, section } from "@construct/core/canvas";
-import * as App from "./app.stories.tsx";
-import * as Frame from "./frame.stories.tsx";
-import * as GoToPlaying from "./go-to-playing.stories.tsx";
-import * as Stage from "./reader-stage.stories.tsx";
-
-const phone = { device: "iphone18Pro" } as const;
-const tablet = { device: "ipadPro11" } as const;
+import {
+  Book as AppBook,
+  Busy as AppBusy,
+  Empty as AppEmpty,
+  Huge as AppHuge,
+  HugeContents as AppHugeContents,
+  Listening as AppListening,
+  LongLabels as AppLongLabels,
+  Offline as AppOffline,
+  OfflineBook as AppOfflineBook,
+  Shelf as AppShelf,
+  Speaking as AppSpeaking,
+} from "./app.stories.tsx";
+import {
+  Banner as FrameBanner,
+  Book as FrameBook,
+  Empty as FrameEmpty,
+  Huge as FrameHuge,
+  Shelf as FrameShelf,
+} from "./frame.stories.tsx";
+import {
+  AlreadyThere as GoToPlayingAlreadyThere,
+  Elsewhere as GoToPlayingElsewhere,
+  Empty as GoToPlayingEmpty,
+} from "./go-to-playing.stories.tsx";
+import {
+  Audiobook as StageAudiobook,
+  Empty as StageEmpty,
+  Huge as StageHuge,
+  LongLabels as StageLongLabels,
+  Offline as StageOffline,
+  Speaking as StageSpeaking,
+  Text as StageText,
+} from "./reader-stage.stories.tsx";
 
 export default canvas({
   title: "App",
   sections: [
     section("Whole app", [
-      frame("Shelf", App.Shelf, phone),
-      frame("Shelf, 中文", App.Shelf, { ...phone, fixture: "chinese" }),
-      frame("Shelf, iPad", App.Shelf, tablet),
-      frame("Book", App.Book, phone),
-      frame("Book, iPad", App.Book, tablet),
-      frame("Reading aloud", App.Speaking, phone),
-      frame("Audiobook", App.Listening, phone),
-      frame("Playing, generating, update waiting", App.Busy, phone),
-      frame("Empty library", App.Empty, phone),
-      frame("Offline shelf", App.Offline, phone),
-      frame("Offline book", App.OfflineBook, phone),
-      frame("Huge library", App.Huge, phone),
-      frame("Huge contents, iPad", App.HugeContents, tablet),
-      frame("Long text", App.LongLabels, phone),
+      frame("Shelf", AppShelf, { device: "iphone18Pro" }),
+      frame("Shelf, 中文", AppShelf, { device: "iphone18Pro", fixture: "chinese" }),
+      frame("Shelf, iPad", AppShelf, { device: "ipadPro11" }),
+      frame("Shelf, desktop", AppShelf, { device: "desktop-1280" }),
+      frame("Book", AppBook, { device: "iphone18Pro" }),
+      frame("Book, iPad", AppBook, { device: "ipadPro11" }),
+      frame("Book, desktop", AppBook, { device: "desktop-1280" }),
+      frame("Reading aloud", AppSpeaking, { device: "iphone18Pro" }),
+      frame("Audiobook", AppListening, { device: "iphone18Pro" }),
+      frame("Audiobook, desktop", AppListening, { device: "desktop-1280" }),
+      frame("Playing, generating, update waiting", AppBusy, { device: "iphone18Pro" }),
+      frame("Playing, generating, update waiting, desktop", AppBusy, { device: "desktop-1280" }),
+      frame("Empty library", AppEmpty, { device: "iphone18Pro" }),
+      frame("Offline shelf", AppOffline, { device: "iphone18Pro" }),
+      frame("Offline book", AppOfflineBook, { device: "iphone18Pro" }),
+      frame("Huge library", AppHuge, { device: "iphone18Pro" }),
+      frame("Huge contents, iPad", AppHugeContents, { device: "ipadPro11" }),
+      frame("Huge contents, iPad, desktop", AppHugeContents, { device: "desktop-1280" }),
+      frame("Long text", AppLongLabels, { device: "iphone18Pro" }),
+      frame("Long text, desktop", AppLongLabels, { device: "desktop-1280" }),
     ]),
     section("Frame", [
-      frame("Shelf in front", Frame.Shelf, phone),
-      frame("Book in front", Frame.Book, phone),
-      frame("Banner", Frame.Banner, phone),
-      frame("Empty", Frame.Empty, phone),
-      frame("Huge", Frame.Huge, phone),
+      frame("Shelf in front", FrameShelf, { device: "iphone18Pro" }),
+      frame("Book in front", FrameBook, { device: "iphone18Pro" }),
+      frame("Banner", FrameBanner, { device: "iphone18Pro" }),
+      frame("Empty", FrameEmpty, { device: "iphone18Pro" }),
+      frame("Huge", FrameHuge, { device: "iphone18Pro" }),
     ]),
     section("Reader stage", [
-      frame("Text", Stage.Text, phone),
-      frame("Text, iPad", Stage.Text, tablet),
-      frame("Reading aloud", Stage.Speaking, phone),
-      frame("Audiobook", Stage.Audiobook, phone),
-      frame("Offline", Stage.Offline, phone),
-      frame("Huge", Stage.Huge, phone),
-      frame("No book", Stage.Empty, phone),
-      frame("Long text", Stage.LongLabels, phone),
+      frame("Text", StageText, { device: "iphone18Pro" }),
+      frame("Text, iPad", StageText, { device: "ipadPro11" }),
+      frame("Text, desktop", StageText, { device: "desktop-1280" }),
+      frame("Reading aloud", StageSpeaking, { device: "iphone18Pro" }),
+      frame("Audiobook", StageAudiobook, { device: "iphone18Pro" }),
+      frame("Offline", StageOffline, { device: "iphone18Pro" }),
+      frame("Huge", StageHuge, { device: "iphone18Pro" }),
+      frame("No book", StageEmpty, { device: "iphone18Pro" }),
+      frame("Long text", StageLongLabels, { device: "iphone18Pro" }),
     ]),
     section("Go to what is playing", [
-      frame("Elsewhere", GoToPlaying.Elsewhere, phone),
-      frame("Already there", GoToPlaying.AlreadyThere, phone),
-      frame("Nothing playing", GoToPlaying.Empty, phone),
+      frame("Elsewhere", GoToPlayingElsewhere, { device: "iphone18Pro" }),
+      frame("Already there", GoToPlayingAlreadyThere, { device: "iphone18Pro" }),
+      frame("Nothing playing", GoToPlayingEmpty, { device: "iphone18Pro" }),
     ]),
   ],
 });
