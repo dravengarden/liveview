@@ -15,6 +15,7 @@
 just dev              # start the web and server development processes
 just build            # build the embedded release binary
 just check            # formatting, linting, and type checks
+just storybook        # component stories (development only)
 just test             # Rust, native-host, and web tests
 just verify           # the complete local quality gate
 nix build             # reproducible package build
@@ -35,6 +36,10 @@ store. The TypeScript IDB replica is the content store; `lvsync://localhost`
 remains the document origin and thin host scheme. Native refreshes overlay
 bytes from a configured LiveView server. Do not reintroduce `lv-sync/` or
 `plugins/lvsync/` as a content store.
+
+Before changing `web/src/`, read
+[specs/architecture/web-modules.md](specs/architecture/web-modules.md): the
+layers, how state reaches a component, and who owns each file.
 
 ## Development rules
 
