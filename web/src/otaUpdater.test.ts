@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { otaReloadUrl } from "./otaReloadUrl.ts";
 import { HOST_ORIGIN } from "./native-host.ts";
-import { runOtaCheck } from "./otaUpdater.ts";
+import { createOtaUpdater, runOtaCheck } from "./otaUpdater.ts";
 
 test("OTA updater retries across every iOS foreground recovery surface", async () => {
   const source = await readFile(new URL("./otaUpdater.ts", import.meta.url), "utf8");
@@ -191,13 +191,9 @@ test("runOtaCheck does not activate when a deploy lands during the download", as
   };
 
   try {
-    // A fresh module instance: the earlier test leaves `applying` set, as a
-    // real reload would discard the page.
-    const specifier: string = "./otaUpdater.ts?mixed-deploy";
-    const fresh = (await import(specifier)) as {
-      runOtaCheck: typeof runOtaCheck;
-    };
-    await fresh.runOtaCheck();
+    // A fresh updater: the page's own one has just activated a bundle in the
+    // earlier test, and a real reload would have discarded it.
+    await createOtaUpdater().check();
   } finally {
     globalThis.fetch = orig;
     Reflect.deleteProperty(globalThis, "__TAURI_INTERNALS__");

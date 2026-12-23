@@ -1,40 +1,21 @@
 // The client's view of background work — audio generation (the `/api/tasks`
 // rollup + live `chapter-ready` WS pushes) and, later, the SW offline prefetch.
-// Drives the ambient filament + the Sync sheet + every "audio not ready" surface.
-// A tiny pub/sub (like connectionStore), consumable via `useSyncStatus`.
+// Drives the ambient filament + the Sync sheet + every "audio not ready" surface,
+// through the Narration service (sync/sync.service.ts).
 
-import { useSyncExternalStore } from "react";
+import { memoryStore, type ReadableStore } from "@/_store/store.domain.ts";
+import { useStore } from "@/_store/use-store.ts";
 import { contentFetch } from "@/native-sync";
+import { keepUnchanged } from "@/sync/keep-unchanged.ts";
+import {
+  NOTHING_SYNCING,
+  rollUp,
+  type RollupRow,
+  type SyncStatus,
+} from "@/sync/narration.domain.ts";
 
-/** Per-book audio-generation counts (from `/api/tasks`). */
-export interface BookAudioStatus {
-  slug: string;
-  done: number;
-  total: number;
-  pending: number;
-  failed: number;
-}
-
-export interface SyncStatus {
-  /** Per-book audio rollup, books with any tasks only. */
-  books: BookAudioStatus[];
-  /** Global totals (summed over books). */
-  global: { done: number; total: number; pending: number; failed: number };
-  /** SW offline prefetch in flight (set in Phase 4); 0 = idle. */
-  prefetching: number;
-}
-
-const EMPTY: SyncStatus = {
-  books: [],
-  global: { done: 0, total: 0, pending: 0, failed: 0 },
-  prefetching: 0,
-};
-
-let state: SyncStatus = EMPTY;
-const subs = new Set<() => void>();
-const emit = (): void => {
-  for (const s of subs) s();
-};
+const state = memoryStore(NOTHING_SYNCING);
+export const syncStatus: ReadableStore<SyncStatus> = state;
 
 /** A chapter whose audio just became ready (a WS `chapter-ready` push). The
  *  audio engine listens so a tap that was "generating…" auto-plays on arrival. */
@@ -60,14 +41,6 @@ export function dispatchChapterReady(e: ChapterReady): void {
   void refreshSyncStatus();
 }
 
-interface RollupRow {
-  book_slug: string | null;
-  done: number;
-  total: number;
-  pending: number;
-  failed: number;
-}
-
 /** Re-fetch `/api/tasks` and publish. Called on app start, on a `chapter-ready`
  *  push, and periodically while anything is pending. */
 export async function refreshSyncStatus(): Promise<void> {
@@ -77,57 +50,34 @@ export async function refreshSyncStatus(): Promise<void> {
     const res = await contentFetch("/api/tasks", { fresh: true });
     if (!res.ok) return;
     const rows = (await res.json()) as RollupRow[];
-    const books: BookAudioStatus[] = rows
-      .filter((r): r is RollupRow & { book_slug: string } => r.book_slug !== null)
-      .map((r) => ({
-        slug: r.book_slug,
-        done: r.done,
-        total: r.total,
-        pending: r.pending,
-        failed: r.failed,
-      }));
-    const global = books.reduce(
-      (a, r) => ({
-        done: a.done + r.done,
-        total: a.total + r.total,
-        pending: a.pending + r.pending,
-        failed: a.failed + r.failed,
-      }),
-      { done: 0, total: 0, pending: 0, failed: 0 },
-    );
-    state = { ...state, books, global };
-    emit();
+    // Polls and pushes mostly repeat what is known; keep that quiet.
+    state.set((prev) => keepUnchanged(prev, { ...prev, ...rollUp(rows) }));
   } catch {
     // offline / transient — keep the last view.
   }
 }
 
-/** True when anything background is happening — gates the ambient filament. */
-export function isSyncActive(s: SyncStatus): boolean {
-  return s.global.pending > 0 || s.prefetching > 0;
+const POLL_MS = 5000;
+
+/** Refresh repeatedly until the returned function is called. Nobody sees the
+ *  progress while the app is backgrounded (e.g. listening with the screen
+ *  locked); it catches up the moment it is visible again. */
+export function pollSyncStatus(): () => void {
+  const timer = window.setInterval(() => {
+    if (document.visibilityState !== "hidden") void refreshSyncStatus();
+  }, POLL_MS);
+  const onVisible = (): void => {
+    if (document.visibilityState === "visible") void refreshSyncStatus();
+  };
+  document.addEventListener("visibilitychange", onVisible);
+  return () => {
+    window.clearInterval(timer);
+    document.removeEventListener("visibilitychange", onVisible);
+  };
 }
 
-/** Audio readiness for one book: ready (all done), generating (some pending), or
- *  none (no audio tasks). Used by the shelf micro-badge. */
-export function bookAudioState(
-  s: SyncStatus,
-  slug: string,
-): "ready" | "generating" | "none" {
-  const b = s.books.find((x) => x.slug === slug);
-  if (!b || b.total === 0) return "none";
-  return b.pending > 0 ? "generating" : "ready";
-}
-
-/** React binding. */
+/** For components that are not split into Connector and View yet; a Connector
+ *  reads the atoms in `sync/sync.model.ts`. */
 export function useSyncStatus(): SyncStatus {
-  return useSyncExternalStore(
-    (cb) => {
-      subs.add(cb);
-      return () => {
-        subs.delete(cb);
-      };
-    },
-    () => state,
-    () => state,
-  );
+  return useStore(syncStatus);
 }

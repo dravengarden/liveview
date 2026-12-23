@@ -17,8 +17,6 @@ import {
 import { nativeSyncAvailable } from "./native-sync.ts";
 import { otaReloadUrl } from "./otaReloadUrl.ts";
 
-let applying = false;
-let checking = false;
 let started = false;
 
 interface WebManifest {
@@ -37,61 +35,72 @@ async function manifestStillAt(version: string): Promise<boolean> {
   return manifest.version?.trim() === version;
 }
 
-/** Probe + (if newer) incrementally download the app bundle, then reload into it.
- *  Called on load, foreground recovery, and every `AppVersion` push. */
-export async function runOtaCheck(): Promise<void> {
-  if (applying || checking || !nativeSyncAvailable()) return;
-  checking = true;
-  try {
-    const info = await hostInfo();
-    // Native `web_get` already returns None in debug; skip the apply so a
-    // just-built simulator bundle is not replaced by production OTA files.
-    if (info?.debugEmbedded === true) return;
+/** A single-flight updater. The page owns one: once it activated a bundle it is
+ *  about to reload, so it never checks again. */
+export function createOtaUpdater(): { readonly check: () => Promise<void> } {
+  let applying = false;
+  let checking = false;
 
-    const current = await appshellCurrent();
-    const headers: Record<string, string> = {};
-    if (current) headers["If-None-Match"] = current;
-    const response = await fetch(remoteUrl("/app-dist/manifest.json"), {
-      cache: "no-store",
-      headers,
-    });
-    if (response.status === 304) return;
-    if (!response.ok) return;
+  /** Probe + (if newer) incrementally download the app bundle, then reload into it.
+   *  Called on load, foreground recovery, and every `AppVersion` push. */
+  async function check(): Promise<void> {
+    if (applying || checking || !nativeSyncAvailable()) return;
+    checking = true;
+    try {
+      const info = await hostInfo();
+      // Native `web_get` already returns None in debug; skip the apply so a
+      // just-built simulator bundle is not replaced by production OTA files.
+      if (info?.debugEmbedded === true) return;
 
-    const manifest = (await response.json()) as WebManifest;
-    const version = manifest.version?.trim() ?? "";
-    const files = Array.isArray(manifest.files) ? manifest.files : [];
-    if (!version || files.length === 0) return;
-    if (version === current) return;
+      const current = await appshellCurrent();
+      const headers: Record<string, string> = {};
+      if (current) headers["If-None-Match"] = current;
+      const response = await fetch(remoteUrl("/app-dist/manifest.json"), {
+        cache: "no-store",
+        headers,
+      });
+      if (response.status === 304) return;
+      if (!response.ok) return;
 
-    const hashed = files.filter((f) => f !== "index.html" && !f.includes(".."));
-    for (const path of hashed) {
-      if (await appshellHas(path)) continue;
-      const put = await putFromUrl(path);
-      if (put == null) return;
+      const manifest = (await response.json()) as WebManifest;
+      const version = manifest.version?.trim() ?? "";
+      const files = Array.isArray(manifest.files) ? manifest.files : [];
+      if (!version || files.length === 0) return;
+      if (version === current) return;
+
+      const hashed = files.filter((f) => f !== "index.html" && !f.includes(".."));
+      for (const path of hashed) {
+        if (await appshellHas(path)) continue;
+        const put = await putFromUrl(path);
+        if (put == null) return;
+      }
+      const indexPut = await putFromUrl("index.html", version);
+      if (indexPut == null) return;
+      // Installed hosts before the index-version check store whatever index the
+      // server returns. If a deploy landed after the first probe, that index boots
+      // a different entry chunk than the files fetched above; activating it would
+      // white-screen. Re-probe AFTER the index download: an unchanged version
+      // proves the stored index belongs to it. Otherwise skip; the next check
+      // stages the new version (its index put overwrites this root).
+      if (!(await manifestStillAt(version))) return;
+      const ok = await appshellActivate(version, hashed);
+      if (!ok) return;
+
+      applying = true;
+      globalThis.location.replace(
+        otaReloadUrl(globalThis.location.href, version),
+      );
+    } catch {
+      // offline / transient / not the native shell — ignore
+    } finally {
+      checking = false;
     }
-    const indexPut = await putFromUrl("index.html", version);
-    if (indexPut == null) return;
-    // Installed hosts before the index-version check store whatever index the
-    // server returns. If a deploy landed after the first probe, that index boots
-    // a different entry chunk than the files fetched above; activating it would
-    // white-screen. Re-probe AFTER the index download: an unchanged version
-    // proves the stored index belongs to it. Otherwise skip; the next check
-    // stages the new version (its index put overwrites this root).
-    if (!(await manifestStillAt(version))) return;
-    const ok = await appshellActivate(version, hashed);
-    if (!ok) return;
-
-    applying = true;
-    globalThis.location.replace(
-      otaReloadUrl(globalThis.location.href, version),
-    );
-  } catch {
-    // offline / transient / not the native shell — ignore
-  } finally {
-    checking = false;
   }
+
+  return { check };
 }
+
+export const runOtaCheck = createOtaUpdater().check;
 
 /** Check on load, server push, and every foreground/network recovery surface.
  *  iOS can resume a WKWebView without reloading it and can leave a suspended

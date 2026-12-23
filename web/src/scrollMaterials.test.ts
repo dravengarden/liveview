@@ -48,7 +48,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   ].join("\n");
   const artwork = await sources("playback/shelf-artwork.connector.tsx", "ui/CoverTile.view.tsx");
   const segmented = await source("ui/SegmentedPill.view.tsx");
-  const syncIndicator = await source("components/SyncIndicator.tsx");
+  const syncIndicator = await source("sync/sync-strip.view.tsx");
   const scrollToTop = await sources(
     "components/ScrollToTopButton.tsx",
     "ui/ScrollToTopButton.view.tsx",

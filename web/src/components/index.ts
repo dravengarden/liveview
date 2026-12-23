@@ -1,6 +1,6 @@
 export { Sidebar } from "./Sidebar";
 export { MarkdownViewer } from "./MarkdownViewer";
-export { SettingsButton } from "./SettingsDialog";
+export { SettingsButton } from "@/settings/settings.connector.tsx";
 export { ContentViewer } from "./ContentViewer";
 export { AudiobookPlayerConnector as AudiobookPlayer } from "@/playback/transport.connector.tsx";
 export { ChapterPager } from "./ChapterPager";
@@ -8,4 +8,4 @@ export { PlaybackSheetConnector as PlaybackSheet } from "@/playback/transport.co
 export { SpatialPlaybackPreviewConnector as SpatialPlaybackPreview } from "@/playback/now-playing.connector.tsx";
 export { Landing } from "./Landing";
 export { ScrollToTopButton } from "./ScrollToTopButton";
-export { SyncIndicator } from "./SyncIndicator";
+export { SyncStatusConnector as SyncIndicator } from "@/sync/sync.connector.tsx";
