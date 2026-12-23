@@ -7,9 +7,13 @@ import { BrandMark } from "@/ui/BrandMark.view.tsx";
 type RailWidth = number;
 
 /** The library's box: the positioning context of the toolbar and dock, and the
- *  host of their published heights. */
+ *  host of their published heights and of the rail's width. */
 export function ShelfRegionView(
-  { regionRef, children }: { readonly regionRef: Ref<HTMLDivElement>; readonly children: ReactNode },
+  { regionRef, railWidth, children }: {
+    readonly regionRef: Ref<HTMLDivElement>;
+    readonly railWidth: RailWidth;
+    readonly children: ReactNode;
+  },
 ): React.JSX.Element {
   return (
     <Box
@@ -22,6 +26,10 @@ export function ShelfRegionView(
         display: "flex",
         flexDirection: "column",
         position: "relative",
+        "--lv-rail-w": `${railWidth}px`,
+        // The audio generation strip under a top toolbar: its row, filament and
+        // border, which the shelf's title must clear.
+        "&:has(> [data-lv-sync-strip])": { "--lv-strip-h": `calc(${rem(26)} + 3px)` },
       }}
     >
       {children}
@@ -90,11 +98,11 @@ export function ShelfScrollerView({
               scrollPaddingBottom: "var(--lv-dock-h, 0px)",
             }
             : {
-              // Top tier: bar at the head; pad the top by its height plus the
-              // base breathing room.
-              pt: "calc(16px + var(--lv-toolbar-h, 0px))",
+              // Top tier: bar at the head; pad the top by its height, and the
+              // strip's while it shows, plus the base breathing room.
+              pt: "calc(16px + var(--lv-toolbar-h, 0px) + var(--lv-strip-h, 0px))",
               pb: "calc(48px + var(--lv-dock-h, 0px))",
-              scrollPaddingTop: "var(--lv-toolbar-h, 0px)",
+              scrollPaddingTop: "calc(var(--lv-toolbar-h, 0px) + var(--lv-strip-h, 0px))",
             }),
         }}
       >

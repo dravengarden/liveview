@@ -106,10 +106,11 @@ export function ReaderStageConnector(slots: ReaderStageConnectorProps): ReactNod
       navigationActions={slots.settings}
     >
       {slots.notice}
+      {/* Over the first lines of the page, not over the notice. */}
+      {slots.syncStatus(slug)}
       {audio && path
         ? slots.audioPage({ contentMaxWidth, lineHeight, navbarAtBottom, onSaveScroll: save })
         : slots.textPage({ navbarAtBottom })}
-      {slots.syncStatus(slug)}
       {slots.nowPlaying({ hidden: playingHere || speaking, onGoTo })}
     </NavShell>
   );

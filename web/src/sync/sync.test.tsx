@@ -60,10 +60,11 @@ async function mount(registry: AtomRegistry.AtomRegistry, screen: ReactNode) {
   const root = createRoot(host);
   const seen = { commits: 0 };
   // Emotion keeps one style sheet for the life of the process, but every test
-  // has its own document: empty it so the next one starts clean.
+  // has its own document: point it at this one, and empty it at the end.
   let styles: ReturnType<typeof __unsafe_useEmotionCache> = null;
   function Styles() {
     styles = __unsafe_useEmotionCache();
+    if (styles) styles.sheet.container = document.head;
     return null;
   }
   const render = (next: ReactNode) =>
@@ -194,6 +195,27 @@ test("a burst of progress commits the sync strip once, and other books never do"
 
     await render(<SyncStatusConnector bookSlug={null} />);
     assert.equal(calls.refresh, 2);
+    await unmount();
+  }));
+
+test("on a desktop the sync strip starts under the header, not over its buttons", () =>
+  withDocument(async () => {
+    const { SyncStatusConnector } = await import("./sync.connector.tsx");
+    const { layer } = narrationService(narrating(0));
+    const registry = seededRegistry(Layer.mergeAll(layer, speaking));
+    const { host, unmount } = await mount(registry, <SyncStatusConnector bookSlug={null} />);
+    const strip = host.querySelector<HTMLElement>('[role="button"]');
+    assert.ok(strip);
+    // Placed in the content column, never against the viewport.
+    const place = () => {
+      const { position, top, left } = getComputedStyle(strip);
+      return { position, top, left };
+    };
+    assert.deepEqual(place(), { position: "absolute", top: "0px", left: "0px" });
+    // The shelf's toolbar and folder rail overlay its column.
+    host.style.setProperty("--lv-toolbar-h", "56px");
+    host.style.setProperty("--lv-rail-w", "220px");
+    assert.deepEqual(place(), { position: "absolute", top: "56px", left: "220px" });
     await unmount();
   }));
 

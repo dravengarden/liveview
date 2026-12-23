@@ -40,8 +40,9 @@ In the reader, show a determinate done/total narration-generation strip only whi
 
 ### req-ds0006: Sync details
 
-The expandable sync sheet lists per-book generation counts, failures and prefetch activity. Hide the collapsed strip while a detent sheet is open and when the spatial Contents rail owns the edge. Compact placement uses the bottom dock status slot; desktop placement uses the top edge.
+The expandable sync sheet lists per-book generation counts, failures and prefetch activity. Hide the collapsed strip while a detent sheet is open and when the spatial Contents rail owns the edge. Compact placement uses the bottom dock status slot; desktop placement uses the first line of the content column, under the header and beside the contents or folder rail, and MUST NOT cover the header's controls.
 
+- Verified-by: `test:web/src/sync/sync.test.tsx::on a desktop the sync strip starts under the header, not over its buttons`
 - Verified-by: `test:web/src/scrollMaterials.test.ts::scrolling shelf surfaces avoid live backdrop filters`
 
 ### req-ds0007: Connectivity and update feedback

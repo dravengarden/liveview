@@ -109,7 +109,7 @@ export function ShelfConnector({
     />
   );
   return (
-    <ShelfRegionView regionRef={regionRef}>
+    <ShelfRegionView regionRef={regionRef} railWidth={railWidth}>
       {/* On the bottom tier the toolbar is the dock's bar, lifted above the
           on-screen keyboard; on the top tier the dock holds only rows such as
           what is playing. */}
@@ -121,6 +121,7 @@ export function ShelfConnector({
         {railWidth > 0 && <DirectoryRail width={railWidth} navigate={navigate} />}
         {!navbarAtBottom && toolbar}
         {sheets?.(navigate)}
+        {syncIndicator}
         <ShelfContent
           navbarAtBottom={navbarAtBottom}
           railWidth={railWidth}
@@ -128,7 +129,6 @@ export function ShelfConnector({
           onOpen={onOpen}
           scrollToTop={scrollToTop}
         />
-        {syncIndicator}
         {accessory}
       </BottomDock>
     </ShelfRegionView>
