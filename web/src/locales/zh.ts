@@ -1,7 +1,7 @@
 // UI chrome strings only. Proper nouns (theme names, file-type group names)
 // stay untranslated. `{name}` placeholders are filled by `t(key, { name })`.
 // Keys must match ./en.ts exactly; locales/keys.test.ts enforces it.
-import type { Dict } from "./registry.ts";
+import type { Dict } from "./registry.domain.ts";
 
 export const zh: Dict = {
   "speech.title": "音频设置",

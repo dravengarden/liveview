@@ -23,7 +23,7 @@ native dependency metadata. Use the narrower `just check`, `just test`, or
   organization, deployment, speech provider, or release channel.
 - Put backend-neutral records and traits under `src/store/model.rs` and
   `src/store/content.rs`; concrete database details remain in their adapters.
-- Register UI locales in `web/src/locales/registry.ts` rather than branching on
+- Register UI locales in `web/src/locales/registry.domain.ts` rather than branching on
   language IDs throughout components.
 - Add regression coverage for protocol, parser, cache, synchronization, and
   content-identity changes.

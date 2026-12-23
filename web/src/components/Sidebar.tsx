@@ -28,7 +28,7 @@ import {
 import type { LangInfo, TreeNode } from "@/types/content.domain";
 import { LIVEVIEW_RADII } from "@/brand";
 import { type Language, useI18n } from "@/i18n";
-import { localeDescriptor } from "@/locales/registry";
+import { localeDescriptor } from "@/locales/registry.domain";
 import {
   centerWithin,
   centredWithin,

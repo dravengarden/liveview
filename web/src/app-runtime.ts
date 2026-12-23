@@ -1,0 +1,19 @@
+// The one Effect runtime. Models build their atoms on it; the app entry seeds
+// the Live layers and a story seeds Fixtures, so nothing below picks a layer.
+//
+// Each feature declares its own service union in `<feature>/<feature>.service.ts`,
+// so adding a service to a feature never edits this file.
+import { defineAppRuntime } from "@construct/runtime";
+import type { I18nServices } from "./i18n/i18n.service.ts";
+import type { LibraryServices } from "./library/library.service.ts";
+import type { ReaderServices } from "./reader/reader.service.ts";
+import type { SyncServices } from "./sync/sync.service.ts";
+
+export type AppServices =
+  | I18nServices
+  | LibraryServices
+  | ReaderServices
+  | SyncServices;
+
+export const application = defineAppRuntime<AppServices>();
+export const AppRuntime = application.AppRuntime;

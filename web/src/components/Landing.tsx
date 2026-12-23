@@ -31,7 +31,7 @@ import {
 import type { Book, BookProgress } from "@/types/content.domain";
 import { useShelfSort } from "@/hooks";
 import { useI18n } from "@/i18n";
-import { localeDescriptor } from "@/locales/registry";
+import { localeDescriptor } from "@/locales/registry.domain";
 import { useSyncStatus } from "@/syncStore";
 import {
   buildLibraryTaxonomy,

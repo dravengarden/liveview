@@ -1,8 +1,16 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { I18nProvider } from "./i18n";
+import { RegistryContext, scheduleTask } from "@effect/atom-react";
+import { Layer } from "effect";
+import { AtomRegistry } from "effect/reactivity";
+import { application } from "./app-runtime.ts";
 import { AudioPlayerProvider } from "./audio/player";
+import { ShellLabelsConnector } from "./i18n/i18n.connector.tsx";
+import { I18nLive } from "./i18n/i18n.live.ts";
+import { LibraryLive } from "./library/library.live.ts";
+import { ReaderLive } from "./reader/reader.live.ts";
+import { SyncLive } from "./sync/sync.live.ts";
 import { installHaptics } from "./shell";
 import {
   BUNDLED,
@@ -87,13 +95,28 @@ if (!rootElement) {
   throw new Error("Root element not found");
 }
 
+// The app's one atom registry. The Live layers acquire synchronously on first
+// read, so the first paint already has the stored language, theme and layout.
+const registry = AtomRegistry.make({ scheduleTask, defaultIdleTTL: 400 });
+application.seedLive(
+  registry,
+  Layer.mergeAll(
+    I18nLive,
+    LibraryLive,
+    ReaderLive,
+    SyncLive,
+  ),
+);
+
 createRoot(rootElement).render(
   <StrictMode>
-    <I18nProvider>
-      <AudioPlayerProvider>
-        <App />
-      </AudioPlayerProvider>
-    </I18nProvider>
+    <RegistryContext.Provider value={registry}>
+      <ShellLabelsConnector>
+        <AudioPlayerProvider>
+          <App />
+        </AudioPlayerProvider>
+      </ShellLabelsConnector>
+    </RegistryContext.Provider>
   </StrictMode>,
 );
 

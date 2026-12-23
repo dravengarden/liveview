@@ -1,7 +1,7 @@
 // ⚠️ VENDORED — DO NOT EDIT. From @shared-utils/store-react; the `@shared-utils/
 // store` import is rewritten to the sibling vendored copy. See _store/mod.ts.
 import { useSyncExternalStore } from "react";
-import type { ReadableStore } from "./store.ts";
+import type { ReadableStore } from "./store.domain.ts";
 
 /** Subscribe a React component to ANY `ReadableStore` — a per-device `persisted`
  *  pref or a sync client (which exposes the same `{ get, subscribe }` shape). One

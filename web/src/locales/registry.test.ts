@@ -1,5 +1,5 @@
 import { test } from "bun:test";
-import { localeDescriptor, resolveLocale } from "./registry.ts";
+import { localeDescriptor, resolveLocale } from "./registry.domain.ts";
 
 function assertEquals<T>(actual: T, expected: T): void {
   if (actual !== expected) {

@@ -2,17 +2,7 @@
 // client (via its `toStore` adapter) implements the same contract. One
 // `useStore` hook renders any of them. Framework-agnostic; no React.
 
-/** Read side: a value you can read + subscribe to. `get()` must return a STABLE
- *  reference while unchanged (the useSyncExternalStore requirement). */
-export interface ReadableStore<T> {
-  get(): T;
-  subscribe(listener: () => void): () => void;
-}
-
-/** Read + write. `set` accepts a value or an updater `(prev) => next`. */
-export interface Store<T> extends ReadableStore<T> {
-  set(next: T | ((prev: T) => T)): void;
-}
+import type { Store } from "./store.domain.ts";
 
 /** Pluggable string KV backend (default = localStorage). SYNC — meant for small
  *  per-device prefs; for large or async state use the sync engine + sync-idb. */
