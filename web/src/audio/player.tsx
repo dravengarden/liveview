@@ -77,7 +77,14 @@ import {
   sleepMinutesStore,
   sleepRemainingStore,
 } from "./stores";
-import { type AudioReadAlong, type AudioTime, fmtClock, type NowPlaying, type Track } from "./playback.domain";
+import {
+  type AudioReadAlong,
+  type AudioTime,
+  fmtClock,
+  type NowPlaying,
+  type Track,
+} from "./playback.domain";
+import type { PlaybackCommands, PlaybackTransport } from "@/playback/playback.domain.ts";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Book-level audio engine.
@@ -90,57 +97,9 @@ import { type AudioReadAlong, type AudioTime, fmtClock, type NowPlaying, type Tr
 // "persistent player = mounted-at-root context" pattern.
 // ─────────────────────────────────────────────────────────────────────────────
 
-export interface AudioPlayer {
-  voices: VoiceChoice[];
-  voiceBusy: boolean;
-  voiceError: string | null;
-  chooseVoice: (voice: string, refresh?: boolean) => void;
-  replaySentence: () => void;
-  nowPlaying: NowPlaying | null;
-  playing: boolean;
-  /** Native AVPlayer has play intent but is waiting for data/decoder readiness. */
-  buffering: boolean;
-  /** True while fetching sentences + synthesizing audio (first play is slow). */
-  loading: boolean;
-  error: string | null;
-  rate: number;
-  canPrev: boolean;
-  canNext: boolean;
-  /** The playing book's ordered chapter queue (with labels). */
-  queue: Track[];
-  queueIndex: number;
-  /** Start (or replace) playback at a chapter, seeding the book's chapter queue.
-   *  `autoplay` (default false = audiobook "open paused, tap to start") is true
-   *  for the reader's read-aloud button, which should begin speaking on one tap. */
-  playChapter: (
-    np: Omit<NowPlaying, "chapterLabel">,
-    queue: Track[],
-    autoplay?: boolean,
-  ) => void;
-  togglePlay: () => void;
-  seek: (sec: number) => void;
-  /** Jump by a delta (negative = back) in seconds, clamped to the chapter. */
-  skip: (deltaSec: number) => void;
-  seekToSentence: (idx: number) => void;
-  /** Jump to a chapter by queue index and play it. */
-  goToChapter: (qi: number) => void;
-  /** Sleep timer: the chosen option in minutes (0 = off). Drives the menu's
-   *  selected highlight; the visible chip uses `sleepRemainingMin` instead. */
-  sleepMinutes: number;
-  /** Sleep timer: whole minutes remaining (ceil), counting down only while
-   *  playing (frozen on pause), WeChat-Reading style. 0 = off. */
-  sleepRemainingMin: number;
-  /** Arm/replace/cancel the sleep timer (0 cancels). */
-  setSleepTimer: (minutes: number) => void;
-  setRate: (r: number) => void;
-  nextChapter: () => void;
-  prevChapter: () => void;
-  stop: () => void;
-  /** Set when a fresh page load reconciled the resume point to a newer position
-   *  from ANOTHER device — drives the "已同步…" snackbar. `seq` lets an identical
-   *  message re-fire the toast; null until/unless a cross-device sync lands. */
-  syncNotice: { message: string; seq: number } | null;
-}
+/** The transport state plus the commands that drive it, as one context value.
+ *  Connectors read them apart, through `playback/playback.model.ts`. */
+export type AudioPlayer = PlaybackTransport & PlaybackCommands;
 
 // Device-local FAST PATH for the resume position + rate. The cross-device
 // authority (+ the >8s same-chapter reconcile) now lives in the `mirroredStore`s
@@ -165,7 +124,7 @@ const ReadAlongCtx = createContext<AudioReadAlong | null>(null);
 // Preparation changes independently from the transport and never ticks the
 // app-wide player context. Only the status surfaces subscribe to it.
 const PreparationCtx = createContext<SpeechPreparation | null>(null);
-interface AudioTimeStore {
+export interface AudioTimeStore {
   getSnapshot: () => AudioTime;
   subscribe: (listener: () => void) => () => void;
 }
@@ -1866,4 +1825,13 @@ export function useAudioTime(enabled = true): AudioTime {
     store.getSnapshot,
     store.getSnapshot,
   );
+}
+
+/** The clock itself, for a subscriber that is not a component. */
+export function useAudioClock(): AudioTimeStore {
+  const store = useContext(TimeCtx);
+  if (!store) {
+    throw new Error("useAudioClock must be used within an AudioPlayerProvider");
+  }
+  return store;
 }

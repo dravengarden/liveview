@@ -7,6 +7,7 @@ import { defineAppRuntime } from "@construct/runtime";
 import type { ConnectionServices } from "./app/connection.service.ts";
 import type { I18nServices } from "./i18n/i18n.service.ts";
 import type { LibraryServices } from "./library/library.service.ts";
+import type { PlaybackServices } from "./playback/playback.service.ts";
 import type { ReaderServices } from "./reader/reader.service.ts";
 import type { SettingsServices } from "./settings/settings.service.ts";
 import type { SyncServices } from "./sync/sync.service.ts";
@@ -15,6 +16,7 @@ export type AppServices =
   | ConnectionServices
   | I18nServices
   | LibraryServices
+  | PlaybackServices
   | ReaderServices
   | SettingsServices
   | SyncServices;

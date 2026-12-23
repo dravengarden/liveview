@@ -10,6 +10,8 @@ import { AudioPlayerProvider } from "./audio/player";
 import { ShellLabelsConnector } from "./i18n/i18n.connector.tsx";
 import { I18nLive } from "./i18n/i18n.live.ts";
 import { LibraryLive } from "./library/library.live.ts";
+import { PlaybackEngineBridge } from "./playback/engine-bridge.ts";
+import { PlaybackLive } from "./playback/playback.live.ts";
 import { ReaderLive } from "./reader/reader.live.ts";
 import { SettingsLive } from "./settings/settings.live.ts";
 import { SyncLive } from "./sync/sync.live.ts";
@@ -106,6 +108,7 @@ application.seedLive(
     ConnectionLive,
     I18nLive,
     LibraryLive,
+    PlaybackLive,
     ReaderLive,
     SettingsLive,
     SyncLive,
@@ -117,6 +120,7 @@ createRoot(rootElement).render(
     <RegistryContext.Provider value={registry}>
       <ShellLabelsConnector>
         <AudioPlayerProvider>
+          <PlaybackEngineBridge />
           <App />
         </AudioPlayerProvider>
       </ShellLabelsConnector>
