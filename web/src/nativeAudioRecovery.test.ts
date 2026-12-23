@@ -9,6 +9,18 @@ async function source(path: string): Promise<string> {
   return await readFile(new URL(path, ROOT), "utf8");
 }
 
+/** A surface split across files. */
+async function sources(...paths: string[]): Promise<string> {
+  return (await Promise.all(paths.map(source))).join("\n");
+}
+
+const transportBar = () =>
+  sources(
+    "playback/transport.connector.tsx",
+    "playback/transport-controls.view.tsx",
+    "playback/scrubber.view.tsx",
+  );
+
 test("native audio rejects partial cache bodies before playback", async () => {
   const swift = await source(
     "../../app/src-tauri/gen/apple/Sources/liveview-app/NativeAudioController.swift",
@@ -30,7 +42,7 @@ test("native waiting is observable, cancellable, and bounded", async () => {
     "../../app/src-tauri/gen/apple/Sources/liveview-app/NativeAudioController.swift",
   );
   const player = await source("audio/player.tsx");
-  const bar = await source("components/PlaybackBar.tsx");
+  const bar = await transportBar();
 
   assert.match(swift, /player\.observe\(\\\.timeControlStatus/);
   assert.match(swift, /AVPlayerItemPlaybackStalled/);
@@ -87,9 +99,9 @@ test("a waiting snapshot stays provable and startup adoption resyncs", async () 
 });
 
 test("buffering with a known timeline keeps the scrubber in place", async () => {
-  const preparation = await source("components/PlaybackPreparation.tsx");
-  const bar = await source("components/PlaybackBar.tsx");
-  const sheet = await source("components/PlaybackSheet.tsx");
+  const preparation = await source("playback/preparation.domain.ts");
+  const bar = await transportBar();
+  const sheet = await source("playback/transport.connector.tsx");
 
   assert.match(preparation, /\(!loading \|\| timeline\)/);
   assert.match(bar, /<PlaybackPreparation timeline=\{duration > 0\}>/);

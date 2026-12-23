@@ -46,14 +46,17 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     await source("library/SortFilterSheet.tsx"),
     await source("library/LocationSheet.tsx"),
   ].join("\n");
-  const artwork = await sources("components/CoverTile.tsx", "ui/CoverTile.view.tsx");
+  const artwork = await sources("playback/shelf-artwork.connector.tsx", "ui/CoverTile.view.tsx");
   const segmented = await source("ui/SegmentedPill.view.tsx");
   const syncIndicator = await source("components/SyncIndicator.tsx");
   const scrollToTop = await sources(
     "components/ScrollToTopButton.tsx",
     "ui/ScrollToTopButton.view.tsx",
   );
-  const nowPlayingRow = await source("components/NowPlayingRow.tsx");
+  const nowPlayingRow = await sources(
+    "playback/now-playing.connector.tsx",
+    "playback/now-playing-row.view.tsx",
+  );
   const navShell = await sources(
     "shell/nav-shell.view.tsx",
     "shell/nav-shell.tsx",
@@ -66,10 +69,16 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   );
   const sidebar = await source("components/Sidebar.tsx");
   const playbackBar = await sources(
-    "components/PlaybackBar.tsx",
+    "playback/transport.connector.tsx",
+    "playback/playback-bar.view.tsx",
+    "playback/transport-controls.view.tsx",
+    "playback/scrubber.view.tsx",
     "ui/ProgressFilament.view.tsx",
   );
-  const spatialPlayback = await source("components/SpatialPlaybackPreview.tsx");
+  const spatialPlayback = await sources(
+    "playback/now-playing.connector.tsx",
+    "playback/spatial-playback-preview.view.tsx",
+  );
   const detentSheet = await sources(
     "shell/use-detent-sheet.ts",
     "shell/detent-sheet.tsx",
@@ -82,7 +91,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   );
   const nativeSync = await source("native-sync.ts");
   const apm = await source("apm.ts");
-  const preloadDriver = await source("hooks/useAudioPreloadDriver.ts");
+  const preloadDriver = await sources("hooks/useAudioPreloadDriver.ts", "audio/library-sync.ts");
   const nativeAudio = await readFile(
     new URL(
       "../../app/src-tauri/gen/apple/Sources/liveview-app/NativeAudioController.swift",
@@ -824,7 +833,11 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     /useAudioTime\(active\)/,
     "an unrelated audio clock must not re-render the reader while scrolling",
   );
-  const playbackSheet = await source("components/PlaybackSheet.tsx");
+  const playbackSheet = await sources(
+    "playback/transport.connector.tsx",
+    "playback/playback-sheet.view.tsx",
+    "playback/scrubber.view.tsx",
+  );
   for (
     const [surface, contents] of [
       ["transport", playbackBar],
@@ -848,7 +861,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     "a hidden now-playing row must not re-render on the playback clock",
   );
   assertAbsent(
-    await source("components/AudiobookPlayer.tsx"),
+    await source("playback/transport.connector.tsx"),
     /export function AudiobookPlayer[\s\S]*useAudioTime\(\)/,
     "the read-along page must not re-render its sentence list on the playback clock",
   );
@@ -878,7 +891,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     "TS persists the audio worklist before dispatch to the payload store",
   );
   assertAbsent(
-    await source("hooks/useBookAudioPreload.ts"),
+    await sources("hooks/useBookAudioPreload.ts", "audio/book-preload.ts"),
     /setInterval/,
     "book preloading wakes on completion, retry deadlines and lifecycle events",
   );
