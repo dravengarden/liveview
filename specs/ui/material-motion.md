@@ -52,4 +52,8 @@ Touch text inputs stay at least 16 CSS pixels to avoid iOS focus zoom; a non-inp
 
 Unrelated audio clocks must not re-render scrolling reader content; do not enqueue unchanged scroll-to-top state or use scroll-linked reader animations. Where available, persist progress at scroll end. Preserve responsive scrolling, transitions and sheets during background work.
 
+A value that changes while content scrolls, such as playback or download progress, must not create a CSS rule: WebKit restyles the whole document for a new one. Paint a chapter's text before drawing its diagrams, and measure every diagram before resizing the first.
+
 - Verified-by: `test:web/src/scrollMaterials.test.ts::scrolling shelf surfaces avoid live backdrop filters`
+- Verified-by: `test:web/src/reader/enrich.test.ts::a chapter's text is painted before its diagrams are drawn`
+- Verified-by: `test:web/src/reader/figures.test.ts::every diagram is measured before the first one is resized`

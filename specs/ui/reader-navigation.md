@@ -59,6 +59,7 @@ On native, capture the shelf before entering the reader; on return show the snap
 - Verified-by: `test:web/src/reader/shelfTransition.test.ts::entering a book captures the shelf before the route commits`
 - Verified-by: `test:web/src/reader/shelfTransition.test.ts::returning shows the snapshot first and releases it after two painted frames`
 - Verified-by: `test:web/src/reader/shelfTransition.test.ts::off the native shell the return commits without waiting for frames`
+- Verified-by: `test:web/src/reader/navigation.test.ts::the native shell learns that the shelf has painted after a return`
 
 ### req-rn0008: Source anchors
 
