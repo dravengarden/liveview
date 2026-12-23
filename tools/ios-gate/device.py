@@ -11,6 +11,7 @@ import time
 BUNDLE_ID = "xyz.stormbird.liveview"
 BRIDGE_PORT = 4170  # LvDevBridge.swift
 TOUCH_PORT = 4171  # touch/GateTouch.m
+TOUCH_START = 240  # seconds; the first start on a new, busy simulator needs over 100
 QUIET = {"stdin": subprocess.DEVNULL}
 
 
@@ -124,7 +125,7 @@ class Device:
                 ],
                 stdout=log,
             )  # fmt: skip
-            deadline = time.monotonic() + 100
+            deadline = time.monotonic() + TOUCH_START
             while time.monotonic() < deadline and self.runner.poll() is None:
                 try:
                     ask(TOUCH_PORT, b"?\n", 5)
