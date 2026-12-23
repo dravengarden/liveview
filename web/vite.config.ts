@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { splashHtml } from "./src/shell/splash.ts";
+import { developmentOnlyModules } from "./scripts/production-boundary.ts";
 
 const ReactCompilerConfig = {
   target: "19",
@@ -52,6 +53,11 @@ const SINGLETONS = [
   "@mui/styled-engine",
   "@mui/utils",
   "@mui/base",
+  // Effect's service tags and the atom registry are keyed by module identity
+  // too: a second copy would make every service look missing.
+  "effect",
+  "@effect/atom-react",
+  "@construct/runtime",
 ];
 
 // Force every import of a SINGLETON package (bare OR deep subpath) to resolve as if
@@ -117,6 +123,24 @@ function assertSingletons(): Plugin {
                 `  ${p}:\n` + [...s].map((x) => `    ${x}`).join("\n")
               )
               .join("\n"),
+        );
+      }
+    },
+  };
+}
+
+// Storybook, the fixtures and the Construct packages behind them are for
+// development. Fail the build if a production module reaches any of them.
+function assertProductionOnly(): Plugin {
+  return {
+    name: "lv-assert-production-only",
+    apply: "build",
+    generateBundle() {
+      const leaked = developmentOnlyModules(this.getModuleIds());
+      if (leaked.length) {
+        throw new Error(
+          "lv-assert-production-only: development-only modules in the " +
+            `production bundle:\n${leaked.map((id) => `  ${id}`).join("\n")}`,
         );
       }
     },
@@ -299,6 +323,7 @@ export default defineConfig(({ mode }) => {
       forceSingletons(),
       splashInjector(),
       assertSingletons(),
+      assertProductionOnly(),
       ...(isApp
         ? [stripServiceWorker(), hashedPublicScripts(publicAssets)]
         : [stampServiceWorker()]),
@@ -339,6 +364,12 @@ export default defineConfig(({ mode }) => {
               {
                 name: "mui",
                 test: /node_modules[\\/]@mui[\\/](?:material|icons-material)[\\/]/,
+              },
+              {
+                // Changes only on a dependency upgrade, so an app update over
+                // the air does not download it again.
+                name: "effect",
+                test: /node_modules[\\/](?:effect|@effect|@construct)[\\/]/,
               },
             ],
           },
