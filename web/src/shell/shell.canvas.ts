@@ -1,12 +1,11 @@
 import { canvas, frame, section } from "@construct/core/canvas";
 import { Broken, Empty, Gallery, Huge, LongLabels, Single } from "./lightbox.stories.tsx";
 import {
-  CheckFailed,
   HugeNotes,
   Mandatory,
   Newer,
+  NothingToOffer,
   StoreUnavailable,
-  UpToDate,
 } from "./native-release-update.stories.tsx";
 import {
   Dock,
@@ -87,8 +86,7 @@ export default canvas({
       frame("Newer version, dark", Newer, { ...phone, theme: "dark" }),
       frame("Mandatory", Mandatory, phone),
       frame("Huge notes", HugeNotes, phone),
-      frame("Up to date", UpToDate, phone),
-      frame("Check failed", CheckFailed, phone),
+      frame("Up to date, or check failed", NothingToOffer, phone),
       frame("Store unavailable", StoreUnavailable, phone),
     ]),
   ],

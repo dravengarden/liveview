@@ -35,7 +35,5 @@ export {
   type NativeReleaseManifest,
 } from "./native-release.domain.ts";
 export { getNativeAppVersion, openNativeReleaseUrl } from "./native-release.ts";
-export {
-  NativeReleaseUpdatePrompt,
-  type NativeReleaseUpdatePromptProps,
-} from "./native-release-update.tsx";
+// NativeReleaseUpdatePrompt is a Connector: import it from its own file, or this
+// barrel could not be used by other Connectors.

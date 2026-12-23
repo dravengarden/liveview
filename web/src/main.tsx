@@ -14,6 +14,7 @@ import { PlaybackEngineBridge } from "./playback/engine-bridge.ts";
 import { PlaybackLive } from "./playback/playback.live.ts";
 import { ReaderLive } from "./reader/reader.live.ts";
 import { SettingsLive } from "./settings/settings.live.ts";
+import { ShellLive } from "./shell/shell.live.ts";
 import { SyncLive } from "./sync/sync.live.ts";
 import { installHaptics } from "./shell";
 import {
@@ -111,6 +112,7 @@ application.seedLive(
     PlaybackLive,
     ReaderLive,
     SettingsLive,
+    ShellLive,
     SyncLive,
   ),
 );

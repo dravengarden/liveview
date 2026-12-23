@@ -75,7 +75,8 @@ import {
 } from "@/reader/reader.model.ts";
 import { ShortcutsConnector } from "@/reader/shortcuts.connector.tsx";
 import { useEdgeBackGesture } from "@/shell/edge-back-gesture";
-import { NativeReleaseUpdatePrompt, NavShell } from "./shell";
+import { NativeReleaseUpdatePrompt } from "@/shell/native-release-update.connector.tsx";
+import { NavShell } from "./shell";
 import type { TreeNode } from "@/types/content.domain";
 
 const NATIVE_RELEASE_APP_ID = (

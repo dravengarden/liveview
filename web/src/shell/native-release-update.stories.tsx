@@ -1,54 +1,38 @@
 import { scene, scriptPlay, step } from "@construct/core";
 import type { StoryContext } from "@storybook/react";
-import type { ReactNode } from "react";
 import { within } from "storybook/test";
-import { ShellLabelsConnector } from "@/i18n/i18n.connector.tsx";
-import { English } from "@/i18n/i18n.fixtures.ts";
 import preview from "#storybook/preview.tsx";
-import { NativeReleaseUpdatePrompt } from "./native-release-update.tsx";
-import { APP_ID, RELEASES } from "./shell.fixtures.ts";
+import {
+  failures,
+  HugeNotes as Huge,
+  MandatoryRelease,
+  NewerRelease,
+  NoRelease,
+} from "./native-release.fixtures.ts";
+import { NativeReleaseUpdatePrompt } from "./native-release-update.connector.tsx";
 
-const meta = preview.meta({ title: "Shell/Native release", component: ShellLabelsConnector });
+const meta = preview.meta({
+  title: "Shell/Native release",
+  component: NativeReleaseUpdatePrompt,
+  args: { appId: "reader.example", manifestUrl: "/native-release.json" },
+});
 export default meta;
 
-const installed = async (): Promise<string> => "1.0.0";
-const unavailable = async (): Promise<void> => {
-  throw new Error("Opener unavailable");
-};
-const prompt = (manifestUrl: string): ReactNode => (
-  <NativeReleaseUpdatePrompt
-    appId={APP_ID}
-    manifestUrl={manifestUrl}
-    getCurrentVersion={installed}
-    openUrl={unavailable}
-  />
-);
-
 export const Newer = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: prompt(RELEASES.newer) },
+  ...scene({ fixtureName: "newer", fixtures: NewerRelease, failures }),
 });
 export const Mandatory = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: prompt(RELEASES.mandatory) },
+  ...scene({ fixtureName: "mandatory", fixtures: MandatoryRelease }),
 });
 export const HugeNotes = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: prompt(RELEASES.huge) },
+  ...scene({ fixtureName: "huge", fixtures: Huge }),
 });
-/** Nothing newer: nothing is shown. */
-export const UpToDate = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: prompt(RELEASES.current) },
-});
-/** A failed check stays out of the reader's way. */
-export const CheckFailed = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: prompt(RELEASES.broken) },
+/** Nothing newer, or a check that failed: nothing is shown. */
+export const NothingToOffer = meta.story({
+  ...scene({ fixtureName: "none", fixtures: NoRelease }),
 });
 export const StoreUnavailable = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: prompt(RELEASES.newer) },
+  ...scene({ fixtureName: "store-unavailable", fixtures: failures["store-unavailable"] }),
   play: scriptPlay<StoryContext>(
     step("open a store that cannot be reached", async ({ canvasElement, userEvent }) => {
       const page = within(canvasElement.ownerDocument.body);

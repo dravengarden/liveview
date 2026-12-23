@@ -10,6 +10,7 @@ import type { LibraryServices } from "./library/library.service.ts";
 import type { PlaybackServices } from "./playback/playback.service.ts";
 import type { ReaderServices } from "./reader/reader.service.ts";
 import type { SettingsServices } from "./settings/settings.service.ts";
+import type { ShellServices } from "./shell/native-release.service.ts";
 import type { SyncServices } from "./sync/sync.service.ts";
 
 export type AppServices =
@@ -19,6 +20,7 @@ export type AppServices =
   | PlaybackServices
   | ReaderServices
   | SettingsServices
+  | ShellServices
   | SyncServices;
 
 export const application = defineAppRuntime<AppServices>();
