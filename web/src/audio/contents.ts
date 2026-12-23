@@ -1,23 +1,12 @@
-import { selectPreferredVoice, voicePreferenceKey, type VoiceChoice } from "./speech";
-import type { TreeNode } from "@/types";
+import { voicePreferenceKey } from "./voice-model.domain";
+import type { TreeNode } from "@/types/content.domain";
 import { contentFetch } from "@/native-sync";
 import { remoteUrl } from "@/apiBase";
 import { useEffect, useState } from "react";
 import { cacheReplicaMetadata } from "@/replica/resolve";
 import { onPathIndexAdopted, pathRecordByUrl } from "@/replica/manifest";
 import { getBlobRecord, putBlob } from "@/replica/blobs";
-
-export interface ChapterAudioInfo {
-  voice: VoiceChoice;
-  seconds?: number;
-}
-
-/** Book mode hides the book root; docs mode retains it across refreshes. */
-export function contentsSnapshotScope(initial: TreeNode[], next: TreeNode[], book: string): TreeNode[] {
-  const root = next.find(node => node.path === book);
-  if (!root) return initial;
-  return initial.some(node => node.path === book) ? [root] : root.children;
-}
+import { contentsSnapshotScope } from "./contents.domain";
 
 /** Titles and audio metadata have the same load and offline-cache lifecycle. */
 export async function loadContentsTree(book: string, rendition: string, fresh = false): Promise<TreeNode[]> {
@@ -104,27 +93,6 @@ export function useContentsSnapshot(initial: TreeNode[], book: string | undefine
     };
   }, [initial, book, rendition, visible]);
   return tree;
-}
-
-/** Synchronous projection: opening contents never fetches or clears row details. */
-export function contentsAudio(
-  tree: TreeNode[],
-  lang: string | undefined,
-  preference: string | null,
-  selectedVoice?: string,
-  playingPath?: string,
-): ReadonlyMap<string, ChapterAudioInfo> {
-  const rows = new Map<string, ChapterAudioInfo>();
-  const visit = (nodes: TreeNode[]): void => {
-    for (const node of nodes) {
-      const chapter = lang ? node.audio?.[lang] : undefined;
-      const voice = chapter && selectPreferredVoice(chapter, preference, node.path === playingPath ? selectedVoice : undefined);
-      if (voice) rows.set(node.path, { voice, ...(voice.seconds !== undefined ? { seconds: voice.seconds } : {}) });
-      visit(node.children);
-    }
-  };
-  visit(tree);
-  return rows;
 }
 
 export function contentsPreference(bookSlug: string | undefined, rendition: string, lang: string | undefined): string | null {

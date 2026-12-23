@@ -6,7 +6,7 @@ import {
   hashTokens,
   parseHash,
   parseResume,
-} from "./location.ts";
+} from "./location.domain.ts";
 
 test("reader hash encodes the path so separators never collide", () => {
   assert.equal(buildHash(null, "zh", "audio"), "");

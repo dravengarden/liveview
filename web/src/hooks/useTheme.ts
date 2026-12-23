@@ -6,8 +6,8 @@ import {
 } from "@mui/material/styles";
 import { persisted, useStore } from "@/_store/mod.ts";
 import { LIVEVIEW_BRAND, LIVEVIEW_RADII } from "@/brand";
-import type { Theme, ThemeMode, ThemeVariant } from "@/types";
-import { isDarkTheme, THEME_VARIANTS } from "@/types";
+import type { Theme, ThemeMode, ThemeVariant } from "@/types/settings.domain";
+import { isDarkTheme, THEME_VARIANTS } from "@/types/settings.domain";
 
 // Theme is two axes: a colour VARIANT (classic/warm/purple) and a MODE
 // (auto/light/dark). The flat theme value is derived from them. Persisted

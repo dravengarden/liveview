@@ -16,12 +16,8 @@ import { Pause, PlayArrow, SkipNext, SkipPrevious } from "@mui/icons-material";
 import { Forward15Icon, Replay15Icon } from "./Skip15Icons";
 import { CoverTile } from "./CoverTile";
 import { BottomSheet } from "../_shell";
-import {
-  fmtTime,
-  SleepChip,
-  SpeedChip,
-  useScrubber,
-} from "@/audio/playback-ui";
+import { fmtTime } from "@/audio/playback.domain";
+import { SleepChip, SpeedChip, useScrubber } from "@/audio/playback-ui";
 import { useAudioPlayer, useAudioTime } from "@/audio/player";
 import { useI18n } from "@/i18n";
 import { SpeechSettings } from "./SpeechSettings";

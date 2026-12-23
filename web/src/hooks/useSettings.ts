@@ -10,8 +10,8 @@ import {
   LINE_HEIGHT_DEFAULT,
   LINE_HEIGHT_MAX,
   LINE_HEIGHT_MIN,
-} from "@/types";
-import type { MenuBarSettings } from "@/types";
+} from "@/types/settings.domain";
+import type { MenuBarSettings } from "@/types/settings.domain";
 
 // Reading-layout preferences. Device-LOCAL on purpose: these (margin, line
 // height, reading font-size) are legitimately per-device — a phone and a tablet

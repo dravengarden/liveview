@@ -8,12 +8,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { Mark, SpokenContent } from "@/types";
+import type { Mark, SpokenContent } from "@/types/content.domain";
 import { chapterMedia } from "@/audioHash";
 import { contentFetch } from "@/native-sync";
 import { REMOTE } from "@/apiBase";
 import { onPathIndexAdopted } from "@/replica/manifest";
-import { flattenTracks } from "@/readerTree";
+import { flattenTracks } from "@/readerTree.domain";
 import {
   nativeMediaAvailable,
   nativeMediaClear,
@@ -37,8 +37,8 @@ import {
   nativeAudioSetRate,
   nativeAudioStop,
   onNativeAudioEvent,
-  type NativePlaybackSnapshot,
 } from "@/native-audio";
+import type { NativePlaybackSnapshot } from "@/native-audio.domain";
 import { useI18n } from "@/i18n";
 import { logEvent } from "@/apm";
 import { voicePreference } from "@/signals.ts";
@@ -46,16 +46,29 @@ import { loadServerSetting } from "@/syncBackends";
 import {
   nativePositionConfirmsPlayback,
   type NativePositionSample,
-} from "./native-playback-truth";
-import { activeMarkIndex } from "./mark-index";
+} from "./native-playback-truth.domain";
+import { activeMarkIndex, sentencePosition } from "./mark-index.domain";
 import { type NativeEngineHost, routeNativeEvent } from "./engine/native";
 import { attachWebAudio, playAudio, updatePositionState } from "./engine/web";
-import { parseServerPos, parseServerSession, posKey, serverResumeDecision, unitKey } from "./resume";
-import { chapterVoices, preferredVoice, prepareVoice, saveVoicePreference, sentencePosition, speechCatalog, voiceMarks, voicePreferenceKey, type SpeechCatalog, type SpeechPreparation, type VoiceChoice } from "./speech";
-import { NATIVE_QUEUE_BATCH, nativeNowPlaying, nativeSessionQueue, nativeTrack, queuedNativeTrack } from "./native-queue";
+import { parseServerPos, parseServerSession, posKey, serverResumeDecision, unitKey } from "./resume.domain";
+import {
+  chapterVoices,
+  preferredVoice,
+  prepareVoice,
+  saveVoicePreference,
+  speechCatalog,
+  voiceMarks,
+} from "./speech";
+import {
+  voicePreferenceKey,
+  type SpeechCatalog,
+  type SpeechPreparation,
+  type VoiceChoice,
+} from "./voice-model.domain";
+import { NATIVE_QUEUE_BATCH, nativeNowPlaying, nativeSessionQueue, nativeTrack, queuedNativeTrack } from "./native-queue.domain";
 import { loadContentsTree } from "./contents";
 import { sleepDefault } from "./sleep-default";
-import { ListeningSleepTimer, SLEEP_MINUTES } from "./sleep-timer";
+import { ListeningSleepTimer, SLEEP_MINUTES } from "./sleep-timer.domain";
 import {
   audioStores,
   posStore,
@@ -64,6 +77,7 @@ import {
   sleepMinutesStore,
   sleepRemainingStore,
 } from "./stores";
+import { type AudioReadAlong, type AudioTime, fmtClock, type NowPlaying, type Track } from "./playback.domain";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Book-level audio engine.
@@ -75,42 +89,6 @@ import {
 // player) observe this state; they don't own the audio. This is the standard
 // "persistent player = mounted-at-root context" pattern.
 // ─────────────────────────────────────────────────────────────────────────────
-
-/** One chapter in the playing book's queue (drives next/prev + auto-advance). */
-export interface Track {
-  /** Virtual chapter path — the `<slug>/<aid>.spoken.md` script. */
-  path: string;
-  /** Display title for the chapter (current UI edition). */
-  label: string;
-}
-
-/** What's currently loaded into the player (the book + chapter being narrated). */
-export interface NowPlaying {
-  bookSlug: string;
-  bookLabel: string;
-  /** Whether `/api/cover?book=<slug>` exists (for the mini-player artwork). */
-  cover: boolean;
-  chapterPath: string;
-  chapterLabel: string;
-  lang: string;
-  rendition: string;
-  voice?: string | undefined;
-  marksHash?: string | undefined;
-}
-
-/** Read-along state of the playing chapter. Split OUT of `AudioPlayer` because
- *  `currentIdx` advances at every spoken sentence: folding it into the main
- *  context re-rendered the whole app shell (every `useAudioPlayer()` consumer)
- *  several times per minute. Only the read-along surfaces read it, through
- *  `useAudioReadAlong()`. */
-export interface AudioReadAlong {
-  /** Read-along sentences of the playing chapter, in spoken order. */
-  sentences: string[];
-  /** Transcript fetch finished without usable sentences; audio may still play. */
-  transcriptUnavailable: boolean;
-  /** Index of the sentence being spoken, or -1. */
-  currentIdx: number;
-}
 
 export interface AudioPlayer {
   voices: VoiceChoice[];
@@ -164,20 +142,6 @@ export interface AudioPlayer {
   syncNotice: { message: string; seq: number } | null;
 }
 
-/** The fast-ticking playback clock, deliberately split OUT of `AudioPlayer` into
- *  its own context. `currentTime` updates ~4×/s during playback; folding it into
- *  the main context made the WHOLE app tree (every `useAudioPlayer()` consumer)
- *  re-render on every tick, which showed up as a hitch on play-start and steady
- *  jank while playing. Only the scrubbers, the mini progress dots and the
- *  read-along wipe need it — they read it via `useAudioTime()`. */
-export interface AudioTime {
-  currentTime: number;
-  duration: number;
-  /** Read fraction (0–1) WITHIN the current sentence — drives the karaoke
-   *  read-so-far wipe. 0 when nothing is playing. */
-  currentProgress: number;
-}
-
 // Device-local FAST PATH for the resume position + rate. The cross-device
 // authority (+ the >8s same-chapter reconcile) now lives in the `mirroredStore`s
 // (audio/stores.ts); these localStorage keys stay only as the SYNCHRONOUS local
@@ -189,12 +153,6 @@ const RATE_KEY = "lv-audio-rate";
 /** Warm the next chapter's synthesis this many seconds before the current ends,
  *  so auto-advance doesn't stall on a cold edge-tts cache. */
 const PREFETCH_LEAD_S = 25;
-
-/** mm:ss for the sync toast. */
-function fmtClock(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
 
 function query(path: string, lang: string, rendition: string): string {
   return `path=${encodeURIComponent(path)}&lang=${

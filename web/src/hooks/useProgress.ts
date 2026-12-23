@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { type MirroredStore, mirroredStore } from "@/_sync/mod.ts";
 import { progressBackend } from "@/syncBackends";
 import { contentFetch } from "@/native-sync";
-import type { ProgressEntry } from "@/types";
+import type { ProgressEntry } from "@/types/content.domain";
 import { seedScrollCache } from "@/scrollCache";
 
 const SAVE_DEBOUNCE_MS = 800;

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nativeEventMatches, nativeNowPlaying, nativeSessionQueue, nativeTrack, queuedNativeTrack } from "./native-queue.ts";
-import type { NowPlaying } from "./player.tsx";
-import type { ChapterVoices, VoiceChoice } from "./speech.ts";
-import type { NativePlaybackSnapshot } from "../native-audio.ts";
+import { nativeEventMatches, nativeNowPlaying, nativeSessionQueue, nativeTrack, queuedNativeTrack } from "./native-queue.domain.ts";
+import type { NowPlaying } from "./playback.domain.ts";
+import type { ChapterVoices, VoiceChoice } from "./voice-model.domain.ts";
+import type { NativePlaybackSnapshot } from "../native-audio.domain.ts";
 
 const base: NowPlaying = {
   bookSlug: "book", bookLabel: "Book", chapterPath: "book/1.md", chapterLabel: "One",

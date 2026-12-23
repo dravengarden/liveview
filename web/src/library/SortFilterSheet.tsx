@@ -21,8 +21,8 @@ import {
   type LibraryTaxonomy,
   type ReadingFilter,
   tagLabel,
-} from "@/libraryDiscovery";
-import type { FilterKind } from "./discovery.ts";
+} from "@/libraryDiscovery.domain";
+import type { FilterKind } from "./discovery.domain.ts";
 
 /** Bookshelf sort options, in display order. */
 const SHELF_SORTS: ShelfSort[] = ["updated", "read", "added", "name"];

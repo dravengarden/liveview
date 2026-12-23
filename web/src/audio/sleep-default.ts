@@ -2,7 +2,7 @@ import { persisted, type Store } from "@/_store/mod.ts";
 import type { RemoteBackend } from "@/_sync/mod.ts";
 import { settingBackend } from "@/syncBackends";
 import { pendingSettingValue } from "@/syncQueue";
-import { parseSleepMinutes } from "./sleep-timer";
+import { parseSleepMinutes } from "./sleep-timer.domain";
 
 export const SLEEP_DEFAULT_KEY = "audio.sleepDefaultMinutes";
 

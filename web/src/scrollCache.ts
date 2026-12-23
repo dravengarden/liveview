@@ -1,4 +1,4 @@
-import type { ProgressEntry } from "./types/index.ts";
+import type { ProgressEntry } from "./types/content.domain.ts";
 
 /** Merge server rows into the local scroll cache without regressing a newer
  *  local position. A row older than this device's last write for that path is

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { preferredVoice, prepareVoice, speechCatalog, type SpeechPreparation, type VoiceChoice } from "./speech";
+import { preferredVoice, prepareVoice, speechCatalog } from "./speech";
+import type { SpeechPreparation, VoiceChoice } from "./voice-model.domain";
 import { emitServerSettingPush, loadServerSetting } from "@/syncBackends";
-import type { NowPlaying } from "./player";
-import { sentencePosition, voicePreferenceKey } from "./voice-model";
-import { parseMediaResource } from "@/audioMediaIndex";
+import type { NowPlaying } from "./playback.domain";
+import { sentencePosition } from "./mark-index.domain";
+import { voicePreferenceKey } from "./voice-model.domain";
+import { parseMediaResource } from "@/audioMedia.domain";
 import { voicePreference } from "@/signals.ts";
 
 test("voice switching follows a sentence rather than elapsed seconds", () => {

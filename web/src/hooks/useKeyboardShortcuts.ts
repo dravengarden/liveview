@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMediaQuery } from "@mui/material";
 import { useAudioPlayer } from "@/audio/player";
-import { RATES } from "@/audio/playback-ui";
+import { RATES } from "@/audio/playback.domain";
 
 const SEEK_STEP_S = 15;
 

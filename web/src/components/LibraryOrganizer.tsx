@@ -7,9 +7,9 @@ import {
   directoryPath,
   type UserDirectory,
   type UserLibrary,
-} from "@/libraryOrganization";
+} from "@/libraryOrganization.domain";
 import type { LibraryOperation } from "@/userLibrary";
-import type { Book } from "@/types";
+import type { Book } from "@/types/content.domain";
 
 interface Props {
   library: UserLibrary | null;

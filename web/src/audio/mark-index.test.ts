@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Mark } from "@/types";
-import { activeMarkIndex, resolveReadAlongIndex } from "./mark-index.ts";
+import type { Mark } from "@/types/content.domain";
+import { activeMarkIndex, resolveReadAlongIndex } from "./mark-index.domain.ts";
 
 const marks: Mark[] = [
   { idx: 0, start_ms: 1_000, end_ms: 2_000 },

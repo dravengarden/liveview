@@ -8,8 +8,8 @@ import {
   matchesTagFacets,
   readingState,
   sortCollectionNames,
-} from "./libraryDiscovery.ts";
-import type { Book } from "@/types";
+} from "./libraryDiscovery.domain.ts";
+import type { Book } from "@/types/content.domain";
 
 function assertEquals<T>(actual: T, expected: T): void {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {

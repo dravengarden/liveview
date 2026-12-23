@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { contentsAudio, contentsSnapshotScope, loadContentsTree } from "./contents";
-import type { TreeNode } from "@/types";
-import { selectPreferredVoice, type ChapterVoices } from "./speech";
+import { contentsAudio, contentsSnapshotScope } from "./contents.domain";
+import { loadContentsTree } from "./contents";
+import type { TreeNode } from "@/types/content.domain";
+import { selectPreferredVoice, type ChapterVoices } from "./voice-model.domain";
 
 test("background status refresh preserves book and documentation directory depth", () => {
   const chapter: TreeNode = { name: "One", path: "book/one.md", is_dir: false, children: [] };

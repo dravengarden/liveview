@@ -1,8 +1,8 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import type { BookSearchMatch } from "@/librarySearch";
-import type { ShelfEntry } from "@/components/ShelfCard";
-import type { Book, BookProgress } from "@/types";
+import type { BookSearchMatch } from "@/librarySearch.domain";
+import type { ShelfEntry } from "./shelf.domain";
+import type { Book, BookProgress } from "@/types/content.domain";
 import {
   activeFilterCount,
   type Discovery,
@@ -10,7 +10,7 @@ import {
   narrowShelf,
   sortShelf,
   toolbarBack,
-} from "./discovery.ts";
+} from "./discovery.domain.ts";
 
 const book = (slug: string, extra: Partial<Book> = {}): Book => ({
   label: slug.toUpperCase(),

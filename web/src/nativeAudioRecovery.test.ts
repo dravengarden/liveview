@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { nativeTransportPatch } from "./audio/engine/transport.ts";
+import { nativeTransportPatch } from "./audio/engine/transport.domain.ts";
 
 const ROOT = new URL("./", import.meta.url);
 

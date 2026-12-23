@@ -4,7 +4,7 @@ import {
   directoryPath,
   directoryTree,
   type UserLibrary,
-} from "./libraryOrganization.ts";
+} from "./libraryOrganization.domain.ts";
 const library: UserLibrary = {
   revision: 4,
   placements: { book: "b" },

@@ -2,15 +2,15 @@
 // rendition spines. Pure and O(forest + rows): only the books that have
 // progress are indexed, each spine flattened once.
 
-import { flattenTracks } from "@/readerTree";
-import { bookSlugOf } from "./location.ts";
+import { flattenTracks } from "@/readerTree.domain";
+import { bookSlugOf } from "./location.domain.ts";
 import type {
   Book,
   BookProgress,
   ProgressEntry,
   ReadingProgress,
   TreeNode,
-} from "@/types";
+} from "@/types/content.domain";
 
 type Leaves = ReturnType<typeof flattenTracks>;
 

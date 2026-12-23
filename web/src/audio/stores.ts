@@ -2,8 +2,8 @@ import { mirroredStore } from "@/_sync/mod.ts";
 import { idbPersistence } from "@/_sync-idb/mod.ts";
 import type { Codec } from "@/syncBackends";
 import { settingBackend } from "@/syncBackends";
-import type { NowPlaying, Track } from "./player";
-import { SYNC_POS_LEAD_S } from "./resume";
+import { SYNC_POS_LEAD_S } from "./resume.domain";
+import type { AudioPos, PersistedSession } from "./playback.domain";
 
 // The audio engine's SERVER-SYNCED state, on the `mirroredStore` (state-based)
 // tier. Each is a passive-KV mirror over `/api/settings`: device edits push to
@@ -53,12 +53,6 @@ export const sleepRemainingStore = mirroredStore<number>({
 // ── Resume session pointer ──────────────────────────────────────────────────
 // {nowPlaying, queue, queueIndex} — which book/chapter to resume, cross-device.
 // Remote-wins, immediate push, rehydrated on load. Stored as JSON.
-export interface PersistedSession {
-  nowPlaying: NowPlaying;
-  queue: Track[];
-  queueIndex: number;
-}
-
 const sessionCodec: Codec<PersistedSession | null> = {
   enc: (v) => (v === null ? "" : JSON.stringify(v)),
   dec: (raw) => {
@@ -84,14 +78,6 @@ export const sessionStore = mirroredStore<PersistedSession | null>({
 // (a few seconds of last-tick drift on the same device must not masquerade as a
 // cross-device sync). PURE: no side effects; the "已同步…" toast is fired by the
 // calling code when it observes the adopted value, never in here.
-export interface AudioPos {
-  path: string;
-  t: number;
-  voice?: string | undefined;
-  marksHash?: string | undefined;
-  unit?: number | undefined;
-}
-
 const posCodec: Codec<AudioPos> = {
   enc: (v) => JSON.stringify(v),
   dec: (raw) => {

@@ -1,4 +1,5 @@
 import { persisted, useStore } from "@/_store/mod.ts";
+import type { ShelfSort } from "../library/shelf.domain";
 
 // How the bookshelf is ordered. A UI preference, persisted device-LOCAL like the
 // other UI prefs (theme / font / margin / font-size): a `persisted` store over
@@ -10,8 +11,6 @@ import { persisted, useStore } from "@/_store/mod.ts";
 //   read    — most-recently opened (reading/listening) first
 //   added   — most-recently first appeared on the shelf
 //   name    — by title, A→Z (locale-aware)
-
-export type ShelfSort = "updated" | "read" | "added" | "name";
 
 const KEY = "lv:shelf-sort";
 const DEFAULT: ShelfSort = "updated";

@@ -1,14 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
 import { audioCacheAvailable, audioPreloader } from "@/audio/cache";
-import { contentsAudio, contentsPreference, useContentsSnapshot } from "@/audio/contents";
-import { audioPreloadOrder, audioPreloadStrategy, type AudioDownload, type AudioDownloadEnvironment } from "@/audio/preload";
-import { type NowPlaying } from "@/audio/player";
+import { contentsAudio } from "@/audio/contents.domain";
+import { contentsPreference, useContentsSnapshot } from "@/audio/contents";
+import {
+  audioPreloadOrder,
+  type AudioDownload,
+  type AudioDownloadEnvironment,
+} from "@/audio/preload.domain";
+import { audioPreloadStrategy } from "@/audio/preload";
+import { type NowPlaying } from "@/audio/playback.domain";
 import { nativeNetworkClass, onNativeNetworkClass } from "@/connectivity";
 import { offlineWifiOnly } from "@/native-sync";
 import { pwaAudioSupported, pwaDownloadsEnabled, pwaOfflineAvailable } from "@/pwa";
 import { capBytesPref } from "@/replica/policy";
 import { onPathIndexAdopted, pathRecordForHash } from "@/replica/manifest";
-import type { TreeNode } from "@/types";
+import type { TreeNode } from "@/types/content.domain";
 import { audioCacheWake, downloadPolicy, voicePreference } from "@/signals.ts";
 
 export function useBookAudioPreload(

@@ -2,7 +2,7 @@
 // in the catalog, the per-book server preferences, the UI language and the
 // recent-progress rows, and gets back a decision it can navigate to.
 
-import type { Book, ProgressEntry, RenditionInfo } from "@/types";
+import type { Book, ProgressEntry, RenditionInfo } from "@/types/content.domain";
 
 /** The rendition a book opens in by default: its declared default, resolved to
  *  the matching entry, else the first rendition it offers. */

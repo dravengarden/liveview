@@ -9,7 +9,7 @@ import {
   TableRow,
   Paper,
 } from "@mui/material";
-import type { Theme } from "@/types";
+import type { Theme } from "@/types/settings.domain";
 
 interface CsvViewerProps {
   content: string | null;

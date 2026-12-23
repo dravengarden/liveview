@@ -1,4 +1,4 @@
-import type { Book, BookProgress } from "./types/index.ts";
+import type { Book, BookProgress } from "./types/content.domain.ts";
 
 /** Pick the latest unfinished mode; document collections have no book-level finish. */
 export function resumableLibraryProgress(

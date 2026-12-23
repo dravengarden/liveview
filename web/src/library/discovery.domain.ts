@@ -2,11 +2,10 @@
 // kind, reading state, tags) and the toolbar's Back behaviour. Pure; the
 // screen owns the state and renders the result.
 
-import type { BookSearchMatch } from "@/librarySearch";
-import { matchesTagFacets, type ReadingFilter, readingState } from "@/libraryDiscovery";
-import type { ShelfSort } from "@/hooks/useShelfSort";
-import type { ShelfEntry } from "@/components/ShelfCard";
-import type { Book, BookProgress } from "@/types";
+import type { BookSearchMatch } from "@/librarySearch.domain";
+import { matchesTagFacets, type ReadingFilter, readingState } from "@/libraryDiscovery.domain";
+import type { ShelfEntry, ShelfSort } from "./shelf.domain";
+import type { Book, BookProgress } from "@/types/content.domain";
 
 /** The kind narrowing: everything, book-like titles, or raw docs trees.
  *  Audio-only titles share the book card, so they are "book". */

@@ -1,7 +1,6 @@
 // Pure resume rules shared by the audio player and its mirrored stores: the
 // device-local storage keys and the cross-device server-resume decision.
-import type { NowPlaying } from "./player";
-import type { AudioPos, PersistedSession } from "./stores";
+import type { AudioPos, NowPlaying, PersistedSession } from "./playback.domain";
 
 /** A same-chapter resume from another device only wins (and toasts) when it is
  *  meaningfully ahead of this device's local position. A few seconds of drift

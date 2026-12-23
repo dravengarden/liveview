@@ -10,8 +10,8 @@ import {
   searchBook,
   settleApproximateMatches,
   splitHighlight,
-} from "./librarySearch.ts";
-import type { Book } from "@/types";
+} from "./librarySearch.domain.ts";
+import type { Book } from "@/types/content.domain";
 
 function assertEquals<T>(actual: T, expected: T): void {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {

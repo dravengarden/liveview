@@ -5,7 +5,7 @@ import {
   followEngine,
   type PlayingChapter,
   type ReaderView,
-} from "./readAlong.ts";
+} from "./readAlong.domain.ts";
 
 const audioView = (path: string | null): ReaderView => ({ slug: "book", rendition: "audio", path });
 const playing = (chapterPath: string, rendition = "audio"): PlayingChapter => ({

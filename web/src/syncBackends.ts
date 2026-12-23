@@ -4,7 +4,7 @@ import { KnownSettings } from "@/knownSettings";
 import { onLiveSocketReconnect } from "@/liveSocket";
 import { STALE_HEADER } from "@/replica/mod.ts";
 import { enqueueMutation, hasPendingMutation } from "@/syncQueue";
-import type { ProgressEntry } from "@/types";
+import type { ProgressEntry } from "@/types/content.domain";
 
 // RemoteBackend adapters over liveview's EXISTING server endpoints, for the
 // `mirroredStore` (state-based) tier. The server is a passive KV — it stores +

@@ -1,6 +1,6 @@
 import { useMemo, useState, useEffect } from "react";
 import { Box, Typography, CircularProgress } from "@mui/material";
-import { isDarkTheme, type Theme } from "@/types";
+import { isDarkTheme, type Theme } from "@/types/settings.domain";
 import { ensureScript, ensureStyle, publicAsset } from "@/ensureAsset";
 
 // katex type is declared in MarkdownViewer.tsx

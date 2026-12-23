@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { NowPlaying } from "./player";
-import { parseServerPos, parseServerSession, posKey, serverResumeDecision, unitKey } from "./resume";
-import type { PersistedSession } from "./stores";
+import type { NowPlaying } from "./playback.domain";
+import { parseServerPos, parseServerSession, posKey, serverResumeDecision, unitKey } from "./resume.domain";
+import type { PersistedSession } from "./playback.domain";
 
 const np = (over: Partial<NowPlaying> = {}): NowPlaying => ({
   bookSlug: "book",

@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import type { Book, TreeNode } from "@/types";
-import { latestProgress, shelfProgress, widgetItems } from "./progress.ts";
+import type { Book, TreeNode } from "@/types/content.domain";
+import { latestProgress, shelfProgress, widgetItems } from "./progress.domain.ts";
 
 const file = (path: string, name: string, titles?: Record<string, string>): TreeNode => ({
   name,

@@ -9,12 +9,12 @@ import {
   pollTickDue,
 } from "./liveSocket.ts";
 
-import type { UserLibrary } from "./libraryOrganization.ts";
+import type { UserLibrary } from "./libraryOrganization.domain.ts";
 export {
   directoryAncestors,
   directoryPath,
   directoryTree,
-} from "./libraryOrganization.ts";
+} from "./libraryOrganization.domain.ts";
 export type LibraryOperation =
   | { op: "create"; id: string; name: string; parent: string | null }
   | { op: "rename"; id: string; name: string }

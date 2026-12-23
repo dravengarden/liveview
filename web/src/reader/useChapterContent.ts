@@ -4,13 +4,9 @@ import { fetchChapterResponse } from "@/contentLoad";
 import { isLikelyOffline, readingOffline } from "@/connectivity";
 import { contentFetch } from "@/native-sync";
 import { resolveFirstChapter } from "@/readerTree";
-import type { FileType } from "@/types";
-import {
-  type ChapterError,
-  type ChapterRequest,
-  loadChapter,
-  type UntranslatedNotice,
-} from "./chapter.ts";
+import type { FileType } from "@/types/content.domain";
+import type { ChapterError, ChapterRequest, UntranslatedNotice } from "./chapter.domain.ts";
+import { loadChapter } from "./chapter.ts";
 
 export interface ChapterContent {
   fileType: FileType;

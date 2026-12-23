@@ -1,5 +1,5 @@
-import type { Book } from "./types/index.ts";
-import { sortCollectionNames } from "./libraryDiscovery.ts";
+import type { Book } from "./types/content.domain.ts";
+import { sortCollectionNames } from "./libraryDiscovery.domain.ts";
 
 /** Authored collections are folders; unfiled books remain at the library root.
  * Names are opaque: punctuation does not create invented subdirectories. */

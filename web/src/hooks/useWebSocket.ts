@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import type { FileType, TreeNode, WsMessage } from "@/types";
+import type { FileType, TreeNode } from "@/types/content.domain";
+import type { WsMessage } from "@/types/protocol.domain";
 import { BUNDLED, REMOTE } from "@/apiBase";
 import { connectionLost, connectionReady } from "@/connectionStore";
 import { emitServerSettingPush } from "@/syncBackends";

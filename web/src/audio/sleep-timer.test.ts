@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ListeningSleepTimer, parseSleepMinutes } from "./sleep-timer";
+import { ListeningSleepTimer, parseSleepMinutes } from "./sleep-timer.domain";
 
 test("the default arms one listen, not each resume or chapter", () => {
   const timer = new ListeningSleepTimer();

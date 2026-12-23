@@ -1,56 +1,17 @@
 import { contentFetch } from "@/native-sync";
 import { BUNDLED, REMOTE } from "@/apiBase";
 import { loadServerSetting, putServerSetting } from "@/syncBackends";
-import type { Mark } from "@/types";
-import type { NowPlaying } from "./player";
-import { voicePreferenceKey } from "./voice-model";
+import type { Mark } from "@/types/content.domain";
+import type { NowPlaying } from "./playback.domain";
 import { voicePreference } from "@/signals.ts";
-export { sentencePosition, voicePreferenceKey } from "./voice-model";
-
-export interface VoiceChoice {
-  id: string;
-  label: string;
-  status: "available" | "queued" | "running" | "ready" | "failed";
-  audio_hash: string | null;
-  marks_hash: string | null;
-  bytes: number | null;
-  seconds?: number;
-}
-
-export interface SpeechPreparation {
-  phase: "checking" | "queued" | "generating" | "reconnecting" | "loading" | "failed";
-  voice: string;
-  label: string;
-  /** Time this device started waiting, not an estimate of server work. */
-  startedAt: number;
-}
-export interface ChapterVoices {
-  id: string;
-  default_voice: string;
-  voices: VoiceChoice[];
-  effective?: SpeechOptions & { sources: Record<string, string> };
-  encoding?: { bitrate_kbps: number; speed_percent: number };
-}
-
-export interface SpeechOptions {
-  generation?: "all" | "on_demand";
-  voices?: string[];
-  default_voice?: string;
-  bitrate_kbps?: number;
-  speed_percent?: number;
-  pronunciations?: Record<string, string>;
-  omit_speakers?: string[];
-}
-export interface SpeechConfig extends SpeechOptions {
-  languages?: Record<string, string | SpeechOptions>;
-  chapters?: Record<string, string | SpeechOptions>;
-}
-export interface SpeechCatalog {
-  chapters: ChapterVoices[];
-  policies: Record<string, { global: SpeechConfig; book: SpeechConfig; rendition: SpeechConfig }>;
-  installed_voices: string[];
-  bitrates_kbps: number[];
-}
+import {
+  type ChapterVoices,
+  selectPreferredVoice,
+  type SpeechCatalog,
+  type SpeechPreparation,
+  type VoiceChoice,
+  voicePreferenceKey,
+} from "./voice-model.domain";
 
 export async function speechCatalog(np: NowPlaying, fresh = false): Promise<SpeechCatalog | null> {
   const path = `/api/speech/${encodeURIComponent(np.bookSlug)}`;
@@ -101,12 +62,6 @@ export async function preferredVoice(np: NowPlaying, chapter: ChapterVoices): Pr
   ]);
   if (remote !== null) storeVoicePreference(key, remote);
   return selectPreferredVoice(chapter, remote ?? local, np.voice);
-}
-
-export function selectPreferredVoice(chapter: ChapterVoices, preference: string | null, explicit?: string): VoiceChoice | undefined {
-  const articleDefault = chapter.effective?.sources["default_voice"]?.includes("chapter") ? chapter.default_voice : undefined;
-  const id = explicit ?? articleDefault ?? preference ?? chapter.default_voice;
-  return chapter.voices.find(v => v.id === id) ?? chapter.voices.find(v => v.id === chapter.default_voice);
 }
 
 export async function prepareVoice(

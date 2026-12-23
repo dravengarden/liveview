@@ -1,6 +1,6 @@
 import { useEffect, useRef, useMemo } from "react";
 import { Box, Typography } from "@mui/material";
-import { isDarkTheme, type Theme } from "@/types";
+import { isDarkTheme, type Theme } from "@/types/settings.domain";
 
 declare global {
   interface Window {

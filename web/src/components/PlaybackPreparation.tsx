@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Box, Button, LinearProgress, Typography } from "@mui/material";
 import { useAudioPlayer, useAudioPreparation } from "@/audio/player";
-import { fmtTime } from "@/audio/playback-ui";
+import { fmtTime } from "@/audio/playback.domain";
 import { useI18n } from "@/i18n";
 import { useReadingOffline } from "@/hooks/useOfflineReading";
 

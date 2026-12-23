@@ -1,6 +1,6 @@
 import { test } from "bun:test";
-import { libraryDirectories } from "./libraryDirectories.ts";
-import type { Book } from "./types/index.ts";
+import { libraryDirectories } from "./libraryDirectories.domain.ts";
+import type { Book } from "./types/content.domain.ts";
 
 const book = (slug: string, collection: string): Book => ({
   slug,

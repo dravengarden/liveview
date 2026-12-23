@@ -5,10 +5,10 @@ import {
   MenuBook as BookIcon,
 } from "@mui/icons-material";
 import { Fragment, memo } from "react";
-import type { Book, BookProgress, ReadingProgress } from "@/types";
+import type { Book, BookProgress, ReadingProgress } from "@/types/content.domain";
 import type { useI18n } from "@/i18n";
-import { type BookSearchMatch, matchContext } from "@/librarySearch";
-import { resumableLibraryProgress } from "@/libraryHome";
+import { type BookSearchMatch, matchContext } from "@/librarySearch.domain";
+import { resumableLibraryProgress } from "@/libraryHome.domain";
 import { Highlighted } from "./SearchHighlight";
 
 /** The shelf splits into three mutually-exclusive kinds, each with its own card

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { NativeAudioEvent, NativePlaybackSnapshot } from "../../native-audio.ts";
+import type { NativeAudioEvent, NativePlaybackSnapshot } from "../../native-audio.domain.ts";
 import { type NativeEngineHost, routeNativeEvent } from "./native.ts";
 
 function fakeHost(over: Partial<NativeEngineHost> = {}): { host: NativeEngineHost; calls: string[] } {

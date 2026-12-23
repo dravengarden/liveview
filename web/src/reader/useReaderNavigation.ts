@@ -4,27 +4,20 @@ import { nativeNavPop, nativeNavPush, nativeNavReady } from "@/native-nav";
 import { logEvent } from "@/apm";
 import { useI18n } from "@/i18n";
 import { useEdgeBackGesture } from "@/_shell/edge-back-gesture";
-import { findFirstFile, hasFilePath } from "@/readerTree";
+import { findFirstFile, hasFilePath } from "@/readerTree.domain";
 import type { BookPrefs } from "@/hooks/useBookPrefs";
 import type { UseProgress } from "@/hooks/useProgress";
-import type { Book, ProgressEntry, TreeNode } from "@/types";
-import {
-  bookSlugOf,
-  getHashState,
-  hashTokens,
-  readResume,
-  type ResumeLocation,
-  writeHash,
-  writeResume,
-} from "./location.ts";
+import type { Book, ProgressEntry, TreeNode } from "@/types/content.domain";
+import { bookSlugOf, hashTokens, type ResumeLocation } from "./location.domain.ts";
+import { getHashState, readResume, writeHash, writeResume } from "./location.ts";
 import {
   entryLang,
   hashEntryLang,
   hashEntryRendition,
   resolveRendition,
   resumeTextPath,
-} from "./entry.ts";
-import { historyMode, type NavSource } from "./history.ts";
+} from "./entry.domain.ts";
+import { historyMode, type NavSource } from "./history.domain.ts";
 import { returnToShelf } from "./shelfTransition.ts";
 import { type ChapterContent, useChapterContent } from "./useChapterContent.ts";
 
@@ -68,7 +61,7 @@ export interface ReaderNavigation {
  * The reader's location and every way it changes: opening books and
  * chapters, edition and rendition switches, the URL hash, back/forward, the
  * cold-relaunch resume and the return to the shelf. One navigation epoch
- * orders all of them; see reader/history.ts for the history policy.
+ * orders all of them; see reader/history.domain.ts for the history policy.
  */
 export function useReaderNavigation({
   books,
@@ -190,7 +183,7 @@ export function useReaderNavigation({
   openFileRef.current = openFile;
 
   // Contents and in-text links reach chapters with different history
-  // behaviour; see reader/history.ts.
+  // behaviour; see reader/history.domain.ts.
   const handleSelect = useCallback(
     (path: string) => void openFile(path, lang, rendition, "contents"),
     [openFile, lang, rendition],

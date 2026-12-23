@@ -1,4 +1,4 @@
-import type { Mark } from "@/types";
+import type { Mark } from "@/types/content.domain";
 
 /** Map playback time to the current narration mark.
  *
@@ -37,4 +37,9 @@ export function resolveReadAlongIndex(
 ): number {
   const local = activeMarkIndex(marks, ms);
   return local >= 0 ? local : engineIndex;
+}
+
+/** Keep the logical sentence when changing voices, never the old seconds. */
+export function sentencePosition(marks: Mark[], index: number): number {
+  return (marks[Math.max(0, Math.min(index, marks.length - 1))]?.start_ms ?? 0) / 1000;
 }

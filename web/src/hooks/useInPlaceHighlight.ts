@@ -12,7 +12,7 @@ import {
   useAudioReadAlong,
   useAudioTime,
 } from "@/audio/player";
-import { resolveReadAlongIndex } from "@/audio/mark-index";
+import { resolveReadAlongIndex } from "@/audio/mark-index.domain";
 import {
   type DomGeneration,
   domGeneration,
@@ -20,7 +20,7 @@ import {
   readAlongKey as readAlongKeyOf,
   resourceFor,
 } from "./readAlongCache.ts";
-import type { Mark, SpokenUnits, Unit } from "@/types";
+import type { Mark, SpokenUnits, Unit } from "@/types/content.domain";
 
 /** Follow-mode controls the hook hands back, so the reader can show a
  *  "back to narration" affordance and re-centre when the reader scrolled away. */

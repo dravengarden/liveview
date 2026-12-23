@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { Alert, Box, Button, FormControl, FormControlLabel, InputLabel, MenuItem, Select, Switch, TextField, Typography } from "@mui/material";
 import { useI18n } from "@/i18n";
-import type { NowPlaying } from "@/audio/player";
-import { speechCatalog, type SpeechCatalog, type SpeechConfig, type SpeechOptions } from "@/audio/speech";
+import type { NowPlaying } from "@/audio/playback.domain";
+import { speechCatalog } from "@/audio/speech";
+import type { SpeechCatalog, SpeechConfig, SpeechOptions } from "@/audio/voice-model.domain";
 import { BUNDLED, REMOTE } from "@/apiBase";
 
 type Scope = "chapter" | "rendition" | "book" | "global";

@@ -28,7 +28,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Book, BookProgress } from "@/types";
+import type { Book, BookProgress } from "@/types/content.domain";
 import { useShelfSort } from "@/hooks";
 import { useI18n } from "@/i18n";
 import { localeDescriptor } from "@/locales/registry";
@@ -38,7 +38,7 @@ import {
   countTagFacetMatches,
   type ReadingFilter,
   tagLabel,
-} from "@/libraryDiscovery";
+} from "@/libraryDiscovery.domain";
 import {
   type BookSearchMatch,
   buildBookSearchIndex,
@@ -48,9 +48,9 @@ import {
   matchBookSearch,
   parseSearchQuery,
   settleApproximateMatches,
-} from "@/librarySearch";
-import { resumableLibraryBooks } from "@/libraryHome";
-import { libraryDirectories } from "@/libraryDirectories";
+} from "@/librarySearch.domain";
+import { resumableLibraryBooks } from "@/libraryHome.domain";
+import { libraryDirectories } from "@/libraryDirectories.domain";
 import {
   directoryAncestors,
   directoryTree,
@@ -67,7 +67,7 @@ import {
   openedAt,
   sortShelf,
   toolbarBack,
-} from "@/library/discovery";
+} from "@/library/discovery.domain";
 import { LocationButton, LocationSheet } from "@/library/LocationSheet";
 import { SearchField } from "@/library/SearchField";
 import { FILTER_KIND_LABEL, SortFilterSheet } from "@/library/SortFilterSheet";
@@ -76,7 +76,8 @@ import { ScrollToTopButton } from "./ScrollToTopButton";
 import { SyncIndicator } from "./SyncIndicator";
 import { BottomDock } from "@/_shell/bottom-dock.tsx";
 import { Highlighted } from "./SearchHighlight";
-import { ShelfCard, shelfEntries, type ShelfEntry } from "./ShelfCard";
+import { ShelfCard } from "./ShelfCard";
+import { shelfEntries, type ShelfEntry } from "@/library/shelf.domain";
 
 interface LandingProps {
   books: Book[];

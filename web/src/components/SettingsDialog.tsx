@@ -16,8 +16,8 @@ import {
 } from "@mui/icons-material";
 import { useState } from "react";
 import { SettingsSheet } from "../_shell";
-import type { MenuBarSettings, Theme, ThemeMode, ThemeVariant } from "@/types";
-import { THEME_VARIANTS, VARIANT_OPTIONS } from "@/types";
+import type { MenuBarSettings, Theme, ThemeMode, ThemeVariant } from "@/types/settings.domain";
+import { THEME_VARIANTS, VARIANT_OPTIONS } from "@/types/settings.domain";
 import { FONT_PRESETS } from "@/fonts";
 import { UI_LANGUAGES, useI18n } from "@/i18n";
 import { OfflineSection } from "./OfflineSection";
@@ -26,7 +26,7 @@ import { SegmentedPill } from "./SegmentedPill";
 import { offlineDownloadsAvailable } from "@/native-sync";
 import { useStore } from "@/_store/mod.ts";
 import { sleepDefault } from "@/audio/sleep-default";
-import { SLEEP_MINUTES } from "@/audio/sleep-timer";
+import { SLEEP_MINUTES } from "@/audio/sleep-timer.domain";
 
 interface SettingsButtonProps {
   variant: ThemeVariant;

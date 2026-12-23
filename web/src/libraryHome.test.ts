@@ -1,6 +1,6 @@
 import { test } from "bun:test";
-import { recentLibraryBooks, resumableLibraryBooks } from "./libraryHome.ts";
-import type { Book, ReadingProgress } from "./types/index.ts";
+import { recentLibraryBooks, resumableLibraryBooks } from "./libraryHome.domain.ts";
+import type { Book, ReadingProgress } from "./types/content.domain.ts";
 
 const book = (slug: string, created_at = 0, updated_at = 0): Book => ({
   slug,

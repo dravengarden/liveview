@@ -19,15 +19,7 @@
 
 import { contentFetch } from "@/native-sync";
 import { getMedia, putMedia } from "@/audioMediaIndex";
-
-export interface ChapterMedia {
-  /** Audio content hash — the offline cache key the native player shares. */
-  audioHash?: string;
-  /** Exact cached audio body length, used by native to reject partial files. */
-  audioBytes?: number;
-  /** Marks (word/sentence timing) blob hash — fetch `/api/blob/<hash>` (cached). */
-  marksHash?: string;
-}
+import type { ChapterMedia } from "./audioMedia.domain";
 
 const EMPTY: ChapterMedia = {};
 

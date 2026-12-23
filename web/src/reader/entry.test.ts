@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import type { Book, RenditionInfo } from "@/types";
+import type { Book, RenditionInfo } from "@/types/content.domain";
 import {
   defaultRendition,
   entryLang,
@@ -9,7 +9,7 @@ import {
   pickInitialLang,
   resolveRendition,
   resumeTextPath,
-} from "./entry.ts";
+} from "./entry.domain.ts";
 
 const text: RenditionInfo = {
   kind: "text",

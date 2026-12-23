@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nativePositionConfirmsPlayback } from "./native-playback-truth.ts";
+import { nativePositionConfirmsPlayback } from "./native-playback-truth.domain.ts";
 
 test("native playback requires advancing media time", () => {
   const previous = { position: 42, at: 1_000 };

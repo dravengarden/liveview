@@ -1,7 +1,7 @@
-import type { NativeAudioTrack, NativePlaybackSnapshot } from "../native-audio.ts";
-import type { NowPlaying, Track } from "./player.tsx";
-import { selectPreferredVoice, type ChapterVoices } from "./speech.ts";
-import type { ChapterMedia } from "../audioHash.ts";
+import type { NativeAudioTrack, NativePlaybackSnapshot } from "../native-audio.domain.ts";
+import type { NowPlaying, Track } from "./playback.domain.ts";
+import { selectPreferredVoice, type ChapterVoices } from "./voice-model.domain.ts";
+import type { ChapterMedia } from "../audioMedia.domain.ts";
 
 export const NATIVE_QUEUE_BATCH = 16;
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { getMedia, ingestDag, parseMediaResource } from "./audioMediaIndex.ts";
+import { getMedia, ingestDag } from "./audioMediaIndex.ts";
+import { parseMediaResource } from "./audioMedia.domain.ts";
 
 test("parseMediaResource maps audio and marks paths", () => {
   assert.deepEqual(

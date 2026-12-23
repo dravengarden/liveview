@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { historyMode, type NavSource } from "./history.ts";
+import { historyMode, type NavSource } from "./history.domain.ts";
 
 test("history policy matches the reader's layered back behaviour", () => {
   const expected: Record<NavSource, ["push" | "replace", "push" | "replace"]> = {

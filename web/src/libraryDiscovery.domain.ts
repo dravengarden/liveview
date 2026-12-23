@@ -1,4 +1,4 @@
-import type { Book, BookProgress } from "@/types";
+import type { Book, BookProgress } from "@/types/content.domain";
 
 export interface TaxonomyFacet {
   id: string;

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AudioPreloader, audioPreloadOrder, audioPreloadStrategy, type AudioDownload, type AudioDownloadEnvironment } from "./preload";
+import { AudioPreloader, audioPreloadStrategy } from "./preload";
+import {
+  audioPreloadOrder,
+  type AudioDownload,
+  type AudioDownloadEnvironment,
+} from "./preload.domain";
 
 const job = (path: string, bytes = 10): AudioDownload => ({ path, hash: `hash-${path}`, marksHash: `marks-${path}`, bytes });
 const allowed: AudioDownloadEnvironment = { blocked: null, capBytes: 1000 };

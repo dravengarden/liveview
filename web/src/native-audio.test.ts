@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nativeAudioProbeState, nativeAudioQueueTracks, nativeAudioQueueGo, nativeAudioSleep, type NativePlaybackSnapshot } from "./native-audio.ts";
+import {
+  nativeAudioProbeState,
+  nativeAudioQueueTracks,
+  nativeAudioQueueGo,
+  nativeAudioSleep,
+} from "./native-audio.ts";
+import type { NativePlaybackSnapshot } from "./native-audio.domain.ts";
 
 test("queue commands require the additive snapshot capability; legacy state probes stay compatible", async () => {
   const names = ["webkit", "addEventListener", "removeEventListener"] as const;

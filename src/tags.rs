@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 /// independent of manifest ordering and keeps API output deterministic.
 ///
 /// A tag is a lowercase keyword; `facet.value` opts into a derived facet. The
-/// web reader (`web/src/libraryDiscovery.ts`) splits on the first `.` and
+/// web reader (`web/src/libraryDiscovery.domain.ts`) splits on the first `.` and
 /// labels each value by its `.`/`_`/`-`-separated words, so every dot segment
 /// must be non-empty and contain a letter or digit — otherwise the tag would
 /// lose its facet or render with an empty label. Uppercase is rejected so one

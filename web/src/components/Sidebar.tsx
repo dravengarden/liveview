@@ -25,7 +25,7 @@ import {
   UnfoldLess as CollapseAllIcon,
   UnfoldMore as ExpandAllIcon,
 } from "@mui/icons-material";
-import type { LangInfo, TreeNode } from "@/types";
+import type { LangInfo, TreeNode } from "@/types/content.domain";
 import { LIVEVIEW_RADII } from "@/brand";
 import { type Language, useI18n } from "@/i18n";
 import { localeDescriptor } from "@/locales/registry";
@@ -34,10 +34,11 @@ import {
   centredWithin,
   fullyVisibleWithin,
 } from "@/scrollWithin";
-import { contentsAudio, contentsPreference, type ChapterAudioInfo } from "@/audio/contents";
+import { contentsAudio, type ChapterAudioInfo } from "@/audio/contents.domain";
+import { contentsPreference } from "@/audio/contents";
 import { useAudioPlayer, useAudioTime } from "@/audio/player";
 import { audioCacheAvailable, audioPreloader, useAudioCache } from "@/audio/cache";
-import type { AudioCacheState } from "@/audio/preload";
+import type { AudioCacheState } from "@/audio/preload.domain";
 
 function audioTime(seconds: number): string {
   const total = Math.max(0, Math.round(seconds));

@@ -34,7 +34,8 @@ import { useI18n } from "@/i18n";
 import { pwaAudioSupported, pwaDownloadsEnabled, pwaOfflineAvailable } from "@/pwa";
 import { PwaOfflineControls } from "./PwaOfflineControls";
 import { useSettingsSurfaceOpen } from "../_shell/settings-sheet.tsx";
-import { audioPreloadStrategy, setAudioPreloadStrategy, type AudioPreloadStrategy } from "@/audio/preload";
+import { audioPreloadStrategy, setAudioPreloadStrategy } from "@/audio/preload";
+import type { AudioPreloadStrategy } from "@/audio/preload.domain";
 import { downloadPolicy } from "@/signals.ts";
 
 function gb(bytes: number): string {

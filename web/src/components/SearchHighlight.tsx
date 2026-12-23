@@ -1,6 +1,6 @@
 import { Box } from "@mui/material";
 import { alpha } from "@mui/material/styles";
-import { splitHighlight, type TextRange } from "@/librarySearch";
+import { splitHighlight, type TextRange } from "@/librarySearch.domain";
 
 /** Text with the spans a search matched emphasized. A flat tint, never a filter
  * or blend mode, so it stays cheap inside the scrolling shelf. */

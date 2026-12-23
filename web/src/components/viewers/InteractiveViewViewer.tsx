@@ -6,7 +6,7 @@
 
 import { useMemo, type JSX } from "react";
 import { Alert, Box } from "@mui/material";
-import { READING_COLUMN_MAX, type Theme } from "@/types";
+import { READING_COLUMN_MAX, type Theme } from "@/types/settings.domain";
 import { renderView } from "./interactive-view/blocks";
 import { useKernel } from "./interactive-view/kernel";
 import { SUPPORTED_MAJOR, type Document } from "./interactive-view/types";

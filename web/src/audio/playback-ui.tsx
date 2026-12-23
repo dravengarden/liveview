@@ -14,32 +14,9 @@ import type { SxProps, Theme } from "@mui/material/styles";
 import { Bedtime } from "@mui/icons-material";
 import { useAudioPlayer } from "@/audio/player";
 import { useI18n } from "@/i18n";
-import { fmtSleep, SLEEP_MINUTES } from "./sleep-timer";
+import { fmtSleep, SLEEP_MINUTES } from "./sleep-timer.domain";
+import { RATES } from "./playback.domain";
 
-export { fmtSleep, SLEEP_MINUTES } from "./sleep-timer";
-
-export const RATES = [
-  0.75,
-  1,
-  1.25,
-  1.5,
-  1.75,
-  2,
-  2.25,
-  2.5,
-  2.75,
-  3,
-  3.25,
-  3.5,
-  3.75,
-];
-
-export function fmtTime(sec: number): string {
-  if (!Number.isFinite(sec)) return "0:00";
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  return `${m}:${s.toString().padStart(2, "0")}`;
-}
 
 /** Scrubber drag state shared by every playback slider. While the thumb is held
  *  the slider (and its elapsed label) follow a LOCAL value; the engine is sought

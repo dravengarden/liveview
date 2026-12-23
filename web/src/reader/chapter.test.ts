@@ -1,6 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { type ChapterDeps, chapterUrl, loadChapter } from "./chapter.ts";
+import { type ChapterDeps, loadChapter } from "./chapter.ts";
+import { chapterUrl } from "./chapter.domain.ts";
 
 const req = { path: "book/README.md", lang: "zh", rendition: "text" };
 const body = (lang: string) =>

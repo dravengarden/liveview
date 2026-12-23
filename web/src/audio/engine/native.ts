@@ -2,9 +2,9 @@
 // player. The provider supplies a host over its refs and state; this module
 // owns the event contract, so it is testable without React or a shell.
 
-import type { NativeAudioEvent, NativePlaybackSnapshot } from "../../native-audio.ts";
-import { nativeEventMatches } from "../native-queue.ts";
-import { nativeTransportPatch, type TransportPatch } from "./transport.ts";
+import type { NativeAudioEvent, NativePlaybackSnapshot } from "../../native-audio.domain.ts";
+import { nativeEventMatches } from "../native-queue.domain.ts";
+import { nativeTransportPatch, type TransportPatch } from "./transport.domain.ts";
 
 /** The player state and operations a native event can read or drive. */
 export interface NativeEngineHost {

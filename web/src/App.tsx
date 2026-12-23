@@ -61,17 +61,17 @@ import {
   useStoredTextPaths,
 } from "@/hooks/useOfflineReading";
 import { NativeReleaseUpdatePrompt, NavShell } from "./_shell";
-import { findNode, flattenTracks } from "./readerTree";
-import { bookSlugOf } from "@/reader/location";
-import { shelfProgress, widgetItems } from "@/reader/progress";
+import { findNode, flattenTracks } from "./readerTree.domain";
+import { bookSlugOf } from "@/reader/location.domain";
+import { shelfProgress, widgetItems } from "@/reader/progress.domain";
 import { useReaderNavigation } from "@/reader/useReaderNavigation";
-import { engineShouldLoad, followEngine } from "@/reader/readAlong";
+import { engineShouldLoad, followEngine } from "@/reader/readAlong.domain";
 import type {
   Book,
   FileType,
   ProgressEntry,
   TreeNode,
-} from "@/types";
+} from "@/types/content.domain";
 
 const NATIVE_RELEASE_APP_ID = (
   import.meta.env["VITE_NATIVE_RELEASE_APP_ID"] as string | undefined

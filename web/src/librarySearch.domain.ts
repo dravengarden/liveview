@@ -1,7 +1,7 @@
 // Library search: folding, query grammar, typo-tolerant matching, and a
 // tie-breaking ranking. See docs/design/library-search.md.
-import type { Book } from "@/types";
-import { tagLabel } from "./libraryDiscovery.ts";
+import type { Book } from "@/types/content.domain";
+import { tagLabel } from "./libraryDiscovery.domain.ts";
 
 /** A half-open `[start, end)` span of UTF-16 offsets in the original,
  * un-normalized string, so UI code can emphasize it directly. */

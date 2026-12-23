@@ -16,7 +16,7 @@ import {
   useAudioReadAlong,
   useAudioTime,
 } from "@/audio/player";
-import { READING_COLUMN_MAX } from "@/types";
+import { READING_COLUMN_MAX } from "@/types/settings.domain";
 import { useI18n } from "@/i18n";
 import { centerWithin } from "@/scrollWithin";
 
