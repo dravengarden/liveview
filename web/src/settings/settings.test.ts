@@ -20,6 +20,7 @@ import {
   sanitizeReadingLayout,
 } from "./settings.domain.ts";
 import {
+  contentsCollapsed,
   pageStyleSession,
   pauseNarration,
   readingFont,
@@ -67,6 +68,28 @@ test("stored preferences are there on the first read, in their original formats"
     assert.equal(registry.get(theme), "night");
     assert.equal(localStorage.getItem("lv-theme-mode"), "dark");
     assert.equal(localStorage.getItem("lv-font"), "inter");
+  }));
+
+test("the contents sidebar opens as it was left, and one window does not move another's", () =>
+  withDocument(async () => {
+    const key = "liveview-nav-collapsed";
+    localStorage.setItem(key, "true");
+    const registry = seededRegistry(Layer.sync(DevicePreferences, devicePreferences));
+    const close = registry.mount(contentsCollapsed);
+    assert.equal(registry.get(contentsCollapsed), true);
+    registry.set(contentsCollapsed, false);
+    assert.equal(registry.get(contentsCollapsed), false);
+    assert.equal(localStorage.getItem(key), "false");
+
+    // Another window collapses it: this one keeps what it shows, and the next
+    // book it opens starts from the new choice.
+    localStorage.setItem(key, "true");
+    globalThis.dispatchEvent(new StorageEvent("storage", { key }));
+    assert.equal(registry.get(contentsCollapsed), false);
+    close();
+    // The registry keeps an atom for a moment after its last reader left.
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    assert.equal(registry.get(contentsCollapsed), true);
   }));
 
 test("a stored layout value between two presets selects the nearest one", () => {

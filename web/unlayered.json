@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "components": [
+    {
+      "path": "App.tsx",
+      "reason": "The composition root. It places the Connectors of every feature, which no layer may import."
+    },
+    {
+      "path": "audio/player.tsx",
+      "reason": "The host of the playback engine. The audio element and the order of its effects are its lifecycle; it renders no surface."
+    }
+  ]
+}

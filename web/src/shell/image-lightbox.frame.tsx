@@ -18,8 +18,7 @@
 // The gesture machinery lives in ./image-lightbox-gestures (imperative refs
 // written straight to the DOM, no React re-render per frame), the open/index
 // plumbing in ./use-image-lightbox and the markup in ./image-lightbox.view.
-// This frame joins them and has no layer suffix: its hooks run effects a View
-// may not, and the reader's Connector could not import it as a Connector.
+// This Frame joins them.
 //
 // Document side effects, deliberately scoped: this DOES `createPortal` to
 // document.body — a fullscreen lightbox must escape any transformed /

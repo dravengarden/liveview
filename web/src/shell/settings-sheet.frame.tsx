@@ -9,16 +9,14 @@
 // ThemeModeControl). Keeping the gear + surface here means every app's settings
 // look and behave identically.
 //
-// No layer suffix: it contains BottomSheet, which has none, and settings rows
-// read `useSettingsSurfaceOpen` from inside another Connector.
+// Whether it is open concerns nobody outside, so it stays here; the rows learn it
+// from `useSettingsSurfaceOpen`.
 
 import { createContext, type ReactNode, useContext, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { BottomSheet } from "./bottom-sheet.tsx";
+import { BottomSheet } from "./bottom-sheet.frame.tsx";
 import { SettingsBodyView, SettingsGearView } from "./settings-sheet.view.tsx";
-
-export { ThemeModeControl } from "./settings-sheet.view.tsx";
 
 const SettingsSurfaceOpen = createContext(true);
 /** Retained settings panels suspend their UI-only work while hidden. */

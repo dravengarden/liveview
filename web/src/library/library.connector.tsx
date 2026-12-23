@@ -7,7 +7,7 @@ import type { Translate } from "@/i18n/i18n.domain.ts";
 import { i18n } from "@/i18n/i18n.model.ts";
 import { tagLabel } from "@/libraryDiscovery.domain.ts";
 import { splitHighlight } from "@/librarySearch.domain.ts";
-import { BottomDock } from "@/shell/bottom-dock.tsx";
+import { BottomDock } from "@/shell/bottom-dock.frame.tsx";
 import { SearchFieldView } from "@/ui/SearchField.view.tsx";
 import { ShelfCardView } from "@/ui/ShelfCard.view.tsx";
 import { AT_ROOT, folderLabel, toggleTag, withoutFilters } from "./browse.domain.ts";

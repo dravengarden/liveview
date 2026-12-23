@@ -1,131 +1,120 @@
-import { scene, scriptPlay, step } from "@construct/core";
+import { emptyFixture, scene, scriptPlay, step } from "@construct/core";
 import { Button, List, ListItemButton, ListItemText } from "@mui/material";
-import type { StoryContext } from "@storybook/react";
+import type { Decorator, StoryContext } from "@storybook/react";
 import { type ReactNode, useState } from "react";
 import { ShellLabelsConnector } from "@/i18n/i18n.connector.tsx";
-import { English, Verbose } from "@/i18n/i18n.fixtures.ts";
+import { Verbose } from "@/i18n/i18n.fixtures.ts";
 import preview from "#storybook/preview.tsx";
-import { BottomSheet, type BottomSheetProps } from "./bottom-sheet.tsx";
-import { DetentSheet, type DetentSheetProps } from "./detent-sheet.tsx";
-import { SettingsSheet, ThemeModeControl } from "./settings-sheet.tsx";
+import { BottomSheet, type BottomSheetProps } from "./bottom-sheet.frame.tsx";
+import { DetentSheet } from "./detent-sheet.frame.tsx";
+import { SettingsSheet } from "./settings-sheet.frame.tsx";
+import { ThemeModeControl } from "./settings-sheet.view.tsx";
 import { FEW_ROWS, HUGE_ROWS, LONG_TITLE, NO_ROWS } from "./shell.fixtures.ts";
 
-// The frames take children and own no state of the app. Their one Connector is
-// the one that hands them the active language, with the frame in its slot.
-const meta = preview.meta({ title: "Shell/Sheets", component: ShellLabelsConnector });
+const rows = (names: readonly string[]): ReactNode => (
+  <List>
+    {names.map((name) => (
+      <ListItemButton key={name}>
+        <ListItemText primary={name} />
+      </ListItemButton>
+    ))}
+  </List>
+);
+
+// The sheets take children and speak English on their own. Only a story about
+// their translated strings places one in ShellLabelsConnector.
+const meta = preview.meta({
+  title: "Shell/Sheets",
+  component: BottomSheet,
+  args: { title: "Chapters", open: true, onClose: () => undefined, children: rows(FEW_ROWS) },
+});
 export default meta;
 
-function Rows({ rows }: { readonly rows: readonly string[] }): ReactNode {
-  return (
-    <List>
-      {rows.map((row) => (
-        <ListItemButton key={row}>
-          <ListItemText primary={row} />
-        </ListItemButton>
-      ))}
-    </List>
-  );
-}
-
-/** A page with an open sheet that can be dismissed and opened again. */
-function Page({ sheet }: {
-  readonly sheet: (state: { readonly open: boolean; readonly onClose: () => void }) => ReactNode;
-}): ReactNode {
-  const [open, setOpen] = useState(true);
+/** A page whose sheet can be dismissed and opened again. */
+const dismissible: Decorator<BottomSheetProps> = (Story, { args }) => {
+  const [open, setOpen] = useState(args.open);
   return (
     <main style={{ height: "100dvh", padding: 16 }}>
       <Button onClick={() => setOpen(true)}>Open the sheet</Button>
-      {sheet({ open, onClose: () => setOpen(false) })}
+      <Story args={{ ...args, open, onClose: () => setOpen(false) }} />
     </main>
   );
-}
-
-const detent = (
-  rows: readonly string[],
-  props: Omit<DetentSheetProps, "open" | "onClose" | "children"> = {},
-): ReactNode => (
-  <Page
-    sheet={(state) => <DetentSheet ariaLabel="Chapters" {...props} {...state}><Rows rows={rows} /></DetentSheet>}
-  />
-);
-const bottom = (
-  rows: readonly string[],
-  props: Omit<BottomSheetProps, "open" | "onClose" | "children"> = {},
-): ReactNode => (
-  <Page
-    sheet={(state) => <BottomSheet title="Chapters" {...props} {...state}><Rows rows={rows} /></BottomSheet>}
-  />
-);
+};
 
 export const Detent = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: detent(FEW_ROWS) },
+  ...scene({ fixtureName: "no-services", fixtures: emptyFixture() }),
+  decorators: [dismissible],
+  render: ({ open, onClose, children }) => (
+    <DetentSheet ariaLabel="Chapters" open={open} onClose={onClose}>{children}</DetentSheet>
+  ),
 });
-export const DetentEmpty = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: detent(NO_ROWS) },
-});
-export const DetentHuge = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: detent(HUGE_ROWS) },
-});
+export const DetentEmpty = Detent.extend({ args: { children: rows(NO_ROWS) } });
+export const DetentHuge = Detent.extend({ args: { children: rows(HUGE_ROWS) } });
 export const DetentFromTop = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: detent(FEW_ROWS, { anchor: "top" }) },
+  ...scene({ fixtureName: "no-services", fixtures: emptyFixture() }),
+  decorators: [dismissible],
+  render: ({ open, onClose, children }) => (
+    <DetentSheet ariaLabel="Chapters" anchor="top" open={open} onClose={onClose}>{children}</DetentSheet>
+  ),
 });
 
 export const Sheet = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: bottom(FEW_ROWS) },
+  ...scene({ fixtureName: "no-services", fixtures: emptyFixture() }),
+  decorators: [dismissible],
 });
-export const SheetEmpty = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: bottom(NO_ROWS) },
+export const SheetEmpty = Sheet.extend({ args: { children: rows(NO_ROWS) } });
+export const SheetHuge = Sheet.extend({
+  args: { children: rows(HUGE_ROWS), actions: <Button>Save</Button> },
 });
-export const SheetHuge = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: bottom(HUGE_ROWS, { actions: <Button>Save</Button> }) },
-});
-export const SheetCover = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: bottom(HUGE_ROWS, { cover: true, mobileDismiss: "header" }) },
+export const SheetCover = Sheet.extend({
+  args: { children: rows(HUGE_ROWS), cover: true, mobileDismiss: "header" },
 });
 export const SheetLongText = meta.story({
   ...scene({ fixtureName: "verbose", fixtures: Verbose }),
-  args: { children: bottom(FEW_ROWS, { title: LONG_TITLE }) },
+  decorators: [dismissible],
+  args: { title: LONG_TITLE },
+  render: (args) => (
+    <ShellLabelsConnector>
+      <BottomSheet {...args} />
+    </ShellLabelsConnector>
+  ),
 });
+/** Two pages, the second one's sheet opened over the first one's. */
 export const SheetStack = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: {
-    children: (
+  ...scene({ fixtureName: "no-services", fixtures: emptyFixture() }),
+  args: { forceSheet: true },
+  decorators: [
+    dismissible,
+    (Story, { args }) => (
       <>
-        {bottom(HUGE_ROWS, { forceSheet: true })}
-        {bottom(FEW_ROWS, { forceSheet: true, title: "On top" })}
+        <Story args={{ ...args, children: rows(HUGE_ROWS) }} />
+        <Story args={{ ...args, title: "On top" }} />
       </>
     ),
-  },
+  ],
 });
 
-function Settings({ rows }: { readonly rows: readonly string[] }): ReactNode {
+function ThemeChoice(): ReactNode {
   const [theme, setTheme] = useState<"system" | "light" | "dark">("system");
-  return (
-    <SettingsSheet cover>
-      <ThemeModeControl value={theme} onChange={setTheme} />
-      <Rows rows={rows} />
-    </SettingsSheet>
-  );
+  return <ThemeModeControl value={theme} onChange={setTheme} />;
 }
+const settings = (names: readonly string[]): ReactNode => (
+  <>
+    <ThemeChoice />
+    {rows(names)}
+  </>
+);
 const open = step<StoryContext>("open the settings", async ({ canvas, userEvent }) => {
   await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
 });
 
 export const SettingsRows = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: <Settings rows={FEW_ROWS} /> },
+  ...scene({ fixtureName: "no-services", fixtures: emptyFixture() }),
+  render: () => <SettingsSheet cover>{settings(FEW_ROWS)}</SettingsSheet>,
   play: scriptPlay<StoryContext>(open),
 });
 export const SettingsHuge = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: <Settings rows={HUGE_ROWS} /> },
+  ...scene({ fixtureName: "no-services", fixtures: emptyFixture() }),
+  render: () => <SettingsSheet cover>{settings(HUGE_ROWS)}</SettingsSheet>,
   play: scriptPlay<StoryContext>(open),
 });

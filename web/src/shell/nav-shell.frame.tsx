@@ -12,9 +12,10 @@
 //   • Mobile (< breakpoint): the toggle opens the same nav body in a sheet that
 //     follows the bar edge, or an opt-in full-height left sidebar.
 //
-// The shell owns the frame + responsive state (+ collapse persistence); each
-// app supplies its nav body via `nav` and its content via `children`, so apps
-// stay distinct while the chrome is identical.
+// The shell owns the frame + responsive state; each app supplies its nav body via
+// `nav` and its content via `children`, so apps stay distinct while the chrome is
+// identical. Whether the desktop sidebar is collapsed is a preference the app
+// keeps: it comes in as `collapsed`.
 //
 // A bottom bar is the last row of the content column's BottomDock, so it
 // shares one opaque material with any strip or accessory the app portals into
@@ -22,13 +23,11 @@
 // is a solid flex sibling above the content.
 //
 // The behaviour lives in use-nav-shell.ts, the markup in nav-shell.view.tsx.
-// This frame has no layer suffix: it runs hooks a View may not call, and a
-// Connector could not be used inside another Connector.
 
 import { type ReactNode, useMemo } from "react";
 
-import { BottomDock } from "./bottom-dock.tsx";
-import { DetentSheet } from "./detent-sheet.tsx";
+import { BottomDock } from "./bottom-dock.frame.tsx";
+import { DetentSheet } from "./detent-sheet.frame.tsx";
 import { MobileNavigationDrawerView } from "./mobile-navigation.view.tsx";
 import { NavShellBarView, NavShellView } from "./nav-shell.view.tsx";
 import { TemporaryNavView } from "./temporary-nav.view.tsx";
@@ -45,8 +44,10 @@ export interface NavShellApi {
 }
 
 export interface NavShellProps {
-  /** localStorage namespace for the persisted desktop-collapsed flag. */
-  readonly appKey: string;
+  /** The persistent desktop sidebar is collapsed to just the content. */
+  readonly collapsed: boolean;
+  /** The reader collapsed or expanded the desktop sidebar. */
+  readonly onCollapsedChange: (collapsed: boolean) => void;
   /** Shown in the top bar (e.g. the app or current doc name). */
   readonly title?: ReactNode;
   /** Desktop expanded sidebar width in px. Default 280. */
@@ -81,7 +82,8 @@ export interface NavShellProps {
 
 export function NavShell(props: NavShellProps): ReactNode {
   const {
-    appKey,
+    collapsed,
+    onCollapsedChange,
     title,
     navWidth = 280,
     breakpoint = "lg",
@@ -103,12 +105,11 @@ export function NavShell(props: NavShellProps): ReactNode {
     isMobile,
     spatial,
     mobileOpen,
-    collapsed,
     sidebarShown,
     closeMobile,
     onToggle,
     ...frame
-  } = useNavShell({ appKey, breakpoint, mobilePresentation, bottom, onBack });
+  } = useNavShell({ collapsed, onCollapsedChange, breakpoint, mobilePresentation, bottom, onBack });
 
   // The body receives visibility so its background work can pause with the pane.
   // Sidebar memoizes the individual chapter rows across visibility changes.

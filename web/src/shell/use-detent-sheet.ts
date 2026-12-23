@@ -451,7 +451,7 @@ export function useDetentSheet(
   // returned `level` is this sheet's depth in the open stack; it drives the
   // scrim/surface z-index below so a later sheet's scrim covers an earlier sheet
   // (otherwise every sheet shares one z-band and the lower one peeks through).
-  const [level, setLevel] = useState(0);
+  const [stackLevel, setStackLevel] = useState(0);
   const levelRef = useRef(-1);
   useEffect(() => {
     if (!open) {
@@ -459,12 +459,12 @@ export function useDetentSheet(
     }
     const { level: l, close } = markDetentSheetOpen();
     levelRef.current = l;
-    // `level` is only knowable AFTER markDetentSheetOpen() imperatively
+    // The level is only knowable AFTER markDetentSheetOpen() imperatively
     // registers this sheet (mount/unmount side effects), so storing the
     // returned depth via setState here is the correct pattern — not the
     // render-loop anti-pattern the rule guards against.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setLevel(l);
+    setStackLevel(l);
     return () => {
       levelRef.current = -1;
       close();
@@ -513,7 +513,7 @@ export function useDetentSheet(
   return {
     sheetRef,
     scrimRef,
-    level,
+    level: stackLevel,
     dismiss,
     onPointerDown,
     onPointerMove,

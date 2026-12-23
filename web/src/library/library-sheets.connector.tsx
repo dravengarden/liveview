@@ -8,7 +8,7 @@ import { createPortal } from "react-dom";
 import { i18n } from "@/i18n/i18n.model.ts";
 import { facetStartsFolded, tagLabel } from "@/libraryDiscovery.domain.ts";
 import { directoryPath, type LibraryOperation } from "@/libraryOrganization.domain.ts";
-import { BottomSheet } from "@/shell/bottom-sheet.tsx";
+import { BottomSheet } from "@/shell/bottom-sheet.frame.tsx";
 import { toggleTag, withoutFilters } from "./browse.domain.ts";
 import { FILTER_KIND_LABELS, FILTER_KINDS, READING_FILTERS } from "./discovery.domain.ts";
 import {

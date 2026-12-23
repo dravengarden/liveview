@@ -19,6 +19,7 @@ export const Preferences = effectFixture(
     readingFont: memoryStore("inter"),
     themeVariant: memoryStore<ThemeVariant>("classic"),
     themeMode: memoryStore<ThemeMode>("auto"),
+    contentsCollapsed: memoryStore(false),
     systemDark: memoryStore(false),
   })),
 );
@@ -30,6 +31,7 @@ const LegacyPreferences = effectFixture(
     readingFont: memoryStore("a-font-that-was-removed"),
     themeVariant: memoryStore<ThemeVariant>("warm"),
     themeMode: memoryStore<ThemeMode>("dark"),
+    contentsCollapsed: memoryStore(false),
     systemDark: memoryStore(false),
   })),
 );
@@ -93,6 +95,7 @@ const choosing = (variant: ThemeVariant, mode: ThemeMode, systemDark = false) =>
     readingFont: memoryStore("inter"),
     themeVariant: memoryStore(variant),
     themeMode: memoryStore(mode),
+    contentsCollapsed: memoryStore(false),
     systemDark: memoryStore(systemDark),
   });
 export const ClassicLight = choosing("classic", "light");

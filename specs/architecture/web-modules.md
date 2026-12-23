@@ -6,7 +6,7 @@ description: Layers, composition, state bridging, playback commands and Storyboo
 
 # Web modules
 
-The web reader is written in [Construct](https://github.com/dravengarden/construct)'s layered format: state and effects live in Models over Services, components are Views that only take props, and a Connector joins the two.
+The web reader is written in [Construct](https://github.com/dravengarden/construct)'s layered format: state and effects live in Models over Services, components are Views that only take props, and a Connector joins the two. A component that owns real DOM behaviour, such as a sheet, is a Frame.
 
 The complete example to copy is the connection banner, `web/src/app/connection.*`.
 
@@ -19,16 +19,19 @@ The complete example to copy is the connection banner, `web/src/app/connection.*
 | `x.live.ts` | The production Layer; imported only by `main.tsx` | Domain, any Service, plain modules |
 | `x.fixtures.ts` | Layers for stories and tests | Domain, any Service |
 | `x.model.ts` | Atoms on the one `AppRuntime` | Domain, any Service, the runtime |
-| `x.connector.tsx` | Atoms to props, and nothing else | any Model, View, Domain |
+| `x.connector.tsx` | Atoms to props, and nothing else | any Model, View, Frame, Domain |
+| `x.frame.tsx` | Props and slots to focus, gestures, measurement, portals and React context | Frame, View, Domain types, plain modules without network or storage |
 | `x.view.tsx` | Props to markup | View, Domain types |
 
-Directories are features: `library`, `reader`, `playback`, `settings`, `sync`, `app` (composition and app-wide status), plus `ui` (primitive Views), `shell` (frames, sheets, navigation) and `i18n`. A plain module without a suffix may support any layer, but it is checked as part of every layer that imports it.
+Directories are features: `library`, `reader`, `playback`, `settings`, `sync`, `app` (composition and app-wide status), plus `ui` (primitive Views), `shell` (the Frames: sheets, dock, navigation, lightbox) and `i18n`. A plain module without a suffix may support any layer, but it is checked as part of every layer that imports it.
 
 These consequences are easy to trip over:
 
 - **A Connector cannot import a Connector**, not even through a barrel. Give the outer one a slot (a `ReactNode` or a function returning one) and fill it in `App.tsx`. Connectors of one screen may also share a file.
 - **A Model cannot import a Model.** It reads another feature's state from that feature's Service with its own `storeAtom`; the store stays the only owner, so both atoms change together. A Connector may read the Models of several features.
 - **A Fixture cannot import a Fixture.** It may provide any feature's Service. A story composes the fixtures of several features with `composeFixtures`.
+- **A View cannot import a Frame.** The Connector places the View in a slot of the Frame, or the outer component is a Frame itself.
+- **A Frame keeps only DOM state**, such as the drag offset, or that its own drawer is open. What another part of the app needs, or what is stored, belongs in a Model: the collapsed contents sidebar is a preference that reaches `NavShell` as `collapsed` and `onCollapsedChange`.
 - **Live is thin.** Tests may not import it, so put the behaviour in a plain module (`settings/device-preferences.ts`) and let `x.live.ts` wrap it in a Layer. A feature has one Live file exporting one merged Layer. A Layer may be built from other features' Services, as the shelf's is; `main.tsx` provides them.
 - **Tagged errors are declared in the Service**, because Domain modules here do not import Effect.
 
@@ -41,7 +44,7 @@ These consequences are easy to trip over:
 - The Connectors in `app/` decide what is on screen. `frame` shows the shelf or the open book, `reader-stage` arranges the open book in the navigation shell.
 - Work that lasts as long as the app (sessions, watches, the live connection, audio downloads) is an atom in the Model of its feature. `app/background.connector.tsx` mounts them all and renders nothing.
 
-Two components have no layer suffix for good, and stay in `web/unsuffixed-tsx.json`:
+Two components have no layer. `web/unlayered.json` records them with the reason:
 
 - `App.tsx` imports the Connectors of every feature, which no layer may do.
 - `audio/player.tsx` is the playback engine. It is a React component because the `<audio>` element and the order of its effects are its lifecycle. It renders no surface; `playback/engine-bridge.ts` publishes its committed state to the Playback service, and nothing else reads it.
@@ -68,9 +71,9 @@ Local imports under `web/src/` MUST NOT form a cycle. Type-only, re-exported and
 
 ### req-wm0003: Layers are enforced
 
-`construct-authoring` MUST pass over `web/src/` with no diagnostic outside `web/authoring-baseline.json`, and a component file MUST name its layer unless `web/unsuffixed-tsx.json` lists it. Both files only shrink: after a fix, run `bunx construct-authoring … --update` or `bun scripts/check-tsx-modules.ts --update` from `web/`. `just check` runs both.
+`construct-authoring` MUST pass over `web/src/` with no diagnostic outside `web/authoring-baseline.json`, and a component file other than `main.tsx`, stories and tests MUST name its layer unless `web/unlayered.json` records why it has none. The baseline is empty and stays empty. `just check` runs the checker; `bun run authoring --update` from `web/` drops records of files that are gone.
 
-- Verified-by: `test:web/scripts/check-tsx-modules.test.ts::a new component must name its layer and the legacy list only shrinks`
+- Verified-by: `check:check`
 
 ### req-wm0004: One owner per state
 

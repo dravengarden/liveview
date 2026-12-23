@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint src",
     "test": "bun test src scripts",
-    "authoring": "construct-authoring --root src --tsconfig tsconfig.json --baseline authoring-baseline.json && bun scripts/check-tsx-modules.ts",
+    "authoring": "construct-authoring --root src --tsconfig tsconfig.json --baseline authoring-baseline.json --unlayered unlayered.json",
     "storybook": "storybook dev --port 6006 --no-open",
     "storybook:build": "storybook build --output-dir storybook-static"
   },

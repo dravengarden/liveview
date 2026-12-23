@@ -3,7 +3,7 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { ReactNode } from "react";
 import { i18n } from "@/i18n/i18n.model.ts";
 import type { NowPlaying } from "@/audio/playback.domain.ts";
-import { DockPortal } from "@/shell/bottom-dock.tsx";
+import { DockPortal } from "@/shell/bottom-dock.frame.tsx";
 import { CoverTileView } from "@/ui/CoverTile.view.tsx";
 import { useAudioTime } from "./audio-time.ts";
 import { useBookCover } from "./book-cover.ts";

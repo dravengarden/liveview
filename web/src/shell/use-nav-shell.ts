@@ -1,4 +1,4 @@
-// NavShell's behaviour: the responsive tier, the persisted desktop collapse, the
+// NavShell's behaviour: the responsive tier, the toggle, the
 // temporary navigation's open state and the spatial drawer's gesture binding.
 
 import { useMediaQuery, useTheme } from "@mui/material";
@@ -23,14 +23,6 @@ import {
 // drawer rather than a cramped desktop sidebar.
 export type Breakpoint = "sm" | "md" | "lg" | "xl" | number;
 
-function loadCollapsed(appKey: string): boolean {
-  return globalThis.localStorage.getItem(`${appKey}-nav-collapsed`) === "true";
-}
-
-function saveCollapsed(appKey: string, collapsed: boolean): void {
-  globalThis.localStorage.setItem(`${appKey}-nav-collapsed`, String(collapsed));
-}
-
 export interface NavShellState {
   readonly barRef: RefObject<HTMLElement | null>;
   readonly rootRef: RefObject<HTMLDivElement | null>;
@@ -41,15 +33,15 @@ export interface NavShellState {
   readonly isMobile: boolean;
   readonly spatial: boolean;
   readonly mobileOpen: boolean;
-  readonly collapsed: boolean;
   readonly sidebarShown: boolean;
   readonly closeMobile: () => void;
   readonly onToggle: () => void;
 }
 
 export function useNavShell(
-  { appKey, breakpoint, mobilePresentation, bottom, onBack }: {
-    readonly appKey: string;
+  { collapsed, onCollapsedChange, breakpoint, mobilePresentation, bottom, onBack }: {
+    readonly collapsed: boolean;
+    readonly onCollapsedChange: (collapsed: boolean) => void;
     readonly breakpoint: Breakpoint;
     readonly mobilePresentation: "sheet" | "sidebar";
     readonly bottom: boolean;
@@ -89,7 +81,6 @@ export function useNavShell(
   }, [bottom]);
 
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState(() => loadCollapsed(appKey));
   const mobileOpenRef = useRef(mobileOpen);
   mobileOpenRef.current = mobileOpen;
   const spatialSurfaceRef = useRef<HTMLDivElement | null>(null);
@@ -180,16 +171,16 @@ export function useNavShell(
   // adjust-state-during-render-on-change pattern — NOT an effect: a synchronous
   // setState inside an effect triggers a cascading render (the React Compiler
   // flags it), and this is the documented alternative.
-  const [wasMobile, setWasMobile] = useState(isMobile);
-  if (wasMobile !== isMobile) {
-    setWasMobile(isMobile);
+  const [viewportWasMobile, setViewportWasMobile] = useState(isMobile);
+  if (viewportWasMobile !== isMobile) {
+    setViewportWasMobile(isMobile);
     if (!isMobile && mobileOpen) {
       setMobileOpen(false);
     }
   }
 
   // The toggle: on mobile it opens the top drawer; on desktop it collapses /
-  // expands the persistent sidebar (persisting the choice).
+  // expands the persistent sidebar.
   const sidebarShown = !isMobile && !collapsed;
   const onToggle = useCallback(() => {
     if (isMobile) {
@@ -200,12 +191,8 @@ export function useNavShell(
       setMobileOpen((v) => !v);
       return;
     }
-    setCollapsed((v) => {
-      const next = !v;
-      saveCollapsed(appKey, next);
-      return next;
-    });
-  }, [appKey, isMobile]);
+    onCollapsedChange(!collapsed);
+  }, [collapsed, isMobile, onCollapsedChange]);
 
   return {
     barRef,
@@ -217,7 +204,6 @@ export function useNavShell(
     isMobile,
     spatial,
     mobileOpen,
-    collapsed,
     sidebarShown,
     closeMobile,
     onToggle,

@@ -20,7 +20,7 @@ import {
   HOST_CMD_HAPTIC_NOTIFICATION,
   HOST_CMD_HAPTIC_SELECTION,
   invokeHost,
-} from "../native-host.ts";
+} from "../native-commands.ts";
 
 /** iOS UIImpactFeedbackGenerator styles. Discrete "something committed" tap. */
 export type HapticStyle = "light" | "medium" | "heavy" | "soft" | "rigid";

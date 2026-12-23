@@ -12,13 +12,7 @@ export const HOST_PROTOCOL = 1;
 export const HOST_AUDIO_HANDLER = "lvNativeAudio";
 export const HOST_NAV_HANDLER = "lvNativeNav";
 
-export const HOST_CMD_APP_VERSION = "plugin:app|version";
-export const HOST_CMD_OPEN_URL = "plugin:opener|open_url";
-export const HOST_CMD_HAPTIC_IMPACT = "plugin:haptics|impact_feedback";
-export const HOST_CMD_HAPTIC_NOTIFICATION =
-  "plugin:haptics|notification_feedback";
-export const HOST_CMD_HAPTIC_SELECTION = "plugin:haptics|selection_feedback";
-export const HOST_CMD_HAPTIC_VIBRATE = "plugin:haptics|vibrate";
+export * from "./native-commands.ts";
 
 /** Media transport kinds that stay in protocol v1. */
 export const HOST_PROTOCOL_V1_MEDIA_KINDS = [
@@ -58,15 +52,6 @@ export const HOST_PROTOCOL_V1_APPSHELL_ROUTES = [
   "/origins",
 ] as const;
 
-export const HOST_PROTOCOL_V1_TAURI_COMMANDS = [
-  HOST_CMD_APP_VERSION,
-  HOST_CMD_OPEN_URL,
-  HOST_CMD_HAPTIC_IMPACT,
-  HOST_CMD_HAPTIC_NOTIFICATION,
-  HOST_CMD_HAPTIC_SELECTION,
-  HOST_CMD_HAPTIC_VIBRATE,
-] as const;
-
 /** LiveView-store kinds protocol v1 rejects. Native no longer implements them. */
 export const LEGACY_AUDIO_STORE_KINDS = [
   "prefetch",
@@ -101,12 +86,6 @@ interface WebKitHandler {
   postMessage(message: unknown): void;
 }
 
-interface TauriInternals {
-  readonly invoke?: (cmd: string, args?: unknown) => Promise<unknown>;
-}
-
-const TAURI_INTERNALS_KEY = "__TAURI_INTERNALS__";
-
 function webKitHandler(name: string): WebKitHandler | null {
   const w = globalThis as {
     webkit?: { messageHandlers?: Readonly<Record<string, WebKitHandler>> };
@@ -124,20 +103,6 @@ function postWebKit(name: string, message: unknown): boolean {
     return true;
   } catch {
     return false;
-  }
-}
-
-function tauriInvokeFn():
-  | ((cmd: string, args?: unknown) => Promise<unknown>)
-  | null {
-  try {
-    const internals = (globalThis as Record<string, unknown>)[
-      TAURI_INTERNALS_KEY
-    ] as TauriInternals | undefined;
-    const invoke = internals?.invoke;
-    return typeof invoke === "function" ? invoke : null;
-  } catch {
-    return null;
   }
 }
 
@@ -182,43 +147,6 @@ export function postHostAudio(message: unknown): boolean {
 /** Post a WKScriptMessage to the nav bridge. No-op off-shell. */
 export function postHostNav(message: unknown): boolean {
   return postWebKit(HOST_NAV_HANDLER, message);
-}
-
-/** Fire-and-forget Tauri invoke. Returns true if the IPC bridge exists so the
- *  caller can skip web fallbacks; plugin rejection is swallowed. */
-export function invokeHost(command: string, args?: unknown): boolean {
-  const invoke = tauriInvokeFn();
-  if (!invoke) return false;
-  void (async (): Promise<void> => {
-    try {
-      await invoke(command, args);
-    } catch {
-      // plugin or permission missing in the native build — silent
-    }
-  })();
-  return true;
-}
-
-export async function hostAppVersion(): Promise<string | null> {
-  const invoke = tauriInvokeFn();
-  if (!invoke) return null;
-  try {
-    const version = await invoke(HOST_CMD_APP_VERSION);
-    return typeof version === "string" ? version : null;
-  } catch {
-    return null;
-  }
-}
-
-export async function hostOpenUrl(url: string): Promise<boolean> {
-  const invoke = tauriInvokeFn();
-  if (!invoke) return false;
-  try {
-    await invoke(HOST_CMD_OPEN_URL, { url });
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** Raw `/origins` JSON, or null when the scheme is absent / the request fails. */

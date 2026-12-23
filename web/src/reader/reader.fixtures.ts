@@ -246,6 +246,7 @@ const Device = valueFixture(DevicePreferences, {
   readingFont: memoryStore("inter"),
   themeVariant: memoryStore<ThemeVariant>("classic"),
   themeMode: memoryStore<ThemeMode>("auto"),
+  contentsCollapsed: memoryStore(false),
   systemDark: memoryStore(false),
 });
 

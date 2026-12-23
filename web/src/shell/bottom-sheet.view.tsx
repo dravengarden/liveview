@@ -1,4 +1,4 @@
-// The markup behind BottomSheet (bottom-sheet.tsx): the action island family that
+// The markup behind BottomSheet (bottom-sheet.frame.tsx): the action island family that
 // floats over a mobile sheet, the sheet's header/footer/body frames and the
 // desktop dialog.
 

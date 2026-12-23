@@ -1,5 +1,5 @@
 // The lightbox's presentation: the near-black backdrop, the image and one bottom
-// dock of controls. Gestures, keys and the portal live in image-lightbox.tsx.
+// dock of controls. Gestures, keys and the portal live in image-lightbox.frame.tsx.
 
 import type { PointerEvent as ReactPointerEvent, Ref } from "react";
 import { Box, IconButton, SvgIcon } from "@mui/material";

@@ -12,6 +12,8 @@ export class DevicePreferences extends Context.Service<DevicePreferences, {
   readonly readingFont: Store<string>;
   readonly themeVariant: Store<ThemeVariant>;
   readonly themeMode: Store<ThemeMode>;
+  /** Whether the reader's contents sidebar is collapsed on a wide screen. */
+  readonly contentsCollapsed: Store<boolean>;
   /** Whether the operating system currently asks for a dark scheme. */
   readonly systemDark: ReadableStore<boolean>;
 }>()("liveview/DevicePreferences") {}

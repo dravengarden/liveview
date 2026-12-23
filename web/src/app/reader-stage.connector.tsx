@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import type { ReactNode } from "react";
 import { i18n } from "@/i18n/i18n.model.ts";
 import {
@@ -14,8 +14,8 @@ import {
   readingAloud,
   readingPositions,
 } from "@/reader/reader.model.ts";
-import { readingLayout } from "@/settings/settings.model.ts";
-import { NavShell } from "@/shell";
+import { contentsCollapsed, readingLayout } from "@/settings/settings.model.ts";
+import { NavShell, type NavShellProps } from "@/shell";
 import { useEdgeBackGesture } from "@/shell/edge-back-gesture.ts";
 import { useNavbarAtBottom } from "./navbar-position.ts";
 
@@ -76,8 +76,7 @@ export function ReaderStageConnector(slots: ReaderStageConnectorProps): ReactNod
   useEdgeBackGesture(path !== null, backToLanding);
   if (slug === null) return null;
   return (
-    <NavShell
-      appKey="liveview"
+    <NavShellConnector
       breakpoint={1000}
       // Contents is a Matrix-style full-height side rail on touch
       // layouts. It is navigation, not a transient bottom sheet.
@@ -112,6 +111,15 @@ export function ReaderStageConnector(slots: ReaderStageConnectorProps): ReactNod
         ? slots.audioPage({ contentMaxWidth, lineHeight, navbarAtBottom, onSaveScroll: save })
         : slots.textPage({ navbarAtBottom })}
       {slots.nowPlaying({ hidden: playingHere || speaking, onGoTo })}
-    </NavShell>
+    </NavShellConnector>
   );
+}
+
+/** The navigation shell with the kept state of its sidebar. Apart from the stage,
+ *  so that collapsing the sidebar does not render the page. */
+function NavShellConnector(
+  props: Omit<NavShellProps, "collapsed" | "onCollapsedChange">,
+): ReactNode {
+  const [collapsed, setCollapsed] = useAtom(contentsCollapsed);
+  return <NavShell {...props} collapsed={collapsed} onCollapsedChange={setCollapsed} />;
 }

@@ -68,7 +68,7 @@ export function useImageLightbox(
     onClose,
   });
 
-  // Key shortcuts while open. No body-scroll lock — see image-lightbox.tsx.
+  // Key shortcuts while open. No body-scroll lock — see image-lightbox.frame.tsx.
   useEffect(() => {
     if (!open) {
       return;

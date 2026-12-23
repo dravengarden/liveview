@@ -1,5 +1,4 @@
-// What the shell's stories put into its frames. The frames own no services;
-// their strings come from the I18n Fixture a story picks.
+// What the shell's stories put into its Frames, which need no Services.
 
 /** Rows of a sheet or a navigation body. */
 export const NO_ROWS: readonly string[] = [];

@@ -43,7 +43,7 @@ function sized(element: HTMLElement, size: { offsetHeight?: number; clientWidth?
 
 test("dragging a sheet follows the finger without a React render", () =>
   withDocument(async () => {
-    const { DetentSheet } = await import("./detent-sheet.tsx");
+    const { DetentSheet } = await import("./detent-sheet.frame.tsx");
     let closed = 0;
     let bodyRenders = 0;
     function Body(): ReactNode {
@@ -112,7 +112,7 @@ test("dragging a sheet follows the finger without a React render", () =>
 
 test("dragging the drawer moves the reader without a React render", () =>
   withDocument(async () => {
-    const { NavShell } = await import("./nav-shell.tsx");
+    const { NavShell } = await import("./nav-shell.frame.tsx");
     Object.defineProperty(globalThis, "innerWidth", { configurable: true, value: 390 });
     let readerRenders = 0;
     let navRenders = 0;
@@ -126,7 +126,8 @@ test("dragging the drawer moves the reader without a React render", () =>
     }
     await mounted(
       <NavShell
-        appKey="test"
+        collapsed={false}
+        onCollapsedChange={() => undefined}
         mobilePresentation="sidebar"
         barPosition="bottom"
         // Any width counts as mobile.
@@ -186,9 +187,36 @@ test("dragging the drawer moves the reader without a React render", () =>
     );
   }));
 
+test("on a wide screen the toggle asks to collapse the sidebar, and the owner decides", () =>
+  withDocument(async () => {
+    const { NavShell } = await import("./nav-shell.frame.tsx");
+    const asked: boolean[] = [];
+    const shell = (collapsed: boolean): ReactNode => (
+      <NavShell
+        collapsed={collapsed}
+        onCollapsedChange={(next) => void asked.push(next)}
+        // No width counts as mobile.
+        breakpoint={1}
+        nav={() => <nav>contents</nav>}
+      >
+        chapter
+      </NavShell>
+    );
+    for (const collapsed of [false, true]) {
+      await mounted(shell(collapsed), async (host, act) => {
+        assert.equal(host.querySelector("nav") !== null, !collapsed);
+        const label = collapsed ? "Open navigation" : "Collapse navigation";
+        const toggle = host.querySelector<HTMLElement>(`button[aria-label="${label}"]`)!;
+        await act(async () => toggle.click());
+        assert.equal(host.querySelector("nav") !== null, !collapsed);
+      });
+    }
+    assert.deepEqual(asked, [true, false]);
+  }));
+
 test("one Escape closes one sheet, the last opened first", () =>
   withDocument(async () => {
-    const { DetentSheet } = await import("./detent-sheet.tsx");
+    const { DetentSheet } = await import("./detent-sheet.frame.tsx");
     const { useState } = await import("react");
     function Sheets(): ReactNode {
       const [open, setOpen] = useState(["below", "above"]);
@@ -221,7 +249,7 @@ test("one Escape closes one sheet, the last opened first", () =>
 
 test("dock rows go to the nearest dock's slots, and stay inline without one", () =>
   withDocument(async () => {
-    const { BottomDock, DockPortal } = await import("./bottom-dock.tsx");
+    const { BottomDock, DockPortal } = await import("./bottom-dock.frame.tsx");
     const row = <DockPortal slot="accessory"><i>transport</i></DockPortal>;
     await mounted(
       <>
@@ -241,7 +269,7 @@ test("dock rows go to the nearest dock's slots, and stay inline without one", ()
 
 test("the lightbox steps with the arrow keys and closes on Escape", () =>
   withDocument(async () => {
-    const { ImageLightbox } = await import("./image-lightbox.tsx");
+    const { ImageLightbox } = await import("./image-lightbox.frame.tsx");
     const { useState } = await import("react");
     const images = ["a", "b"].map((name) => ({ src: `/${name}.png`, alt: name }));
     function Gallery(): ReactNode {

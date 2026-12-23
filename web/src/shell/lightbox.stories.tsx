@@ -1,52 +1,60 @@
-import { scene } from "@construct/core";
+import { emptyFixture, scene } from "@construct/core";
 import { Button } from "@mui/material";
-import { type ComponentProps, type ReactNode, useState } from "react";
+import type { Decorator } from "@storybook/react";
+import { useState } from "react";
 import { ShellLabelsConnector } from "@/i18n/i18n.connector.tsx";
-import { English, Verbose } from "@/i18n/i18n.fixtures.ts";
+import { Verbose } from "@/i18n/i18n.fixtures.ts";
 import preview from "#storybook/preview.tsx";
-import { ImageLightbox } from "./image-lightbox.tsx";
+import { ImageLightbox, type ImageLightboxProps } from "./image-lightbox.frame.tsx";
 import { BROKEN_FIGURE, GALLERY, HUGE_GALLERY, ONE_FIGURE } from "./shell.fixtures.ts";
 
-const meta = preview.meta({ title: "Shell/Lightbox", component: ShellLabelsConnector });
-export default meta;
-
-function Figures(
-  { images, start = 0 }: {
-    readonly images: ComponentProps<typeof ImageLightbox>["images"];
-    readonly start?: number;
-  },
-): ReactNode {
-  const [index, setIndex] = useState<number | null>(start);
+/** A page that keeps the open figure and can open it again. */
+const figures: Decorator<ImageLightboxProps> = (Story, { args }) => {
+  // Storybook keeps the args a decorator passes on, so remember the first ones.
+  const [first] = useState(args.index);
+  const [index, setIndex] = useState(first);
   return (
     <main style={{ height: "100dvh", padding: 16 }}>
-      <Button onClick={() => setIndex(start)}>Open the figure</Button>
-      <ImageLightbox images={images} index={index} onIndex={setIndex} onClose={() => setIndex(null)} />
+      <Button onClick={() => setIndex(first)}>Open the figure</Button>
+      <Story args={{ ...args, index, onIndex: setIndex, onClose: () => setIndex(null) }} />
     </main>
   );
-}
+};
+
+const meta = preview.meta({
+  title: "Shell/Lightbox",
+  component: ImageLightbox,
+  args: { images: GALLERY, index: 0, onIndex: () => undefined, onClose: () => undefined },
+  decorators: [figures],
+});
+export default meta;
 
 export const Gallery = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: <Figures images={GALLERY} start={1} /> },
+  ...scene({ fixtureName: "no-services", fixtures: emptyFixture() }),
+  args: { index: 1 },
 });
 export const Single = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: <Figures images={ONE_FIGURE} /> },
+  ...scene({ fixtureName: "no-services", fixtures: emptyFixture() }),
+  args: { images: ONE_FIGURE },
 });
 /** Nothing to show keeps the lightbox closed. */
 export const Empty = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: <Figures images={[]} /> },
+  ...scene({ fixtureName: "no-services", fixtures: emptyFixture() }),
+  args: { images: [] },
 });
 export const Huge = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: <Figures images={HUGE_GALLERY} start={124} /> },
+  ...scene({ fixtureName: "no-services", fixtures: emptyFixture() }),
+  args: { images: HUGE_GALLERY, index: 124 },
 });
 export const Broken = meta.story({
-  ...scene({ fixtureName: "english", fixtures: English }),
-  args: { children: <Figures images={BROKEN_FIGURE} /> },
+  ...scene({ fixtureName: "no-services", fixtures: emptyFixture() }),
+  args: { images: BROKEN_FIGURE },
 });
 export const LongLabels = meta.story({
   ...scene({ fixtureName: "verbose", fixtures: Verbose }),
-  args: { children: <Figures images={GALLERY} /> },
+  render: (args) => (
+    <ShellLabelsConnector>
+      <ImageLightbox {...args} />
+    </ShellLabelsConnector>
+  ),
 });

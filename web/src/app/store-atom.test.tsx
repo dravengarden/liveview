@@ -15,6 +15,7 @@ const preferences = () => ({
   readingFont: memoryStore("lora"),
   themeVariant: memoryStore<ThemeVariant>("warm"),
   themeMode: memoryStore<ThemeMode>("auto"),
+  contentsCollapsed: memoryStore(false),
   systemDark: memoryStore(false),
 });
 

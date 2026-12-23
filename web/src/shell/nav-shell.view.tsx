@@ -1,4 +1,4 @@
-// The frame of NavShell (nav-shell.tsx): the bar, the persistent sidebar, the
+// The frame of NavShell (nav-shell.frame.tsx): the bar, the persistent sidebar, the
 // spatial drawer with its backdrop and companion rail, and the content column.
 
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";

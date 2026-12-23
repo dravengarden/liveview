@@ -39,7 +39,9 @@ bytes from a configured LiveView server. Do not reintroduce `lv-sync/` or
 
 Before changing `web/src/`, read
 [specs/architecture/web-modules.md](specs/architecture/web-modules.md): the
-layers, how state reaches a component, and who owns each file.
+layers, how state reaches a component, and who owns each file. A component names
+its layer (`.view.tsx`, `.frame.tsx`, `.connector.tsx`); `web/unlayered.json`
+records the two that have none, and why.
 
 ## Development rules
 
@@ -54,7 +56,7 @@ layers, how state reaches a component, and who owns each file.
 
 ## Living Specs
 
-- Start at [specs/README.md](specs/README.md) for contract ownership and migration status.
+- Start at [specs/README.md](specs/README.md) for contract ownership.
 - Run `just spec-check` as part of the verification gate.
 - Evolve Living Specs and decision records instead of adding dated plan or design
   documents under `docs/`; preserve historical evidence and operational guidance.

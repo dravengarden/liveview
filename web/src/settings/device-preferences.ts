@@ -1,5 +1,5 @@
 import type { Context } from "effect";
-import { memoryStore, persisted, type ReadableStore } from "@/_store/mod.ts";
+import { memoryStore, persisted, type ReadableStore, type Store } from "@/_store/mod.ts";
 import { DEFAULT_FONT_ID } from "@/fonts";
 import type { MenuBarSettings, ThemeMode, ThemeVariant } from "@/types/settings.domain";
 import {
@@ -17,6 +17,7 @@ const LAYOUT_KEY = "lv-settings";
 const FONT_KEY = "lv-font";
 const VARIANT_KEY = "lv-theme-variant";
 const MODE_KEY = "lv-theme-mode";
+const CONTENTS_COLLAPSED_KEY = "liveview-nav-collapsed";
 const LEGACY_THEME_KEY = "lv-theme";
 
 /** The OS colour scheme. A change made while the PWA is backgrounded never
@@ -33,6 +34,30 @@ function systemDarkStore(): ReadableStore<boolean> {
   document.addEventListener("visibilitychange", onResume);
   window.addEventListener("pageshow", onResume);
   return store;
+}
+
+/** Whether the contents are collapsed. The stored choice is read when a book
+ *  opens, that is, when the first reader subscribes. Collapsing the contents in
+ *  another window therefore leaves the book open in this one alone. */
+function contentsCollapsedStore(): Store<boolean> {
+  const stored = (): boolean => localStorage.getItem(CONTENTS_COLLAPSED_KEY) === "true";
+  const shown = memoryStore(stored());
+  let readers = 0;
+  return {
+    get: shown.get,
+    subscribe: (listener) => {
+      if (readers++ === 0) shown.set(stored());
+      const unsubscribe = shown.subscribe(listener);
+      return () => {
+        readers--;
+        unsubscribe();
+      };
+    },
+    set: (next) => {
+      shown.set(next);
+      localStorage.setItem(CONTENTS_COLLAPSED_KEY, String(shown.get()));
+    },
+  };
 }
 
 /** This device's preferences, read from storage before the first paint. */
@@ -56,6 +81,7 @@ export function devicePreferences(): Context.Service.Shape<typeof DevicePreferen
       serialize: (v) => v,
       deserialize: (raw) => parseThemeMode(raw, legacy.mode),
     }),
+    contentsCollapsed: contentsCollapsedStore(),
     systemDark: systemDarkStore(),
   };
 }

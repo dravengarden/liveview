@@ -12,7 +12,7 @@ import { FONT_PRESETS, getFontPreset } from "@/fonts.ts";
 import { UI_LOCALES } from "@/i18n/i18n.domain.ts";
 import { i18n } from "@/i18n/i18n.model.ts";
 import { sleepDefaultMinutes } from "@/playback/playback.model.ts";
-import { SettingsSheet, useSettingsSurfaceOpen } from "@/shell/settings-sheet.tsx";
+import { SettingsSheet, useSettingsSurfaceOpen } from "@/shell/settings-sheet.frame.tsx";
 import {
   CAP_PRESETS_GB,
   capDeletesDownloads,

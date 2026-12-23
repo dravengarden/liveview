@@ -24,6 +24,10 @@ export const themeMode = writableStoreAtom(
   "theme mode",
   Effect.map(DevicePreferences, (s) => s.themeMode),
 );
+export const contentsCollapsed = writableStoreAtom(
+  "contents collapsed",
+  Effect.map(DevicePreferences, (s) => s.contentsCollapsed),
+);
 const systemDark = storeAtom(
   "system colour scheme",
   Effect.map(DevicePreferences, (s) => s.systemDark),

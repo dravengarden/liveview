@@ -4,7 +4,7 @@
 // oxlint-disable max-lines, max-lines-per-function
 
 // DetentSheetView — the scrim, the surface, its drag bar, body and footer. The
-// container (detent-sheet.tsx) decides when it exists; use-detent-sheet.ts moves
+// container (detent-sheet.frame.tsx) decides when it exists; use-detent-sheet.ts moves
 // it by writing styles straight to `sheetRef` / `scrimRef`.
 
 import type { PointerEvent as ReactPointerEvent, ReactNode, Ref, TransitionEvent } from "react";

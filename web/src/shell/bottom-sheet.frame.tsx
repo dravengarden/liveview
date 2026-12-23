@@ -11,9 +11,6 @@
 // onto DetentSheet's header/body/footer, so every app's modal sheet shares the
 // exact same behaviour. Every app's modal sheet should use THIS, not a bespoke
 // Drawer.
-//
-// No layer suffix: it contains DetentSheet, which has none, and reads the shell
-// labels from a React context.
 
 import { useMediaQuery, useTheme } from "@mui/material";
 import type { ReactNode } from "react";
@@ -25,14 +22,8 @@ import {
   SheetFooterView,
   SheetHeaderView,
 } from "./bottom-sheet.view.tsx";
-import { DetentSheet } from "./detent-sheet.tsx";
+import { DetentSheet } from "./detent-sheet.frame.tsx";
 import { useShellLabels } from "./use-shell-labels.ts";
-
-export {
-  FloatingActionIsland,
-  type MobileSheetAction,
-  MobileSheetActionGroup,
-} from "./bottom-sheet.view.tsx";
 
 export interface BottomSheetProps {
   readonly open: boolean;

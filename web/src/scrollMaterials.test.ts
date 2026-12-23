@@ -65,7 +65,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   );
   const navShell = await sources(
     "shell/nav-shell.view.tsx",
-    "shell/nav-shell.tsx",
+    "shell/nav-shell.frame.tsx",
     "shell/use-nav-shell.ts",
   );
   const spatialDrawer = await source("shell/spatial-drawer.ts");
@@ -84,14 +84,14 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   );
   const detentSheet = await sources(
     "shell/use-detent-sheet.ts",
-    "shell/detent-sheet.tsx",
+    "shell/detent-sheet.frame.tsx",
     "shell/detent-sheet.view.tsx",
   );
   const lightboxGestures = await source("shell/image-lightbox-gestures.ts");
   const imageLightbox = await sources(
     "shell/image-lightbox.view.tsx",
     "shell/use-image-lightbox.ts",
-    "shell/image-lightbox.tsx",
+    "shell/image-lightbox.frame.tsx",
   );
   const nativeSync = await source("native-sync.ts");
   const apm = await source("apm.ts");
@@ -364,7 +364,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   );
   assertPresent(
     shell,
-    /\{slots\.syncStatus\(slug\)\}[\s\S]{0,240}<\/NavShell>/,
+    /\{slots\.syncStatus\(slug\)\}[\s\S]{0,240}<\/NavShellConnector>/,
     "the reader's sync strip must live inside the translated reader surface so it slides with the drawer gesture",
   );
   assertPresent(
@@ -589,7 +589,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   );
   const bottomDock = await sources(
     "shell/bottom-dock.view.tsx",
-    "shell/bottom-dock.tsx",
+    "shell/bottom-dock.frame.tsx",
   );
   assertPresent(
     bottomDock,
@@ -761,7 +761,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   );
   const bottomSheet = await sources(
     "shell/bottom-sheet.view.tsx",
-    "shell/bottom-sheet.tsx",
+    "shell/bottom-sheet.frame.tsx",
   );
   assertPresent(
     imageLightbox,

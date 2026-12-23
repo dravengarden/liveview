@@ -2,7 +2,7 @@
 // own (close buttons, navigation landmarks, lightbox controls). The primitives
 // stay business-free: they read these through a context whose default is plain
 // English, and the host app supplies translated labels once, near its i18n root
-// (ShellLabelsProvider in shell-labels.view.tsx).
+// (ShellLabelsProvider in shell-labels.frame.tsx).
 
 import { createContext } from "react";
 
