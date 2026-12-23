@@ -450,10 +450,10 @@ at sync shrinks the client's version surface to the vega runtime alone.
 
 ## 12. Web rendering — integration points
 
-- New viewer `web/src/components/viewers/InteractiveViewViewer.tsx`, dispatched
-  from `ContentViewer.tsx` on `file_type` (standalone files) and hydrated in
-  `MarkdownViewer.tsx` `processContent` for the ` ```interactive-view ` fence
-  (mirroring the mermaid path at `MarkdownViewer.tsx:302`).
+- The viewer is `web/src/components/viewers/interactive-view/`, dispatched by
+  `web/src/reader/content.connector.tsx` on `file_type` (standalone files). A
+  ` ```interactive-view ` fence becomes a placeholder (`splitFences` in
+  `web/src/reader/article.domain.ts`) that the same viewer portals into.
 - **Vendored, lazy-loaded** vega + vega-embed under `web/public/` via
   `ensureScript` (exactly like mermaid, ~comparable size, lazy). No `package.json`
   dep; consistent with the existing vendoring approach.
@@ -462,7 +462,7 @@ at sync shrinks the client's version surface to the vega runtime alone.
   Vega `View` is wired both ways (`view.signal(name,v)` / `view.addSignalListener`);
   `section`/`metric` blocks subscribe and re-render their `{{}}` interpolations.
 - Built on the shared design tokens / MUI theme (`conventions/ui.md`,
-  liveview's own `useTheme`), so light/dark and the mobile chrome are inherited.
+  the reader themes in `web/src/settings/reader-theme.ts`), so light/dark and the mobile chrome are inherited.
 
 ---
 

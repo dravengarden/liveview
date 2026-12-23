@@ -1,12 +1,12 @@
 ---
 type: spec
 status: current
-description: Layers, state bridging, playback commands, Storybook and file ownership for the web reader sources.
+description: Layers, composition, state bridging, playback commands and Storybook for the web reader sources.
 ---
 
 # Web modules
 
-The web reader is written in [Construct](https://github.com/dravengarden/construct)'s layered format: state and effects live in Models over Services, components are Views that only take props, and a Connector joins the two. Code written before that keeps working beside it and moves over feature by feature.
+The web reader is written in [Construct](https://github.com/dravengarden/construct)'s layered format: state and effects live in Models over Services, components are Views that only take props, and a Connector joins the two.
 
 The complete example to copy is the connection banner, `web/src/app/connection.*`.
 
@@ -16,21 +16,41 @@ The complete example to copy is the connection banner, `web/src/app/connection.*
 |---|---|---|
 | `x.domain.ts` | Types and pure rules | Domain |
 | `x.service.ts` | Context tags, their interfaces, tagged errors | Domain |
-| `x.live.ts` | The production Layer; imported only by `main.tsx` | Domain, Service, plain modules |
-| `x.fixtures.ts` | Layers for stories and tests | Domain, Service |
-| `x.model.ts` | Atoms on the one `AppRuntime` | Domain, Service |
-| `x.connector.tsx` | Atoms to props, and nothing else | Model, View, Domain |
+| `x.live.ts` | The production Layer; imported only by `main.tsx` | Domain, any Service, plain modules |
+| `x.fixtures.ts` | Layers for stories and tests | Domain, any Service |
+| `x.model.ts` | Atoms on the one `AppRuntime` | Domain, any Service, the runtime |
+| `x.connector.tsx` | Atoms to props, and nothing else | any Model, View, Domain |
 | `x.view.tsx` | Props to markup | View, Domain types |
 
 Directories are features: `library`, `reader`, `playback`, `settings`, `sync`, `app` (composition and app-wide status), plus `ui` (primitive Views), `shell` (frames, sheets, navigation) and `i18n`. A plain module without a suffix may support any layer, but it is checked as part of every layer that imports it.
 
-Three consequences are easy to trip over:
+These consequences are easy to trip over:
 
-- **A Connector cannot import a Connector**, not even through a barrel. Give the View a slot (`ReactNode` prop) and fill it where the screens are composed, in `App.tsx`. Connectors of one screen may also share a file.
-- **Live is thin.** Tests may not import it, so put the behaviour in a plain module (`settings/device-preferences.ts`) and let `x.live.ts` wrap it in a Layer. A feature has one Live file exporting one merged Layer.
+- **A Connector cannot import a Connector**, not even through a barrel. Give the outer one a slot (a `ReactNode` or a function returning one) and fill it in `App.tsx`. Connectors of one screen may also share a file.
+- **A Model cannot import a Model.** It reads another feature's state from that feature's Service with its own `storeAtom`; the store stays the only owner, so both atoms change together. A Connector may read the Models of several features.
+- **A Fixture cannot import a Fixture.** It may provide any feature's Service. A story composes the fixtures of several features with `composeFixtures`.
+- **Live is thin.** Tests may not import it, so put the behaviour in a plain module (`settings/device-preferences.ts`) and let `x.live.ts` wrap it in a Layer. A feature has one Live file exporting one merged Layer. A Layer may be built from other features' Services, as the shelf's is; `main.tsx` provides them.
 - **Tagged errors are declared in the Service**, because Domain modules here do not import Effect.
 
-`app-runtime.ts` and `main.tsx` already include every feature's `FeatureServices` type and `FeatureLive` layer. Adding a Service edits only the feature's own two files.
+`app-runtime.ts` and `main.tsx` include every feature's `FeatureServices` type and `FeatureLive` layer. Adding a Service edits only the feature's own two files.
+
+## Composition
+
+`App.tsx` is the composition root: it places every surface and fills every slot, and holds no state, effect or subscription. Its slots are module constants, because a new function renders what it returns.
+
+- The Connectors in `app/` decide what is on screen. `frame` shows the shelf or the open book, `reader-stage` arranges the open book in the navigation shell.
+- Work that lasts as long as the app (sessions, watches, the live connection, audio downloads) is an atom in the Model of its feature. `app/background.connector.tsx` mounts them all and renders nothing.
+
+Two components have no layer suffix for good, and stay in `web/unsuffixed-tsx.json`:
+
+- `App.tsx` imports the Connectors of every feature, which no layer may do.
+- `audio/player.tsx` is the playback engine. It is a React component because the `<audio>` element and the order of its effects are its lifecycle. It renders no surface; `playback/engine-bridge.ts` publishes its committed state to the Playback service, and nothing else reads it.
+
+### req-wm0010: The root stays still
+
+The composition root, the frame, the mounted shelf and the reader's bar MUST NOT render on a playback clock tick, on audio generation progress or on scrolling. The shelf MUST stay mounted, without layout or paint, behind an open book.
+
+- Verified-by: `test:web/src/reader/renders.test.tsx::the root renders neither for the clock, nor for generation progress, nor for scrolling`
 
 ### req-wm0001: Domain modules are plain
 
@@ -56,15 +76,16 @@ Local imports under `web/src/` MUST NOT form a cycle. Type-only, re-exported and
 
 State held outside Effect (a `persisted` or `mirroredStore` store, a socket status, the engine) MUST keep its single owner. The Service exposes it as a `ReadableStore` or `Store`; the Model turns it into an atom with `storeAtom` or `writableStoreAtom` from `app/store-atom.ts`. Never copy the value into `Atom.make` or component state.
 
-The atom reads the store on first use, follows its synchronous notifications and writes through it. Old code on `useStore` and new code on the atom therefore update in the same commit.
+The atom reads the store on first use, follows its synchronous notifications and writes through it. Every reader of the store therefore updates in the same commit. A value computed from several stores outside a Model is a `derivedStore` (`library/shelf-data.ts`), not a copy.
 
 | Existing state | Service member | Model |
 |---|---|---|
 | `persisted`, `mirroredStore` | the store itself | `writableStoreAtom` |
 | Module variable with listeners | hold it in a `memoryStore`, expose it as `ReadableStore` | `storeAtom` |
 | `createSignal` event | the state the event announces, as a `ReadableStore`; the event itself as a `Stream` | `storeAtom`, or `persistent(AppRuntime.atom(trackedStream(…, true)))` |
-| React context | the provider publishes its committed value in a layout effect (`playback/engine-bridge.ts`) | `storeAtom` |
+| State of the playback engine | the engine publishes each commit in a layout effect (`playback/engine-bridge.ts`) | `storeAtom` |
 | Request or other async work | an `Effect` | `AppRuntime.atom(tracked(…))` or `AppRuntime.fn` |
+| Work that runs while something is mounted | a `Watch`, or a scoped `Effect` | `whileMounted`, or `persistent(AppRuntime.atom(tracked(…, true)))` |
 
 - Verified-by: `test:web/src/app/store-atom.test.tsx::a store-backed atom has its value on the first read and writes through to the store`
 - Verified-by: `test:web/src/app/store-atom.test.tsx::a derived atom stays quiet while its result is unchanged`
@@ -93,7 +114,7 @@ A Connector MUST call the functions in the `playbackCommands` atom directly from
 
 ### req-wm0008: Views receive finished strings
 
-A Connector reads `const { t } = useAtomValue(i18n)` and passes text, never keys or `t`, to its View. `useI18n()` serves code that is not split yet, from the same atom. A language switch completes inside the tap.
+A Connector reads `const { t } = useAtomValue(i18n)` and passes text, never keys or `t`, to its View. `useI18n()` serves the playback engine, from the same atom. A language switch completes inside the tap.
 
 - Verified-by: `test:web/src/i18n/i18n.test.tsx::useI18n and the i18n atom share one state from the first paint through a switch`
 - Verified-by: `test:web/src/i18n/i18n.test.tsx::lookup fills placeholders and falls back to English, then to the key`
@@ -110,28 +131,5 @@ Run `just storybook`. Each Connector gets Fixtures for the normal, empty, huge a
 
 - Prefer `valueFixture`. A story can replace a value from the preview, but not one built with `effectFixture`.
 - Test rules as plain functions, Models through `seededRegistry(layer)`, and Views with `renderToStaticMarkup`. Use `withDocument` only when commits or events are the subject, and import React DOM inside it.
+- A story provides every Service its Connector reads. The gate builds the stories but does not run them, so after changing a Service's members or a Connector's Models, open the affected stories.
 - When a file moves, a source-reading test follows its path. Its assertions stay.
-
-## Ownership during the migration
-
-Four executors work in parallel. Each owns the paths below, including the `*.test.*` file next to each one, and creates new files only in its feature directory. A path owned by someone else is read-only.
-
-| Owner | Feature directories | Existing files, relative to `web/src/` |
-|---|---|---|
-| Library | `library/` | `components/`: `Landing`, `LibraryOrganizer`, `SearchHighlight`, `ShelfCard`; `hooks/`: `useCollapsedGroups`, `useShelfGroup`, `useShelfRootRefresh`, `useShelfSort`; `libraryDirectories.domain`, `libraryDiscovery.domain`, `libraryHome.domain`, `libraryOrganization.domain`, `librarySearch.domain`, `prefetch`, `rootRefresh`, `userLibrary` |
-| Reader | `reader/`, `components/viewers/` | `App.tsx`; `components/`: `ChapterPager`, `ContentViewer`, `MarkdownViewer`, `mermaid-contrast`, `ScrollToTopButton`, `ShortcutsDialog`, `Sidebar`; `hooks/`: `readAlongCache`, `useBookPrefs`, `useForegroundRepaint`, `useInPlaceHighlight`, `useKeyboardShortcuts`, `useNavbarPosition`, `useProgress`, `useStatusBarScroll`, `useWakeLock`; `contentLoad`, `ensureAsset`, `native-nav`, `readerTree`, `readerTree.domain`, `readAlongRecovery.test`, `scrollCache`, `scrollWithin`, `codeTheme.test` |
-| Playback | `playback/`, `audio/` | `components/`: `AudiobookPlayer`, `CoverTile`, `NowPlayingRow`, `PlaybackBar`, `PlaybackChips`, `PlaybackPreparation`, `PlaybackSheet`, `SpatialPlaybackPreview`, `SpeechSettings`; `hooks/`: `useAudioPreloadDriver`, `useBookAudioPreload`; `audioHash`, `audioMedia.domain`, `audioMediaIndex`, `native-audio`, `native-audio.domain`, `native-media`, `nativeAudioRecovery.test` |
-| Settings and sync | `settings/`, `sync/`, `replica/`, `locales/` | `components/`: `AudioPreparation`, `OfflineSection`, `PwaOfflineControls`, `SettingsDialog`, `SyncIndicator`; `hooks/`: `useAutoUpdate`, `useFont`, `useOfflineReading`, `useSettings`, `useTheme`, `useWebSocket`; `apiBase`, `apm`, `connectionStore`, `connectivity`, `fonts`, `knownSettings`, `liveSocket`, `native-host`, `native-sync`, `otaReloadUrl`, `otaUpdater`, `pwa`, `pwa-update`, `serverReachability`, `syncBackends`, `syncQueue`, `syncStore`, `webSocketUrl` |
-| Planner | `app/`, `i18n/`, `ui/`, `shell/`, `types/`, `testing/`, `styles/`, `platform/`, `font-css/`, `_store/`, `_sync/`, `_sync-idb/` | `app-runtime`, `main.tsx`, `brand`, `px`, `signals`, `bun-test.d`, `vite-env.d`, `moduleBoundaries.test`; everything in `web/` outside `src/` |
-
-Shared files have line-level owners:
-
-- `components/index.ts`, `hooks/index.ts`: change only the lines exporting your own files. Keep the exported name when a component becomes a Connector, so `App.tsx` does not change.
-- `scrollMaterials.test.ts`: change only the paths of files you move.
-- `authoring-baseline.json`, `unsuffixed-tsx.json`: remove your own entries; after a merge conflict, take either side and run `--update`.
-
-These edges cross owners. The importing side changes last:
-
-- `MarkdownViewer` shows `PlaybackBar`, `SettingsDialog` shows `AudioPreparation`, and `Landing` shows `SyncIndicator` and `ScrollToTopButton`. Turn each into a slot of the outer View. Keep the old file and its exports until the outer owner has moved.
-- `Sidebar` and the keyboard hook read the player. Use the `playback.model.ts` atoms, not `audio/player.tsx`.
-- A store another feature needs is read through its owner's Model. Ask the planner before adding a Service for another feature's state.

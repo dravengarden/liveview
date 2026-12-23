@@ -173,7 +173,7 @@ restatement. The original native-Rust zstd blob store is not the implementer.
 ## 6. Unified status component (one ambient strip)
 
 Reconnect/offline + update + sync-generation all become states of the **existing
-`SyncIndicator`** (one flat-chrome strip + one DetentSheet), switched by a state
+sync strip** (one flat-chrome strip + one DetentSheet), switched by a state
 machine on the highest-priority active state:
 
 | Prio | State | Colour | Label / action |

@@ -13,6 +13,10 @@ build` + manual offline smoke-test, then deploy.
 
 Task IDs reference the session task list.
 
+> **File names.** This record names the web files of its time. `components/` and
+> `hooks/` have since moved into feature directories; [web modules](../specs/architecture/web-modules.md)
+> describes the current layout.
+
 ---
 
 ## P1 — Content-address everything + local-first reads  (tasks #3, #4)
@@ -59,7 +63,7 @@ redeploy.
    orphans (old render_version). `web/src/` new `dagReplica` store.
 2. Add `WS RootChanged{root}` server-side (`src/server/ws.rs`, `src/shared.rs`);
    fire on sync + (after P3 unify) audio completion.
-3. **Remove pull-to-refresh** (`Landing.tsx`) — content is reconciled live; the
+3. **Remove pull-to-refresh** (then in `Landing.tsx`) — content is reconciled live; the
    shelf updates on root change. No manual refresh affordance.
 
 **Exit:** deploy new content while the app is open → it appears without a manual
@@ -91,7 +95,7 @@ opens + plays with no network, no loading.
 
 ## P4 — Unified status component + offline UX audit  (task #7)
 
-1. Fold reconnect/offline + update into `SyncIndicator` as a **state machine**
+1. Fold reconnect/offline + update into the sync strip (`web/src/sync/sync.connector.tsx`) as a **state machine**
    (design §6): update=**blue**, offline/reconnect=**yellow**, generating=neutral,
    error=**red**. Reconnect via `connectionStore` (exp backoff cap 60s, show after
    ~4 retries, unbounded). One strip, one sheet.

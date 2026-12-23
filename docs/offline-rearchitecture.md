@@ -66,7 +66,7 @@ the PWA only, and replace the scan-everything stats with a maintained index.
   origin): load the SPA from a **local origin**, rewrite relative `/api` → remote
   for things that must hit the server, content via the native plugin. **This mode
   exists but is unused** — it is the seam this whole plan builds on.
-- **Stats slow-path**: `OfflineSection` fetches `/api/dag` fresh + parses it;
+- **Stats slow-path**: the offline settings panel (then `OfflineSection`) fetches `/api/dag` fresh + parses it;
   `nativeCacheStats`→`LvSyncController.stats` parses the dag + stats every file
   (`storeDirty` defeats its Merkle short-circuit during an active download);
   `nativeAudioStats` scans the audio dir + returns the full key list.

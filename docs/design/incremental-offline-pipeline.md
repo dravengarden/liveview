@@ -42,7 +42,7 @@ The hard parts already exist. This design mostly *exposes* and *reshapes* them.
   natural "not yet baked" signal; `assets` carry a `size` column (manifest gets
   byte sizes free).
 - **Frontend content surface** is all *path-keyed, mutable* URLs: `/api/file`
-  (html), `/api/raw` (images, srcs rewritten in `MarkdownViewer`), `/api/units`
+  (html), `/api/raw` (images, srcs rewritten in `web/src/reader/article.domain.ts`), `/api/units`
   + `/api/marks` (read-aloud), `/api/audio` (mp3, set as `<audio>.src` with HTTP
   Range), `/api/spoken`, `/api/cover`, `/api/tree`, `/api/books`. The SW
   (`web/public/sw.js`) is network-first for `/api/*`, stale-while-revalidate for
@@ -247,7 +247,7 @@ the status bar), app-wide, that appears *only* while audio is generating **or**
 the SW is prefetching, and quietly fades when idle. Determinate when there's a
 known total (audio N/total), a soft indeterminate shimmer otherwise. No number,
 no label, no chrome at rest — calm-tech. (Reuses the reading-progress filament
-pattern from `MarkdownViewer`.) Tapping it (or a tiny optional dot in the
+pattern of the Markdown reader, now `web/src/reader/`.) Tapping it (or a tiny optional dot in the
 toolbar) opens the Sync sheet.
 
 **On tap: the Sync DetentSheet** — a calm status *and control* center, built on
@@ -290,7 +290,7 @@ Why this is the optimal shape:
 
 The whole UI must degrade gracefully when audio isn't baked (your requirement):
 
-- **Shelf card** (`Landing`): a book with an audio rendition still baking shows a
+- **Shelf card** (`web/src/ui/ShelfCard.view.tsx`): a book with an audio rendition still baking shows a
   faint micro-badge on the 🎧 affordance (e.g. a hairline ring / "·· "), not a
   banner. Text stays fully usable ("尽可能能看"). On hover/tap detail: "Audio
   12/40".
@@ -300,7 +300,7 @@ The whole UI must degrade gracefully when audio isn't baked (your requirement):
   generating, not a blank spinner), and auto-plays on the `chapter-ready` push.
 - **🗣 read-aloud** (text): same — tapping read-aloud on a chapter whose
   text-audio is `generating` shows the generating caption, then starts.
-- **PlaybackBar**: the play button's spinner is now a *meaningful* "generating"
+- **Playback bar** (`web/src/playback/playback-bar.view.tsx`): the play button's spinner is now a *meaningful* "generating"
   state, optionally with the chapter's queue position if it's behind the backfill.
 - **Offline + uncached**: "Not saved for offline" hint (info, not error) with a
   "download now" affordance when back online.
