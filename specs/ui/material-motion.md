@@ -32,9 +32,9 @@ Publish the resolved page color and navigation foreground/background from the ac
 
 Render Mermaid with the active light/dark scheme and retain its source for re-rendering on a scheme change; do not image-invert theme-native diagrams, including in the lightbox. Repair unreadable labels where solid fills permit reliable contrast; leave already readable colors and ambiguous backgrounds alone.
 
-- Verified-by: `test:web/src/components/mermaid-contrast.test.ts::Mermaid labels repair light-on-light semantic nodes`
-- Verified-by: `test:web/src/components/mermaid-contrast.test.ts::Mermaid labels preserve colours that already have enough contrast`
-- Verified-by: `test:web/src/components/mermaid-contrast.test.ts::Mermaid labels do not guess across gradients or translucent fills`
+- Verified-by: `test:web/src/reader/mermaid-contrast.test.ts::Mermaid labels repair light-on-light semantic nodes`
+- Verified-by: `test:web/src/reader/mermaid-contrast.test.ts::Mermaid labels preserve colours that already have enough contrast`
+- Verified-by: `test:web/src/reader/mermaid-contrast.test.ts::Mermaid labels do not guess across gradients or translucent fills`
 
 ### req-mm0005: Spatial Contents
 

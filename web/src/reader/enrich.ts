@@ -3,7 +3,7 @@
 // when the chapter needs it.
 
 import { ensureScript, ensureStyle, publicAsset } from "@/ensureAsset";
-import { adaptMermaidLabelContrast } from "../components/mermaid-contrast.ts";
+import { adaptMermaidLabelContrast } from "./mermaid-contrast.ts";
 
 declare global {
   interface Window {
@@ -42,7 +42,7 @@ const MERMAID_FONT_FAMILY =
 // (light) on Light/Sepia, "dark" on Dark/Night — so a diagram is designed for
 // the page it sits on, not a `filter: invert()` approximation of it. The page's
 // color scheme is read from documentElement's `data-color-scheme` (set by
-// useTheme); a live theme toggle re-renders every diagram from its stashed
+// settings/page-style.ts); a live theme toggle re-renders every diagram from its stashed
 // source (see the re-render effect + `data-mermaid-src`). Book SVGs (raster /
 // fixed-colour standalone `.lv-svg-figure`) CAN'T re-render, so they sit on a
 // static light plate in dark mode (markdown.css) — only mermaid goes native.
