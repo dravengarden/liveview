@@ -84,3 +84,16 @@ export function parseResume(raw: string | null): ResumeLocation | null {
     return null;
   }
 }
+
+/** Where the reader is. */
+export interface ReaderLocation {
+  /** The chapter shown, or null on the shelf. */
+  readonly path: string | null;
+  /** The *selected* edition; the chapter may be shown in another one when the
+   *  page is untranslated. */
+  readonly lang: string;
+  /** The rendition shown (text or audio). */
+  readonly rendition: string;
+}
+
+export const ON_SHELF: ReaderLocation = { path: null, lang: "", rendition: "text" };

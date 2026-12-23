@@ -11,6 +11,9 @@
 // reader moves with it. When the reader is somewhere the engine is not, it is
 // never hijacked.
 
+import type { NowPlaying } from "@/audio/playback.domain";
+import { bookSlugOf } from "./location.domain.ts";
+
 export interface ReaderView {
   slug: string | null;
   /** The rendition the reader shows (text or audio). */
@@ -57,4 +60,28 @@ export function followEngine(
   // The reader went somewhere the engine is not: leave it there.
   if (synced !== view.path) return { synced, follow: null };
   return { synced: playing.chapterPath, follow: playing };
+}
+
+/** What the reader and the engine showed at one commit. */
+export interface NarrationFrame {
+  readonly path: string | null;
+  readonly nowPlaying: NowPlaying | null;
+  readonly playing: boolean;
+  readonly engineIdx: number;
+  /** Seconds; frozen at 0 while the engine is not on this chapter. */
+  readonly currentTime: number;
+}
+
+/** Whether the engine is reading the text chapter at `path`. */
+export function narrates(nowPlaying: NowPlaying | null, path: string | null): nowPlaying is NowPlaying {
+  return nowPlaying?.rendition === "text" && nowPlaying.chapterPath === path;
+}
+
+/** Whether the reader is on the audio page of the book the engine plays. */
+export function onPlayingBook(
+  nowPlaying: NowPlaying | null,
+  view: { readonly path: string | null; readonly rendition: string },
+): boolean {
+  return nowPlaying !== null && view.path !== null && view.rendition === "audio" &&
+    nowPlaying.bookSlug === bookSlugOf(view.path);
 }
