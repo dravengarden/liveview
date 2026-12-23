@@ -13,7 +13,7 @@
     "authoring": "construct-authoring --root src --tsconfig tsconfig.json --baseline authoring-baseline.json --unlayered unlayered.json",
     "storybook": "storybook dev --port 6006 --no-open",
     "storybook:build": "storybook build --output-dir storybook-static",
-    "storybook:check": "construct-stories --storybook storybook-static --total-timeout 300"
+    "storybook:check": "construct-stories --storybook storybook-static --canvas src --total-timeout 300"
   },
   "devDependencies": {
     "@construct/core": "https://github.com/dravengarden/construct/releases/download/packages-v0.2.1/construct-core-0.2.1.tgz",

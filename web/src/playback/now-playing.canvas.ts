@@ -9,28 +9,30 @@ import {
   RowEmpty,
   RowHuge,
   RowVerbose,
+  ShelfArtwork,
 } from "./now-playing.stories.tsx";
-
-const phone = { device: "iphone18Pro" } as const;
 
 export default canvas({
   title: "Now playing",
   sections: [
     section("Dock row", [
-      frame("Playing", Row, phone),
-      frame("Playing, dark", Row, { ...phone, theme: "dark" }),
-      frame("Playing, 中文", Row, { ...phone, fixture: "chinese" }),
+      frame("Playing", Row, { device: "iphone18Pro" }),
+      frame("Playing, dark", Row, { device: "iphone18Pro", theme: "dark" }),
+      frame("Playing, 中文", Row, { device: "iphone18Pro", fixture: "chinese" }),
       frame("Playing, iPad", Row, { device: "ipadPro11" }),
-      frame("Nothing playing", RowEmpty, phone),
-      frame("Huge", RowHuge, phone),
-      frame("Buffering", RowBuffering, phone),
-      frame("Long text", RowVerbose, phone),
+      frame("Playing, desktop", Row, { device: "desktop-1280" }),
+      frame("Nothing playing", RowEmpty, { device: "iphone18Pro" }),
+      frame("Huge", RowHuge, { device: "iphone18Pro" }),
+      frame("Buffering", RowBuffering, { device: "iphone18Pro" }),
+      frame("Long text", RowVerbose, { device: "iphone18Pro" }),
     ]),
+    section("Shelf", [frame("Playing artwork", ShelfArtwork, { device: "iphone18Pro" })]),
     section("Workspace rail", [
-      frame("Ready", RailReady, phone),
-      frame("Playing", Rail, phone),
-      frame("Paused", RailPaused, phone),
-      frame("Loading", RailLoading, phone),
+      frame("Ready", RailReady, { device: "iphone18Pro" }),
+      frame("Ready, desktop", RailReady, { device: "desktop-1280" }),
+      frame("Playing", Rail, { device: "iphone18Pro" }),
+      frame("Paused", RailPaused, { device: "iphone18Pro" }),
+      frame("Loading", RailLoading, { device: "iphone18Pro" }),
     ]),
   ],
 });

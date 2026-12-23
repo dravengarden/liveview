@@ -130,7 +130,7 @@ Storybook, Fixtures and every Construct package except `@construct/runtime` MUST
 
 ### req-wm0011: Every story renders
 
-`just stories`, part of `just verify`, MUST build the Storybook and render every story in the pinned Chromium of the development shell. A render, uncaught or console error, a failed play function, a missing Service, or a story that shows nothing without the tag `renders-nothing` MUST fail it. A story that has the tag and shows something fails too.
+`just stories`, part of `just verify`, MUST build the Storybook and render every story in the pinned Chromium of the development shell, on each device that a `x.canvas.ts` declares for it. A render, uncaught or console error, a failed play function, a missing Service, or a story that shows nothing without the tag `renders-nothing` MUST fail it. A story that has the tag and shows something fails too.
 
 - Verified-by: `check:stories`
 
@@ -141,6 +141,8 @@ Run `just storybook`. Each Connector and Frame gets a `scene()` story for the no
 - Prefer `valueFixture`. A story can replace a value from the preview, but not one built with `effectFixture`.
 - Test rules as plain functions, Models through `seededRegistry(layer)`, and Views with `renderToStaticMarkup`. Use `withDocument` only when commits or events are the subject, and import React DOM inside it.
 - A story provides every Service its Connector reads. After changing a Service's members or a Connector's Models, run `just stories`; to render one story again, run `bun run storybook:check --chromium "$CHROMIUM" --story <id>` from `web/`.
-- The check renders a wide window (1280 × 800). A story that shows nothing there on purpose, such as a closed prompt or an empty file, has `tags: ["scene", "renders-nothing"]`.
+- The check reads the devices from the Frames in `x.canvas.ts`. Declare a phone unless the story never appears on one, and also `desktop-1280` (or a tablet) where that layout differs. A story in no Canvas is rendered only in a 1280 × 800 window.
+- The check reads a Canvas without running it: import each story by name (not `import * as`), and write the device and the other Frame options as literals.
+- A story that shows nothing on purpose on all its devices, such as a closed prompt or an empty file, has `tags: ["scene", "renders-nothing"]`. If it shows something at another width, declare that device instead.
 - A story about a Frame mounts it directly, with `emptyFixture()` when its slots need no Service. A decorator keeps what the owner would keep, such as whether the sheet is open. Use `ShellLabelsConnector` around it only when the story is about translated strings.
 - When a file moves, a source-reading test follows its path. Its assertions stay.
