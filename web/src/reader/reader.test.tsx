@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { Effect, Layer, Stream } from "effect";
 import type { AtomRegistry } from "effect/reactivity";
 import { memoryStore } from "@/_store/store.domain.ts";
-import type { AppServices } from "@/app-runtime.ts";
 import type { BookAudioPlan } from "@/audio/book-plan.domain.ts";
 import { English } from "@/i18n/i18n.fixtures.ts";
 import { engine, IDLE_STATE } from "@/playback/playback.fixtures.ts";
@@ -47,13 +46,13 @@ import { ReaderCatalog, ReaderNavigation } from "./reader.service.ts";
 import { type KeyPress, shortcutAction, steppedRate } from "./shortcuts.domain.ts";
 import { keyboard, shortcutsOpen } from "./shortcuts.model.ts";
 
-const seeded = (fixture: Layer.Layer<never, unknown>): AtomRegistry.AtomRegistry =>
-  seededRegistry(Layer.merge(fixture, English) as Layer.Layer<AppServices>);
+const seeded = (fixture: Layer.Layer<never>): AtomRegistry.AtomRegistry =>
+  seededRegistry(Layer.merge(fixture, English));
 
 /** Every service the fixture provides, except those in `parts`. */
 const seededWith = (
-  fixture: Layer.Layer<never, unknown>,
-  ...parts: Layer.Layer<never, unknown>[]
+  fixture: Layer.Layer<never>,
+  ...parts: Layer.Layer<never>[]
 ): AtomRegistry.AtomRegistry =>
   seeded(parts.reduce((merged, part) => Layer.merge(merged, part), fixture));
 
@@ -294,7 +293,7 @@ test("only while offline are chapters out of reach", () => {
 });
 
 test("each document model says what its viewer can show", () => {
-  const latex = (fixture: Layer.Layer<never, unknown>) => seeded(fixture).get(latexDocument);
+  const latex = (fixture: Layer.Layer<never>) => seeded(fixture).get(latexDocument);
   assert.equal(latex(Fixtures.EmptyLatex).state, "loading");
   assert.equal(latex(Fixtures.LatexWithoutTypesetter).state, "raw");
   const ready = latex(Fixtures.LatexDocument);

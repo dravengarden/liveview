@@ -9,7 +9,6 @@ import { Effect, Layer } from "effect";
 import type { ReactNode } from "react";
 import { memoryStore } from "@/_store/store.domain.ts";
 import type { AudioTime } from "@/audio/playback.domain.ts";
-import type { AppServices } from "@/app-runtime.ts";
 import { Connected, NoReleaseChannel } from "@/app/connection.fixtures.ts";
 import { English } from "@/i18n/i18n.fixtures.ts";
 import { Shelved } from "@/library/library.fixtures.ts";
@@ -108,14 +107,12 @@ function aloud() {
 /** Render `node` with `layers`, each replacing the ones before it. */
 async function mounted(
   node: ReactNode,
-  layers: readonly Layer.Layer<never, unknown>[],
+  layers: readonly Layer.Layer<never>[],
   run: (host: HTMLElement, act: typeof import("react").act) => Promise<void>,
 ): Promise<void> {
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
-  const registry = seededRegistry(
-    layers.reduce((merged, next) => Layer.merge(merged, next)) as Layer.Layer<AppServices>,
-  );
+  const registry = seededRegistry(layers.reduce((merged, next) => Layer.merge(merged, next)));
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   await act(async () =>
