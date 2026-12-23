@@ -28,6 +28,7 @@ export default defineSpecConfig({
       specs: [
         "specs/architecture/content-replica.md",
         "specs/architecture/app-updates.md",
+        "specs/architecture/web-modules.md",
         "specs/domains/cache-retention.md",
         "specs/domains/playback.md",
         "specs/domains/connectivity.md",
