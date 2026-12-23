@@ -2,11 +2,11 @@ import { tracked } from "@construct/runtime";
 import { Effect } from "effect";
 import { Atom } from "effect/reactivity";
 import { AppRuntime } from "@/app-runtime.ts";
-import { storeAtom, writableStoreAtom } from "@/app/store-atom.ts";
+import { serviceAtom, storeAtom, writableStoreAtom } from "@/app/store-atom.ts";
 import { whileMounted } from "@/sync/while-mounted.ts";
 import type { Theme } from "@/types/settings.domain";
 import { resolveTheme } from "./settings.domain.ts";
-import { DevicePreferences, NarrationQueue } from "./settings.service.ts";
+import { DevicePreferences, NarrationQueue, PageStyle } from "./settings.service.ts";
 
 export const readingLayout = writableStoreAtom(
   "reading layout",
@@ -34,6 +34,16 @@ const systemDark = storeAtom(
 export const theme: Atom.Atom<Theme> = Atom.make((get) =>
   resolveTheme({ variant: get(themeVariant), mode: get(themeMode) }, get(systemDark))
 );
+
+const pageStyle = serviceAtom("page style", PageStyle);
+/** Keeps the document in the chosen theme and reading font. Mount once, for as
+ *  long as the app runs. */
+export const pageStyleSession = Atom.make((get) => {
+  const { showTheme, showFont, start } = get.once(pageStyle);
+  get.addFinalizer(start());
+  get.subscribe(theme, showTheme, { immediate: true });
+  get.subscribe(readingFont, showFont, { immediate: true });
+});
 
 export const narrationQueue = storeAtom(
   "narration queue",

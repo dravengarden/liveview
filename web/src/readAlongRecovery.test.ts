@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { domGeneration, locatedMapStale, readAlongKey, resourceFor } from "./hooks/readAlongCache.ts";
+import { domGeneration, locatedMapStale, readAlongKey, resourceFor } from "./reader/readAlongCache.domain.ts";
 
 const np = { chapterPath: "book/01.md", lang: "en", voice: "v1", marksHash: "m1" };
 

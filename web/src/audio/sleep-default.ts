@@ -4,7 +4,7 @@ import { settingBackend } from "@/syncBackends";
 import { pendingSettingValue } from "@/syncQueue";
 import { parseSleepMinutes } from "./sleep-timer.domain";
 
-export const SLEEP_DEFAULT_KEY = "audio.sleepDefaultMinutes";
+const SLEEP_DEFAULT_KEY = "audio.sleepDefaultMinutes";
 
 /** The preference uses the existing durable settings outbox. All adopted
  * values, including remote edits, also become the next offline startup seed. */
@@ -50,3 +50,9 @@ export const sleepDefault = sleepPreference(
   settingBackend(SLEEP_DEFAULT_KEY, { enc: String, dec: parseSleepMinutes }),
   () => pendingSettingValue(SLEEP_DEFAULT_KEY),
 );
+
+/** The preference as a store: writing it also saves it for the other devices. */
+export const sleepDefaultMinutes: Store<number> = {
+  ...sleepDefault.store,
+  set: next => sleepDefault.set(typeof next === "function" ? next(sleepDefault.store.get()) : next),
+};

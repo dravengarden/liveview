@@ -45,16 +45,11 @@ export class Reachability extends Context.Service<Reachability, {
   /** Reads cannot reach the server; only downloaded content opens. */
   readonly offline: ReadableStore<boolean>;
   readonly network: ReadableStore<NetworkClass>;
-  /** Replica paths of the text chapters stored on this device; null when the
-   *  replica is unusable. */
-  readonly storedTextPaths: Effect.Effect<ReadonlySet<string> | null>;
+  /** While offline: the replica paths of the text chapters stored on this
+   *  device. Null online, and while the replica cannot tell, which readers treat
+   *  as available. */
+  readonly downloadedText: ReadableStore<ReadonlySet<string> | null>;
 }>()("liveview/Reachability") {}
-
-/** Reader writes (settings, progress) that wait for the server. */
-export class SyncQueue extends Context.Service<SyncQueue, {
-  readonly waiting: ReadableStore<number>;
-  readonly flush: Effect.Effect<void>;
-}>()("liveview/SyncQueue") {}
 
 export interface LiveUpdateHandlers {
   readonly onContentUpdate: (
@@ -85,5 +80,4 @@ export type SyncServices =
   | LiveUpdates
   | Narration
   | Reachability
-  | ReaderBuild
-  | SyncQueue;
+  | ReaderBuild;

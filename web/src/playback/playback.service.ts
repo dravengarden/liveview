@@ -1,5 +1,5 @@
 import { Context, Data, type Effect, type Scope, type Stream } from "effect";
-import type { ReadableStore } from "@/_store/store.domain.ts";
+import type { ReadableStore, Store } from "@/_store/store.domain.ts";
 import type { BookAudioPlan } from "@/audio/book-plan.domain.ts";
 import type { AudioReadAlong, AudioTime } from "@/audio/playback.domain.ts";
 import type { AudioCacheState } from "@/audio/preload.domain.ts";
@@ -64,6 +64,8 @@ export class SpeechPolicies extends Context.Service<SpeechPolicies, {
 /** Audio files on this device: what is cached, and the work that fills the
  *  cache. The scoped Effects run until their scope closes. */
 export class OfflineAudio extends Context.Service<OfflineAudio, {
+  /** Whether this device can keep audio files at all; fixed by the platform. */
+  readonly available: boolean;
   readonly cacheStates: ReadableStore<ReadonlyMap<string, AudioCacheState>>;
   /** Refreshed contents of a book, with the synthesis state of its chapters. */
   readonly contents: (
@@ -77,8 +79,22 @@ export class OfflineAudio extends Context.Service<OfflineAudio, {
     rendition: string,
     lang: string,
   ) => ReadableStore<string | null>;
+  /** Try the files whose download failed again. */
+  readonly retryFailed: Effect.Effect<void>;
   readonly preload: (plan: BookAudioPlan) => Effect.Effect<never, never, Scope.Scope>;
   readonly syncLibrary: Effect.Effect<never, never, Scope.Scope>;
 }>()("liveview/OfflineAudio") {}
 
-export type PlaybackServices = Artwork | OfflineAudio | Playback | SpeechPolicies | WaitingClock;
+/** The sleep timer that each new listening session starts with. */
+export class SleepDefault extends Context.Service<SleepDefault, {
+  /** 0 is off. Shared by the reader's devices, and kept while offline. */
+  readonly minutes: Store<number>;
+}>()("liveview/SleepDefault") {}
+
+export type PlaybackServices =
+  | Artwork
+  | OfflineAudio
+  | Playback
+  | SleepDefault
+  | SpeechPolicies
+  | WaitingClock;

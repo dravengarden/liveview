@@ -15,7 +15,7 @@ export type Theme =
  *  "light" in their names, so a substring test misclassifies them (and would
  *  mis-gate the dark-mode figure plate in markdown.css). The single source of
  *  truth for every dark/light decision, including the dark
- *  `data-color-scheme` useTheme publishes. */
+ *  `data-color-scheme` settings/page-style.ts sets. */
 export function isDarkTheme(theme: Theme): boolean {
   return theme === "dark" || theme === "night" || theme === "plum";
 }

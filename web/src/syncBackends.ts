@@ -54,7 +54,7 @@ export function loadAllServerSettings(): Promise<Record<string, string>> {
 /** Immediate (un-paced) write of one setting to the server, keeping the memoized
  *  map current. The `mirroredStore`s pace their own writes; this is for the
  *  imperative call sites that want a single fire-and-forget remote-wins push
- *  (e.g. App's per-book rendition/lang prefs). */
+ *  (e.g. the per-book rendition/lang prefs in reader/book-prefs.ts). */
 export function putServerSetting(key: string, value: string): Promise<void> {
   // Startup adoption writes back what the server just returned; see KnownSettings.
   if (knownSettings.isEcho(key, value)) return Promise.resolve();
@@ -74,7 +74,7 @@ export function putServerSetting(key: string, value: string): Promise<void> {
 
 // ── Live server→client setting push (one-way WebSocket) ─────────────────────
 // The server broadcasts a `SettingUpdate {key, value}` on every accepted
-// `/api/settings` PUT (see src/main.rs). `useWebSocket` routes each one here;
+// `/api/settings` PUT (see src/main.rs). sync/live-updates.ts routes each one here;
 // every `settingBackend(key).subscribe` listener registered for that key gets
 // the raw value, decodes it, and hands it to its `mirroredStore` to re-reconcile
 // — so all mirrored settings (rate/pos/session/active-player) go live

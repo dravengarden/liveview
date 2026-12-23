@@ -1,7 +1,7 @@
 import { downloadPolicy } from "@/signals.ts";
 import type { AudioCacheState, AudioDownload, AudioDownloadEnvironment, AudioPreloadStrategy } from "./preload.domain";
 
-export const AUDIO_PRELOAD_KEY = "lv.offline.audioPreload";
+const AUDIO_PRELOAD_KEY = "lv.offline.audioPreload";
 
 export function audioPreloadStrategy(): AudioPreloadStrategy {
   const value = globalThis.localStorage?.getItem(AUDIO_PRELOAD_KEY);

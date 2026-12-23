@@ -1,25 +1,30 @@
 import { composeFixtures, valueFixture } from "@construct/core";
-import { Effect } from "effect";
+import { Effect, Stream } from "effect";
 import { memoryStore } from "@/_store/store.domain.ts";
 import type { NowPlaying } from "@/audio/playback.domain.ts";
 import type { ChapterVoices, VoiceChoice } from "@/audio/voice-model.domain.ts";
 import type { PlaybackTransport } from "@/playback/playback.domain.ts";
-import { Playback } from "@/playback/playback.service.ts";
+import { OfflineAudio, Playback } from "@/playback/playback.service.ts";
 import { DEFAULT_READING_LAYOUT } from "@/settings/settings.domain.ts";
 import { DevicePreferences } from "@/settings/settings.service.ts";
+import { Reachability } from "@/sync/sync.service.ts";
+import type { NetworkClass } from "@/sync/downloads.domain.ts";
 import type { Book, FileType, TreeNode } from "@/types/content.domain";
 import type { ThemeMode, ThemeVariant } from "@/types/settings.domain";
 import { spineKey } from "./catalog.domain.ts";
 import { type ChapterState, NO_CHAPTER } from "./chapter.domain.ts";
 import { allExpanded, folderPaths } from "./contents.domain.ts";
+import type { Notice } from "./notice.domain.ts";
 import {
   Article,
   Contents,
   DocumentRenderers,
+  Notices,
   ReadAlong,
   ReaderCatalog,
   ReaderNavigation,
   ReaderPage,
+  ReadingPositions,
   RendererUnavailable,
 } from "./reader.service.ts";
 
@@ -99,7 +104,7 @@ export const SHORT_CONTENTS: TreeNode[] = [
 
 const LONG_TITLE = "A chapter title that goes on well past the width of the contents pane ";
 /** 1 200 chapters in 40 folders, some with titles that wrap over many lines. */
-export const HUGE_CONTENTS: TreeNode[] = Array.from({ length: 40 }, (_, part) =>
+const HUGE_CONTENTS: TreeNode[] = Array.from({ length: 40 }, (_, part) =>
   folder(`part-${part}`, `Part ${part + 1}`,
     Array.from({ length: 30 }, (_, i) =>
       file(
@@ -108,13 +113,27 @@ export const HUGE_CONTENTS: TreeNode[] = Array.from({ length: 40 }, (_, part) =>
         voiced("ready", 60 * (i + 1)),
       ))));
 
+/** The same book with an audiobook beside the text. */
+const narratedBook: Book = {
+  ...book,
+  renditions: [...book.renditions, {
+    kind: "audio",
+    label: "Listen",
+    default_lang: "en",
+    langs: [{ lang: "en", label: "English" }],
+  }],
+};
+
 const catalog = (contents: TreeNode[], books: Book[] = [book]) =>
   valueFixture(ReaderCatalog, {
     books: memoryStore(books),
     textForest: memoryStore<TreeNode[]>([]),
     audioForest: memoryStore<TreeNode[]>([]),
     spines: memoryStore<Readonly<Record<string, TreeNode[]>>>({
-      [spineKey(SLUG, "text")]: [{ name: book.label, path: SLUG, is_dir: true, children: contents }],
+      ...Object.fromEntries(["text", "audio"].map((rendition) => [
+        spineKey(SLUG, rendition),
+        [{ name: book.label, path: SLUG, is_dir: true, children: contents }],
+      ])),
     }),
     recent: memoryStore([]),
     loadSpine: () => Promise.resolve([]),
@@ -123,13 +142,18 @@ const catalog = (contents: TreeNode[], books: Book[] = [book]) =>
     refresh: () => Promise.resolve(),
     refreshRecent: () => Promise.resolve(),
     applyTree: inert,
+    watchDeploys: Effect.void,
   });
 
 // ---- the open chapter ----
 
-const showing = (chapter: Partial<ChapterState>, path: string | null = OPEN) =>
+const showing = (
+  chapter: Partial<ChapterState>,
+  path: string | null = OPEN,
+  rendition = "text",
+) =>
   valueFixture(ReaderNavigation, {
-    location: memoryStore({ path, lang: "en", rendition: "text" }),
+    location: memoryStore({ path, lang: "en", rendition }),
     chapter: memoryStore<ChapterState>({ ...NO_CHAPTER, ...chapter }),
     openFile: inert,
     openChapter: inert,
@@ -199,7 +223,7 @@ const Following = valueFixture(ReadAlong, {
 
 // ---- the page, the device and the player ----
 
-const page = (appleKeyboard: boolean) =>
+const page = (appleKeyboard: boolean, asksForHelp = true) =>
   valueFixture(ReaderPage, {
     setTitle: inert,
     setFontScale: inert,
@@ -208,11 +232,10 @@ const page = (appleKeyboard: boolean) =>
     appleKeyboard,
     // Presses "?" once, so the cheat-sheet is open as soon as it is mounted.
     listenKeys: (handle) => {
-      handle({ key: "?", code: "Slash", metaKey: false, ctrlKey: false, altKey: false, shiftKey: true });
+      if (asksForHelp) handle({ key: "?", code: "Slash", metaKey: false, ctrlKey: false, altKey: false, shiftKey: true });
       return inert;
     },
     resumes: memoryStore(0),
-    offline: memoryStore(false),
     statusBarTap: inert,
     scrollReaderBottom: inert,
     start: () => inert,
@@ -302,18 +325,49 @@ const OpenableContents = (contents: TreeNode[]) =>
     },
   });
 
-const contentsOf = (contents: TreeNode[], transport: Partial<PlaybackTransport> = {}) =>
+/** This device keeps no audio, so the contents show only what the server has. */
+const NoAudioFiles = valueFixture(OfflineAudio, {
+  available: false,
+  cacheStates: memoryStore(new Map()),
+  contents: () => Stream.never,
+  voicePreference: () => memoryStore(null),
+  retryFailed: Effect.void,
+  preload: () => Effect.never,
+  syncLibrary: Effect.never,
+});
+/** `downloaded` is the text on this device while offline; null is online. */
+const reaching = (downloaded: ReadonlySet<string> | null) =>
+  valueFixture(Reachability, {
+    offline: memoryStore(downloaded !== null),
+    network: memoryStore<NetworkClass>(downloaded ? "none" : "wifi"),
+    downloadedText: memoryStore(downloaded),
+  });
+
+const contentsOf = (
+  contents: TreeNode[],
+  transport: Partial<PlaybackTransport> = {},
+  downloaded: ReadonlySet<string> | null = null,
+) =>
   composeFixtures([
     catalog(contents),
     showing({ content: CHAPTER }),
     OpenableContents(contents),
     player(transport),
+    NoAudioFiles,
+    reaching(downloaded),
   ]);
 
 /** Every state a chapter's audio can be in; nothing plays. */
 export const ShortContents = contentsOf(SHORT_CONTENTS);
 /** The open chapter is being read aloud: its row counts along. */
 export const PlayingContents = contentsOf(SHORT_CONTENTS, { nowPlaying: loaded, playing: true });
+/** The server is away, and the chapters of "The hills" were never downloaded. */
+export const OfflineContents = contentsOf(
+  SHORT_CONTENTS,
+  {},
+  new Set(["README.md", "shore/tides.md", "shore/birds.md", "shore/shells.md"]
+    .map((name) => `${SLUG}/text/en/${name}`)),
+);
 export const EmptyContents = contentsOf([]);
 export const HugeContents = contentsOf(HUGE_CONTENTS);
 
@@ -446,3 +500,89 @@ const keyboard = (apple: boolean) =>
   composeFixtures([page(apple), showing({ content: CHAPTER }), player({})]);
 export const AppleKeyboard = keyboard(true);
 export const OtherKeyboard = keyboard(false);
+
+// ---- the app bar ----
+
+const bar = ({ from = narratedBook, chapter = {}, path = OPEN, rendition, transport = {} }: {
+  readonly from?: Book;
+  readonly chapter?: Partial<ChapterState>;
+  readonly path?: string | null;
+  readonly rendition?: string;
+  readonly transport?: Partial<PlaybackTransport>;
+}) =>
+  composeFixtures([
+    catalog(SHORT_CONTENTS, [from]),
+    showing(chapter, path, rendition),
+    page(true),
+    player(transport),
+  ]);
+
+/** A text chapter of a book that is also an audiobook. */
+export const TextWithAudiobook = bar({});
+export const TextOnly = bar({ from: book });
+export const ReadingAloud = bar({ transport: { nowPlaying: loaded, playing: true } });
+export const AudiobookOpen = bar({ rendition: "audio" });
+/** The chapter exists in English only. */
+export const Untranslated = bar({ chapter: { untranslated: { requested: "zh", shown: "en" } } });
+/** The spine did not load, so only the book has a name. */
+export const UnknownChapter = bar({ path: `${SLUG}/lost.md` });
+export const LongBarTitles = bar({
+  from: { ...narratedBook, label: LONG_TITLE.repeat(2).trim() },
+});
+
+// ---- notices ----
+
+const telling = (current: Notice | null) =>
+  valueFixture(Notices, { current: memoryStore(current) });
+export const NoNotice = telling(null);
+export const PositionSynced = telling({ kind: "synced", text: "Continued from 12:34 on another device" });
+export const NoAudiobook = telling({ kind: "noAudiobook" });
+export const LongNotice = telling({ kind: "synced", text: LONG_TITLE.repeat(4).trim() });
+
+// ---- the whole reader, for scenes of the app ----
+
+const screen = ({ path = OPEN, rendition, chapter = { content: CHAPTER }, contents = SHORT_CONTENTS, transport = {}, downloaded = null, current = null }: {
+  readonly path?: string | null;
+  readonly rendition?: string;
+  readonly chapter?: Partial<ChapterState>;
+  readonly contents?: TreeNode[];
+  readonly transport?: Partial<PlaybackTransport>;
+  readonly downloaded?: ReadonlySet<string> | null;
+  readonly current?: Notice | null;
+} = {}) =>
+  composeFixtures([
+    catalog(contents, [narratedBook]),
+    showing(chapter, path, rendition),
+    PlainArticle,
+    Following,
+    page(true, false),
+    DrawnFormulas,
+    OpenableContents(contents),
+    telling(current),
+    valueFixture(ReadingPositions, {
+      loadBook: () => Promise.resolve([]),
+      loadRecent: () => Promise.resolve([]),
+      savedScroll: inert,
+      save: inert,
+      start: () => inert,
+    }),
+    player(transport),
+    NoAudioFiles,
+    reaching(downloaded),
+  ]);
+export const OnShelf = screen({ path: null });
+export const BookOpen = screen();
+export const BookReadAloud = screen({ transport: { nowPlaying: loaded, playing: true } });
+/** The audiobook page, with its transport loaded and paused. */
+export const BookListening = screen({
+  rendition: "audio",
+  transport: { nowPlaying: { ...loaded, rendition: "audio" } },
+});
+/** On the shelf while the book plays on. */
+export const PlayingOnShelf = screen({
+  path: null,
+  transport: { nowPlaying: loaded, playing: true },
+});
+/** The server is away and this chapter was never downloaded. */
+export const BookOffline = screen({ chapter: { error: "offline" }, downloaded: new Set() });
+export const HugeBook = screen({ contents: HUGE_CONTENTS, path: `${SLUG}/part-0/9.md` });

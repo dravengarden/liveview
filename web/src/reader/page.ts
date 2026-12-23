@@ -2,7 +2,7 @@
 // keyboard, coming back from the background, and the native home-screen widget.
 
 import type { Context } from "effect";
-import { memoryStore } from "@/_store/store.domain.ts";
+import { memoryStore, type ReadableStore } from "@/_store/store.domain.ts";
 import { remoteUrl } from "@/apiBase";
 import { onConnectivityChange, readingOffline } from "@/connectivity";
 import { nativeWidgetPublish } from "@/native-audio";
@@ -11,7 +11,10 @@ import { widgetItems } from "./progress.domain.ts";
 import { scrollReaderBottom, statusBarTap } from "./status-bar-scroll.ts";
 import type { ReaderPage as ReaderPageTag } from "./reader.service.ts";
 
-export type ReaderPage = Context.Service.Shape<typeof ReaderPageTag>;
+export type ReaderPage = Context.Service.Shape<typeof ReaderPageTag> & {
+  /** Reads cannot reach the server; notifies on a change only. */
+  readonly offline: ReadableStore<boolean>;
+};
 
 const matches = (query: string): boolean =>
   typeof matchMedia === "function" && matchMedia(query).matches;

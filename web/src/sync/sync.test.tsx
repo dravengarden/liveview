@@ -12,13 +12,13 @@ import { withDocument } from "@/testing/dom.ts";
 import { seededRegistry } from "@/testing/registry.ts";
 import type { DownloadProgress } from "./downloads.domain.ts";
 import { NOTHING_SYNCING, rollUp, type SyncStatus } from "./narration.domain.ts";
+import { downloadedText } from "./downloaded-text.ts";
 import { Downloads, Narration, Reachability } from "./sync.service.ts";
 import {
   narrationStrip,
   nothingToWatch,
   pollNarration,
   readingOffline,
-  storedTextPaths,
 } from "./sync.model.ts";
 import { watching } from "./watching.ts";
 
@@ -117,24 +117,44 @@ test("a watch starts with the first mount, is shared, and stops at once", async 
 test("stored chapters are read once an offline spell lasts, and again in the next", async () => {
   let reads = 0;
   const offline = memoryStore(true);
-  const registry = seededRegistry(Layer.succeed(Reachability, {
+  const reachable = Layer.succeed(Reachability, {
     offline,
     network: memoryStore("none" as const),
-    storedTextPaths: Effect.sync(() => {
-      reads++;
-      return new Set(["book/main/en/1.md"]);
-    }),
-  }));
-  assert.equal(registry.get(readingOffline), true);
-  const blip = registry.mount(storedTextPaths);
-  assert.equal(registry.get(storedTextPaths), null);
-  blip();
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  const spell = registry.mount(storedTextPaths);
-  await new Promise((resolve) => setTimeout(resolve, 1_600));
-  assert.deepEqual([...registry.get(storedTextPaths) ?? []], ["book/main/en/1.md"]);
+    downloadedText: memoryStore(null),
+  });
+  assert.equal(seededRegistry(reachable).get(readingOffline), true);
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const paths = downloadedText(offline, () => {
+    reads++;
+    return Promise.resolve(new Set(["book/main/en/1.md"]));
+  });
+  const stop = paths.subscribe(() => undefined);
+  const second = paths.subscribe(() => undefined);
+  assert.equal(paths.get(), null);
+  offline.set(false); // a blip
+  await wait(5);
+  offline.set(true);
+  await wait(1_400);
+  assert.equal(reads, 0);
+  await wait(200);
+  assert.deepEqual([...paths.get() ?? []], ["book/main/en/1.md"]);
   assert.equal(reads, 1);
-  spell();
+
+  offline.set(false);
+  assert.equal(paths.get(), null);
+  offline.set(true);
+  await wait(1_600);
+  assert.equal(reads, 2);
+  assert.equal(paths.get()?.size, 1);
+
+  // Nothing is measured for nobody.
+  second();
+  stop();
+  assert.equal(paths.get(), null);
+  offline.set(false);
+  offline.set(true);
+  await wait(1_600);
+  assert.equal(reads, 2);
 });
 
 test("a burst of progress commits the sync strip once, and other books never do", () =>
@@ -214,7 +234,7 @@ test("a burst of download progress commits only the gauge, once, and not the pan
     const reachability = Layer.succeed(Reachability, {
       offline: memoryStore(false),
       network: memoryStore("wifi" as const),
-      storedTextPaths: Effect.succeed(null),
+      downloadedText: memoryStore(null),
     });
     const registry = seededRegistry(Layer.mergeAll(downloads, reachability, speaking));
     const { seen, host, act, render, unmount } = await mount(registry, <OfflinePanelConnector />);

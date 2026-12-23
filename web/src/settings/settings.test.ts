@@ -6,6 +6,7 @@ import { memoryStore } from "@/_store/store.domain.ts";
 import { withDocument } from "@/testing/dom.ts";
 import { seededRegistry } from "@/testing/registry.ts";
 import { devicePreferences } from "./device-preferences.ts";
+import { createPageStyle } from "./page-style.ts";
 import {
   DEFAULT_READING_LAYOUT,
   FONT_SCALE_PRESETS,
@@ -18,8 +19,21 @@ import {
   resolveTheme,
   sanitizeReadingLayout,
 } from "./settings.domain.ts";
-import { pauseNarration, readingFont, readingLayout, theme, themeMode } from "./settings.model.ts";
-import { DevicePreferences, NarrationQueue, NarrationQueueFailed } from "./settings.service.ts";
+import {
+  pageStyleSession,
+  pauseNarration,
+  readingFont,
+  readingLayout,
+  theme,
+  themeMode,
+  themeVariant,
+} from "./settings.model.ts";
+import {
+  DevicePreferences,
+  NarrationQueue,
+  NarrationQueueFailed,
+  PageStyle,
+} from "./settings.service.ts";
 
 test("an out-of-range stored layout snaps back to the default, axis by axis", () => {
   assert.deepEqual(sanitizeReadingLayout({ contentMaxWidth: 1000, fontScale: 1.2 }), {
@@ -103,3 +117,39 @@ test("a failed pause is reported with its reason and can be retried", () => {
   registry.set(pauseNarration, true);
   assert.ok(AsyncResult.isSuccess(registry.get(pauseNarration)));
 });
+
+test("the document follows the chosen theme and font, and gets its bar colour back on return", () =>
+  withDocument(async () => {
+    const layer = Layer.merge(
+      Layer.sync(DevicePreferences, devicePreferences),
+      Layer.sync(PageStyle, createPageStyle),
+    );
+    const registry = seededRegistry(layer);
+    const root = document.documentElement;
+    const barColours = () =>
+      [...document.querySelectorAll('meta[name="theme-color"]')].map((m) => m.getAttribute("content"));
+    registry.set(themeVariant, "warm");
+    registry.set(themeMode, "light");
+    const stop = registry.mount(pageStyleSession);
+    assert.equal(root.getAttribute("data-theme"), "sepia");
+    assert.equal(root.getAttribute("data-color-scheme"), "light");
+    assert.equal(root.style.getPropertyValue("--lv-page-bg"), "#f3ecdf");
+    assert.deepEqual(barColours(), ["#f7efe3"]);
+    const font = root.style.getPropertyValue("--lv-reading-font");
+    assert.ok(font);
+
+    registry.set(themeMode, "dark");
+    assert.equal(root.getAttribute("data-theme"), "night");
+    assert.equal(root.style.colorScheme, "dark");
+    const [night] = barColours();
+    assert.notEqual(night, "#f7efe3");
+    registry.set(readingFont, "lora");
+    assert.notEqual(root.style.getPropertyValue("--lv-reading-font"), font);
+
+    // iOS drops the runtime value while the app is in the background.
+    document.querySelector('meta[name="theme-color"]')!.remove();
+    window.dispatchEvent(new Event("pageshow"));
+    assert.deepEqual(barColours(), [night]);
+    stop();
+    registry.dispose(); // While there is a document to stop listening to.
+  }));

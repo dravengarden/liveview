@@ -97,7 +97,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   );
   const nativeSync = await source("native-sync.ts");
   const apm = await source("apm.ts");
-  const preloadDriver = await sources("hooks/useAudioPreloadDriver.ts", "audio/library-sync.ts");
+  const preloadDriver = await source("audio/library-sync.ts");
   const nativeAudio = await readFile(
     new URL(
       "../../app/src-tauri/gen/apple/Sources/liveview-app/NativeAudioController.swift",
@@ -116,7 +116,12 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     new URL("../../app/src-tauri/src/host.rs", ROOT),
     "utf8",
   );
-  const shell = await source("App.tsx");
+  const shell = await sources(
+    "app/frame.view.tsx",
+    "app/frame.connector.tsx",
+    "app/reader-stage.connector.tsx",
+    "App.tsx",
+  );
   const markdownViewer = await sources(
     "reader/MarkdownArticle.view.tsx",
     "reader/article-host.ts",
@@ -126,7 +131,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   const viteConfig = await source("../vite.config.ts");
   const mobileStyles = await source("styles/index.css");
   const markdownStyles = await source("styles/markdown.css");
-  const themeHook = await sources("hooks/useTheme.ts", "settings/reader-theme.ts");
+  const themeHook = await sources("settings/page-style.ts", "settings/reader-theme.ts");
 
   assertPresent(
     themeHook,
@@ -361,8 +366,13 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   );
   assertPresent(
     shell,
-    /<SyncIndicator bookSlug=\{activeSlug\} \/>[\s\S]{0,240}<\/NavShell>/,
+    /\{slots\.syncStatus\(slug\)\}[\s\S]{0,240}<\/NavShell>/,
     "the reader's sync strip must live inside the translated reader surface so it slides with the drawer gesture",
+  );
+  assertPresent(
+    shell,
+    /syncStatus: \(bookSlug\) => <SyncStatusConnector bookSlug=\{bookSlug\} \/>/,
+    "the reader's sync strip must fill the slot inside the translated reader surface",
   );
   assertAbsent(
     navShell.match(/data-spatial-drawer[\s\S]{0,700}/)?.[0] ?? "",
@@ -556,8 +566,13 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   );
   assertPresent(
     shell,
-    /spatialAccessory=\{currentPath[\s\S]{0,260}<SpatialPlaybackPreview[\s\S]{0,100}onStartCurrent=\{handleReadAloud\}/,
+    /onStartCurrent = useAtomValue\(readAloud\)[\s\S]*spatialAccessory=\{path[\s\S]{0,260}slots\.spatialPlayback\(\{ onStartCurrent \}\)/,
     "the reader must provide playback in the drawer even before a session is loaded",
+  );
+  assertPresent(
+    shell,
+    /spatialPlayback: \(entry\) => <SpatialPlaybackPreviewConnector \{\.\.\.entry\} \/>/,
+    "the drawer's playback entry must fill the slot of the reader's screen",
   );
   assertPresent(
     spatialPlayback,
@@ -801,12 +816,17 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
   }
   assertPresent(
     shell,
-    /display: activeSlug === null \? "flex" : "none"/,
+    /shown = useAtomValue\(openSlug\) === null[\s\S]*<ShelfLayerView shown=\{shown\}>/,
+    "the mounted bookshelf must leave layout and paint while a reader is open",
+  );
+  assertPresent(
+    shell,
+    /display: shown \? "flex" : "none"/,
     "the mounted bookshelf must leave layout and paint while a reader is open",
   );
   assertAbsent(
     shell,
-    /opacity: activeSlug === null \? 1 : 0/,
+    /opacity: shown \? 1 : 0/,
     "the hidden bookshelf must not retain thousands of painted nodes behind the reader",
   );
   assertAbsent(
@@ -902,7 +922,7 @@ test("scrolling shelf surfaces avoid live backdrop filters", async () => {
     "TS persists the audio worklist before dispatch to the payload store",
   );
   assertAbsent(
-    await sources("hooks/useBookAudioPreload.ts", "audio/book-preload.ts"),
+    await source("audio/book-preload.ts"),
     /setInterval/,
     "book preloading wakes on completion, retry deadlines and lifecycle events",
   );

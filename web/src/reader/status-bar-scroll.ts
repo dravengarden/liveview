@@ -4,7 +4,7 @@
 // Tap the BOTTOM nav bar's title to jump the reader to the BOTTOM (the bar sits
 // at the bottom, so down-to-the-end is the spatially natural direction; the
 // scroll-to-top FAB owns the other direction). The reader's scroll container is
-// the one tagged `data-lv-scroller="reader"` (MarkdownArticle / AudiobookPlayer);
+// the one tagged `data-lv-scroller="reader"` (MarkdownArticle.view.tsx / audiobook-player.view.tsx);
 // query it lazily so a chapter remount (which swaps the node) never leaves a
 // stale ref.
 export function scrollReaderBottom(): void {

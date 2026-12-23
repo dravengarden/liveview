@@ -129,7 +129,7 @@ export interface ContentsRowProps extends RowContext {
 }
 
 /** One chapter or folder, with everything under an open folder. */
-export const ContentsRow = memo(function ContentsRow({
+const ContentsRow = memo(function ContentsRow({
   node,
   level,
   bookMode,

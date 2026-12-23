@@ -28,7 +28,6 @@ test("a tap in a Connector reaches the audio element's play() in the same task",
     const { act } = await import("react");
     const { createRoot } = await import("react-dom/client");
     const { AudioPlayerProvider } = await import("@/audio/player");
-    const { PlaybackEngineBridge } = await import("./engine-bridge.ts");
 
     let played = 0;
     HTMLMediaElement.prototype.play = async function play() {
@@ -49,7 +48,6 @@ test("a tap in a Connector reaches the audio element's play() in the same task",
       root.render(
         <RegistryContext.Provider value={registry}>
           <AudioPlayerProvider>
-            <PlaybackEngineBridge />
             <PlayConnector />
           </AudioPlayerProvider>
         </RegistryContext.Provider>,
@@ -71,7 +69,6 @@ test("play, resume and a sentence tap reach play() in the tap; a new source play
     const { act } = await import("react");
     const { createRoot } = await import("react-dom/client");
     const { AudioPlayerProvider } = await import("@/audio/player");
-    const { PlaybackEngineBridge } = await import("./engine-bridge.ts");
     const { AudiobookPlayerConnector, PlaybackSheetConnector } = await import("./transport.connector.tsx");
 
     const media: string[] = [];
@@ -117,7 +114,6 @@ test("play, resume and a sentence tap reach play() in the tap; a new source play
       root.render(
         <RegistryContext.Provider value={registry}>
           <AudioPlayerProvider>
-            <PlaybackEngineBridge />
             <AudiobookPlayerConnector contentMaxWidth={16} lineHeight={1.8} />
             <PlaybackSheetConnector />
           </AudioPlayerProvider>

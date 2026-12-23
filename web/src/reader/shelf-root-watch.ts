@@ -11,7 +11,7 @@ import { isLiveSocketConnected, onLiveSocketReconnect, pollTickDue } from "@/liv
 // APPLIED, not the server's first answer: a deploy that landed while the app
 // was closed must still refresh the replica manifest (chapters are served
 // store-first by hash) and the shelf. Runs on every platform. The PRIMARY live
-// path is the server's WS `TreeUpdate` broadcast (App's handleTreeUpdate).
+// path is the server's WS `TreeUpdate` broadcast (`liveReading` in reader.model.ts).
 export function watchShelfRoot(refreshShelf: () => Promise<void>): () => void {
   // Fallback baseline when the replica has no applied root (disabled/empty).
   let lastRoot: string | null = null;

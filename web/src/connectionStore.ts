@@ -1,9 +1,9 @@
 // LiveView's connection / version banner policy: the singleton (probing
 // "/api/version") that the socket and service-worker code reports into.
 //
-// The live-reload WebSocket (web/src/hooks/useWebSocket.ts) drives the reconnect
+// The live-reload WebSocket (web/src/sync/live-updates.ts) drives the reconnect
 // side; the version side is probed after each reconnect and on foreground
-// (web/src/hooks/useAutoUpdate.ts). The banner itself is rendered through the
+// (web/src/sync/reader-build.ts). The banner itself is rendered through the
 // Connection service (app/connection.live.ts).
 
 import { createConnectionStore } from "./app/connection-store.ts";
@@ -26,8 +26,7 @@ export const connectionStore = createConnectionStore({
   outageNoticeMs: 5_000,
 });
 
-// Bound re-exports — same named bindings the rest of liveview imports today, so
-// useWebSocket / useAutoUpdate are untouched.
+// Bound exports for the socket and the version probe.
 export const connectionReady = (): void => {
   setPwaBackendConnected(true);
   connectionStore.connectionReady();

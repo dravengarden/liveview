@@ -1,23 +1,21 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
-import { audioCacheAvailable, audioPreloader, useAudioCache } from "@/audio/cache";
-import { contentsPreference } from "@/audio/contents";
-import { contentsAudio } from "@/audio/contents.domain";
 import { i18n } from "@/i18n/i18n.model.ts";
-import { playbackTransport } from "@/playback/playback.model.ts";
-import type { TreeNode } from "@/types/content.domain";
+import { audioCache, playbackTransport, retryAudioDownloads } from "@/playback/playback.model.ts";
 import { allExpanded, bookAudioCache, clockText, contentsNodes, deployStamps } from "./contents.domain.ts";
 import { mountContents } from "./contents.model.ts";
 import { ContentsHeader } from "./ContentsHeader.view.tsx";
 import { ContentsTree } from "./ContentsTree.view.tsx";
 import {
-  nowPlaying,
+  chapterAudio,
+  contentsTree,
+  loadedHere,
   openBook,
   openLangs,
-  openSlug,
   playingPath,
   readerLocation,
   readerNavigation,
+  unavailableChapters,
 } from "./reader.model.ts";
 import { useAudioTime } from "./useAudioTime.ts";
 
@@ -38,49 +36,34 @@ function RowClock({ visible }: { readonly visible: boolean }): ReactNode {
 }
 
 export interface ContentsConnectorProps {
-  /** The open book's contents, with its audio as synthesis progresses. */
-  readonly tree: TreeNode[];
   /** The pane is on screen (the drawer keeps it mounted while closed). */
   readonly visible: boolean;
   /** The pane stays on screen, unlike the temporary drawer. */
   readonly persistent: boolean;
-  /** Offline: whether a chapter is not downloaded. */
-  readonly unavailable: ((path: string) => boolean) | undefined;
   /** A chapter was picked. */
   readonly onSelected: () => void;
 }
 
 /** The contents of the open book. */
 export function ContentsConnector(
-  { tree, visible, persistent, unavailable, onSelected }: ContentsConnectorProps,
+  { visible, persistent, onSelected }: ContentsConnectorProps,
 ): ReactNode {
   const { t, lang: uiLang } = useAtomValue(i18n);
-  const { path, lang, rendition } = useAtomValue(readerLocation);
+  const { path, lang } = useAtomValue(readerLocation);
   const { openChapter, switchLang } = useAtomValue(readerNavigation);
-  const slug = useAtomValue(openSlug);
   const book = useAtomValue(openBook);
   const langs = useAtomValue(openLangs);
   const playing = useAtomValue(playingPath);
-  const loaded = useAtomValue(nowPlaying);
+  const tree = useAtomValue(contentsTree);
+  const audio = useAtomValue(chapterAudio);
+  const unavailable = useAtomValue(unavailableChapters);
+  const loadedPath = useAtomValue(loadedHere)?.chapterPath ?? null;
+  const cache = useAtomValue(audioCache);
+  const retryAudio = useAtomSet(retryAudioDownloads);
   const [atoms] = useState(mountContents);
   const pane = useAtomValue(atoms.pane);
   const expanded = useAtomValue(atoms.expanded);
 
-  // The engine's own voice and chapter lead the audio lines only for the edition
-  // that is loaded in it.
-  const matching = loaded !== null && loaded.bookSlug === slug &&
-      loaded.rendition === rendition && loaded.lang === lang
-    ? loaded
-    : null;
-  const loadedPath = matching?.chapterPath ?? null;
-  const voice = matching?.voice;
-  const preference = contentsPreference(slug ?? undefined, rendition, lang);
-  const audio = useMemo(
-    () => contentsAudio(tree, lang, preference, voice, loadedPath ?? undefined),
-    [tree, lang, preference, voice, loadedPath],
-  );
-  const cacheStates = useAudioCache();
-  const cache = audioCacheAvailable() ? cacheStates : null;
   const nodes = useMemo(
     () => contentsNodes(tree, { t, lang, unavailable, audio, loadedPath, cache }),
     [tree, t, lang, unavailable, audio, loadedPath, cache],
@@ -135,10 +118,7 @@ export function ContentsConnector(
             summary: t("audioCache.book", { done: downloads.done, total: downloads.total }),
             failed: downloads.failed,
           }}
-          onRetryAudio={() => {
-            audioPreloader.retry();
-            void audioPreloader.tick();
-          }}
+          onRetryAudio={() => retryAudio()}
         />
       }
     />

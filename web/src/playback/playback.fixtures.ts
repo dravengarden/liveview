@@ -141,12 +141,14 @@ export const Covers = valueFixture(Artwork, {
   recoverCardBackdrop: () => false,
 });
 
-export const Noon = valueFixture(WaitingClock, { now: memoryStore(NOON) });
+const Noon = valueFixture(WaitingClock, { now: memoryStore(NOON) });
 
 export const Offline = valueFixture(OfflineAudio, {
+  available: false,
   cacheStates: memoryStore(new Map()),
   contents: () => Stream.empty,
   voicePreference: () => memoryStore(null),
+  retryFailed: Effect.void,
   preload: () => Effect.never,
   syncLibrary: Effect.never,
 });
@@ -177,7 +179,7 @@ const Policies = valueFixture(SpeechPolicies, {
 const Online = valueFixture(Reachability, {
   offline: memoryStore(false),
   network: memoryStore<NetworkClass>("wifi"),
-  storedTextPaths: Effect.succeed(null),
+  downloadedText: memoryStore(null),
 });
 /** What every playback surface reads besides the engine. */
 export const Around = mergeFixtures(mergeFixtures(Covers, Noon), Online);

@@ -6,9 +6,11 @@ import { memoryStore } from "@/_store/store.domain.ts";
 import { loadContentsTree } from "@/audio/contents";
 import { contentFetch, ensureAutoSync, nativeRefreshManifest } from "@/native-sync";
 import { prefetchTrees } from "@/prefetch";
+import { watching } from "@/sync/watching.ts";
 import type { Book, ProgressEntry, TreeNode } from "@/types/content.domain";
 import { keepIfSame, sameProgress, spineKey } from "./catalog.domain.ts";
 import type { ReadingProgress } from "./progress.ts";
+import { watchShelfRoot } from "./shelf-root-watch.ts";
 import type { ReaderCatalog as ReaderCatalogTag } from "./reader.service.ts";
 
 export type ReaderCatalog = Context.Service.Shape<typeof ReaderCatalogTag>;
@@ -128,5 +130,6 @@ export function createReaderCatalog(progress: Pick<ReadingProgress, "loadRecent"
       // appears WITHOUT restarting the app.
       void refresh();
     },
+    watchDeploys: watching(() => watchShelfRoot(refresh)),
   };
 }

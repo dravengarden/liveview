@@ -7,12 +7,11 @@ import { useAtom, useAtomMount, useAtomSet, useAtomValue } from "@effect/atom-re
 import { Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactNode, useState } from "react";
-import { useStore } from "@/_store/mod.ts";
-import { sleepDefault } from "@/audio/sleep-default.ts";
 import { SLEEP_MINUTES } from "@/audio/sleep-timer.domain";
 import { FONT_PRESETS, getFontPreset } from "@/fonts.ts";
 import { UI_LOCALES } from "@/i18n/i18n.domain.ts";
 import { i18n } from "@/i18n/i18n.model.ts";
+import { sleepDefaultMinutes } from "@/playback/playback.model.ts";
 import { SettingsSheet, useSettingsSurfaceOpen } from "@/shell/settings-sheet.tsx";
 import {
   CAP_PRESETS_GB,
@@ -114,10 +113,6 @@ export function SettingsConnector(): ReactNode {
   );
 }
 
-/** The name and the props `App.tsx` still uses. Every value it passes comes from
- *  the same atoms, so they are ignored; delete this with those props. */
-export const SettingsButton: (legacyProps: Record<string, unknown>) => ReactNode = SettingsConnector;
-
 function ThemePickerConnector(): ReactNode {
   const { t } = useAtomValue(i18n);
   const [variant, setVariant] = useAtom(themeVariant);
@@ -187,11 +182,9 @@ function ReadingLayoutConnector(): ReactNode {
   );
 }
 
-/** The default sleep timer is playback state without a Model yet, so this reads
- *  its store directly. */
 function SleepDefaultConnector(): ReactNode {
   const { t } = useAtomValue(i18n);
-  const minutes = useStore(sleepDefault.store);
+  const [minutes, setMinutes] = useAtom(sleepDefaultMinutes);
   return (
     <SelectSettingView
       label={t("settings.sleepDefault")}
@@ -204,7 +197,7 @@ function SleepDefaultConnector(): ReactNode {
           label: t("settings.sleepMinutes", { minutes: value }),
         })),
       ]}
-      onChange={sleepDefault.set}
+      onChange={setMinutes}
       testId="sleep-default"
     />
   );

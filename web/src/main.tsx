@@ -10,7 +10,6 @@ import { AudioPlayerProvider } from "./audio/player";
 import { ShellLabelsConnector } from "./i18n/i18n.connector.tsx";
 import { I18nLive } from "./i18n/i18n.live.ts";
 import { LibraryLive } from "./library/library.live.ts";
-import { PlaybackEngineBridge } from "./playback/engine-bridge.ts";
 import { PlaybackLive } from "./playback/playback.live.ts";
 import { ReaderLive } from "./reader/reader.live.ts";
 import { SettingsLive } from "./settings/settings.live.ts";
@@ -104,15 +103,15 @@ if (!rootElement) {
 const registry = AtomRegistry.make({ scheduleTask, defaultIdleTTL: 400 });
 application.seedLive(
   registry,
-  Layer.mergeAll(
+  // The shelf is derived from other features' services.
+  LibraryLive.pipe(Layer.provideMerge(Layer.mergeAll(
     ConnectionLive,
     I18nLive,
-    LibraryLive,
     PlaybackLive,
     ReaderLive,
     SettingsLive,
     SyncLive,
-  ),
+  ))),
 );
 
 createRoot(rootElement).render(
@@ -120,7 +119,6 @@ createRoot(rootElement).render(
     <RegistryContext.Provider value={registry}>
       <ShellLabelsConnector>
         <AudioPlayerProvider>
-          <PlaybackEngineBridge />
           <App />
         </AudioPlayerProvider>
       </ShellLabelsConnector>

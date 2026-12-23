@@ -74,7 +74,7 @@ const DEFAULT_RECONNECTED_DISMISS_MS = 4000;
 
 // The update overlay's reload action (fired when its countdown elapses): clear
 // every cache (so a service worker can't re-serve the old bundle) then hard-reload
-// into the new build. Ported from liveview's useAutoUpdate hardRefresh. Captures
+// into the new build. Captures
 // no per-instance state, so it lives at module scope (shared across instances).
 async function applyUpdate(): Promise<void> {
   try {

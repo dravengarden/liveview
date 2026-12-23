@@ -149,7 +149,7 @@ function numColumn(rows: readonly Row[], col: string): number[] {
 // a reactive overlay (a threshold line/band with `ifOverflow="extendDomain"`)
 // still pushes the axis outward to stay visible. Used for line & scatter (bar
 // keeps a zero baseline — a bar's length must be read from zero).
-export function fitDomain(values: readonly number[]): AxisDomain {
+function fitDomain(values: readonly number[]): AxisDomain {
   const extent = numericExtent(values);
   if (extent === null) return ["auto", "auto"];
   const [lo, hi] = extent;
@@ -224,7 +224,7 @@ export function histogram(
 
 /** Cumulate order-book sizes outward from the mid: asks sum up from the lowest
  *  price, bids sum down from the highest — the classic depth "valley". */
-export function depthData(rows: readonly Row[], priceCol: string, bidCol: string, askCol: string): Row[] {
+function depthData(rows: readonly Row[], priceCol: string, bidCol: string, askCol: string): Row[] {
   // A non-numeric price sorts last (a NaN comparator result would make the
   // sort order engine-defined).
   const price = (r: Row): number => {

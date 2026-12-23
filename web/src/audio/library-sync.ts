@@ -18,7 +18,7 @@ import {
   persistPolicy,
 } from "@/replica/mod.ts";
 
-// Mirror of OfflineSection's storage budget key (the Settings → Downloads
+// Mirror of the storage budget's key (`CAP_GB_KEY`; the Settings → Downloads
 // "Max storage" select writes it). Read live each tick so a change takes effect
 // without a relaunch.
 const MAX_KEY = "lv.offline.maxGB";

@@ -181,7 +181,7 @@ export async function nativeAudioIndex(): Promise<NativeAudioResource[]> {
  *  learns about resources ADDED to the corpus since its last cold launch (e.g. the
  *  audio-rendition `spoken` transcripts), so `total` never grows, the cached<total
  *  sync never fires, and those chapters stay blank offline. After this returns the
- *  sync pump (useAudioPreloadDriver) downloads whatever's newly listed. No-op
+ *  sync pump (audio/library-sync.ts) downloads whatever's newly listed. No-op
  *  off-shell; never throws. */
 export async function nativeRefreshManifest(): Promise<string> {
   return refreshReplicaManifest();

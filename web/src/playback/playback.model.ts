@@ -1,16 +1,14 @@
-import { persistent, tracked, trackedStream } from "@construct/runtime";
-import { Effect, Stream } from "effect";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { persistent, tracked } from "@construct/runtime";
+import { Effect } from "effect";
+import { Atom } from "effect/reactivity";
 import { AppRuntime } from "@/app-runtime.ts";
-import { serviceAtom, storeAtom } from "@/app/store-atom.ts";
-import type { BookAudioPlan } from "@/audio/book-plan.domain.ts";
-import type { TreeNode } from "@/types/content.domain.ts";
+import { serviceAtom, storeAtom, writableStoreAtom } from "@/app/store-atom.ts";
 import {
   CLOSED_SHEET,
   openedSheet,
   type PlaybackSheetState,
 } from "./playback-sheet.domain.ts";
-import { Artwork, OfflineAudio, Playback, WaitingClock } from "./playback.service.ts";
+import { Artwork, OfflineAudio, Playback, SleepDefault, WaitingClock } from "./playback.service.ts";
 
 /** Loaded chapter, queue, play state, rate, sleep timer and voices. */
 export const playbackTransport = storeAtom(
@@ -67,48 +65,25 @@ export const openPlaybackSheet = Atom.writable(
   (ctx, _: void) => ctx.set(playbackSheet, openedSheet(ctx.get(playbackSheet))),
 );
 
-/** Cache state of the open book's audio files, by content hash. */
-export const audioCacheStates = storeAtom(
+/** The sleep timer of each new listening session, in minutes; 0 is off. */
+export const sleepDefaultMinutes = writableStoreAtom(
+  "default sleep timer",
+  Effect.map(SleepDefault, (s) => s.minutes),
+);
+
+const keepsAudio = serviceAtom("audio cache", Effect.map(OfflineAudio, (s) => s.available));
+const cacheStates = storeAtom(
   "audio cache states",
   Effect.map(OfflineAudio, (s) => s.cacheStates),
+);
+/** Cache state of the open book's audio files, by content hash; null on a device
+ *  that cannot keep audio. */
+export const audioCache = Atom.make((get) => get(keepsAudio) ? get(cacheStates) : null);
+export const retryAudioDownloads = AppRuntime.fn((_: void) =>
+  tracked("retry audio downloads", Effect.flatMap(OfflineAudio, (s) => s.retryFailed))
 );
 
 /** Mounted once by the app: keeps the offline audio library in sync. */
 export const libraryAudioSync = persistent(AppRuntime.atom(
   tracked("sync offline audio library", Effect.flatMap(OfflineAudio, (s) => s.syncLibrary), true),
 ));
-
-/** Mounted while a book is open. Keyed by the serialized plan, so a refresh that
- *  changes no selected file leaves the running preload alone. */
-export const bookPreload = Atom.family((plan: string) =>
-  persistent(AppRuntime.atom(
-    tracked(
-      "preload book audio",
-      Effect.flatMap(OfflineAudio, (s) => s.preload(JSON.parse(plan) as BookAudioPlan)),
-      true,
-    ),
-  ))
-);
-
-/** A book's contents, refreshed while it is read. Starts as `initial`. */
-export function bookContents(
-  initial: TreeNode[],
-  book: string | null,
-  rendition: string,
-): Atom.Atom<TreeNode[]> {
-  if (!book) return Atom.make(() => initial);
-  const refreshed = persistent(AppRuntime.atom(
-    trackedStream(
-      "refresh book contents",
-      Stream.unwrap(Effect.map(OfflineAudio, (s) => s.contents(initial, book, rendition))),
-      true,
-    ),
-  ));
-  return Atom.make((get) => AsyncResult.getOrElse(get(refreshed), () => initial));
-}
-
-export const voicePreference = (book: string | null, rendition: string, lang: string) =>
-  storeAtom(
-    "voice preference",
-    Effect.map(OfflineAudio, (s) => s.voicePreference(book ?? undefined, rendition, lang)),
-  );

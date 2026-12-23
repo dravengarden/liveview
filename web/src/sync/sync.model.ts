@@ -1,11 +1,11 @@
 import { tracked } from "@construct/runtime";
 import { Effect } from "effect";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { Atom } from "effect/reactivity";
 import { AppRuntime } from "@/app-runtime.ts";
 import { serviceAtom, storeAtom } from "@/app/store-atom.ts";
 import { derivedAtom } from "./derived-atom.ts";
 import { syncStrip, unfinishedBooks } from "./narration.domain.ts";
-import { LiveUpdates, Narration, Reachability, ReaderBuild, SyncQueue } from "./sync.service.ts";
+import { Narration, Reachability, ReaderBuild } from "./sync.service.ts";
 import { whileMounted } from "./while-mounted.ts";
 
 /** Mount this in place of a watch that is not needed right now. */
@@ -42,38 +42,19 @@ export const networkClass = storeAtom(
   Effect.map(Reachability, (s) => s.network),
 );
 
-const readStoredTextPaths = Atom.setIdleTTL(
-  AppRuntime.atom(
-    tracked(
-      "stored chapters",
-      // A single failed request also reads as unreachable until the next
-      // answer; only a spell that lasts dims the library, so a blip never
-      // flickers it.
-      Effect.delay(Effect.flatMap(Reachability, (s) => s.storedTextPaths), "1500 millis"),
-    ),
-  ),
-  0,
-);
-/** The replica paths of downloaded text chapters. Mount it only while offline:
- *  nothing new arrives then, so one read per offline spell is enough. `null`
- *  also means "cannot tell", which callers treat as available. */
-export const storedTextPaths = Atom.setIdleTTL(
-  Atom.make((get) => {
-    const paths = get(readStoredTextPaths);
-    return AsyncResult.isSuccess(paths) ? paths.value : null;
-  }),
-  0,
-);
-
-export const liveUpdates = serviceAtom("live updates", LiveUpdates);
-
 export const readerBuildId = serviceAtom("reader build", Effect.map(ReaderBuild, (s) => s.id));
+// An installed iOS home-screen PWA does NOT re-navigate when reopened from the
+// app switcher: it resumes the frozen in-memory page and keeps running the
+// bundle it cold-started with (the service worker also caches hashed assets), so
+// fixes ship but the installed app stays stale until a manual reload.
+//
+// So each time the app regains the foreground, probe /version; a changed build id
+// raises the "new version" banner (app/connection.*). The live socket probes the
+// same way on reconnect, so a deploy that restarts the server is caught both
+// ways. The page is never yanked out from under the reader or listener: the
+// banner waits for a tap.
 export const watchForUpdates = whileMounted(
   "watch for reader updates",
   Effect.map(ReaderBuild, (s) => s.watchForUpdates),
 );
 
-export const waitingWrites = storeAtom("waiting writes", Effect.map(SyncQueue, (s) => s.waiting));
-export const deliverWrites = AppRuntime.fn((_: void) =>
-  tracked("deliver writes", Effect.flatMap(SyncQueue, (s) => s.flush))
-);

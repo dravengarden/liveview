@@ -15,6 +15,3 @@ export const voicePreference = createSignal();
 
 /** The audio preloader wants its driver to run a tick soon. */
 export const audioCacheWake = createSignal();
-
-/** A surface asked for the shared playback-control sheet to open. */
-export const playbackControls = createSignal();

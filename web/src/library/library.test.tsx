@@ -9,8 +9,10 @@ import { memoryStore } from "@/_store/store.domain.ts";
 import { English } from "@/i18n/i18n.fixtures.ts";
 import { I18n } from "@/i18n/i18n.service.ts";
 import type { UserLibrary } from "@/libraryOrganization.domain.ts";
+import { NOTHING_SYNCING, rollUp } from "@/sync/narration.domain.ts";
 import { withDocument } from "@/testing/dom.ts";
 import { seededRegistry } from "@/testing/registry.ts";
+import type { Book, BookProgress, ProgressEntry, TreeNode } from "@/types/content.domain.ts";
 import { AT_ROOT } from "./browse.domain.ts";
 // Loaded here, before any document exists, so that the style engine does not
 // keep the document of the first test that mounts something.
@@ -32,11 +34,37 @@ import {
   ShelfPreferences,
   UserOrganization,
 } from "./library.service.ts";
-import { createShelfPort } from "./shelf-port.ts";
+import { shelfData } from "./shelf-data.ts";
 import type { ShelfGroup, ShelfSort } from "./shelf.domain.ts";
 import { shelfPreferences } from "./shelf-preferences.ts";
 
 type Registry = ReturnType<typeof seededRegistry>;
+
+interface ShelfState {
+  readonly books: Book[];
+  readonly progress: Record<string, BookProgress>;
+  readonly generating: ReadonlySet<string>;
+  readonly unavailableOffline: ReadonlySet<string> | undefined;
+}
+
+/** A shelf whose data a test replaces as a whole. */
+function shelfStores() {
+  const stores = {
+    books: memoryStore<Book[]>([]),
+    progress: memoryStore<Record<string, BookProgress>>({}),
+    generating: memoryStore<ReadonlySet<string>>(new Set()),
+    unavailableOffline: memoryStore<ReadonlySet<string> | undefined>(undefined),
+  };
+  return {
+    ...stores,
+    publish: (next: ShelfState): void => {
+      stores.books.set(next.books);
+      stores.progress.set(next.progress);
+      stores.generating.set(next.generating);
+      stores.unavailableOffline.set(next.unavailableOffline);
+    },
+  };
+}
 
 const IDLE = { generating: new Set<string>(), unavailableOffline: undefined };
 
@@ -70,10 +98,10 @@ const catalog = (n: number, extra: object = {}) =>
   Array.from({ length: n }, (_, i) =>
     title(`t${i}`, `Title ${i}`, { author: "Author", ...extra }, ["audio"]));
 
-/** The shelf over a real port, and how many cards rendered since last asked. */
+/** The shelf over replaceable data, and how many cards rendered since last asked. */
 async function mountShelf(run: (shelf: {
   readonly registry: Registry;
-  readonly port: ReturnType<typeof createShelfPort>;
+  readonly port: ReturnType<typeof shelfStores>;
   readonly host: HTMLElement;
   readonly act: typeof import("react").act;
   readonly flushSync: typeof import("react-dom").flushSync;
@@ -96,7 +124,7 @@ async function mountShelf(run: (shelf: {
     window.requestAnimationFrame = (run) => window.setTimeout(() => run(0), 0) as unknown as number;
     window.cancelAnimationFrame = (id) => window.clearTimeout(id);
 
-    const port = createShelfPort();
+    const port = shelfStores();
     const { lookups, layer } = countedEnglish();
     const registry = seededRegistry(Layer.mergeAll(
       layer,
@@ -248,7 +276,7 @@ test("each folder keeps its own scroll position", () =>
   }));
 
 test("a refreshed catalog drops a selected folder and tag it no longer has, for good", () => {
-  const port = createShelfPort();
+  const port = shelfStores();
   const library = memoryStore<UserLibrary | null>(null);
   const registry = seededRegistry(Layer.mergeAll(
     English,
@@ -329,4 +357,58 @@ test("shelf preferences keep their stored formats and recover from corrupt value
 test("the shelf atoms follow the port they are served from", () => {
   const registry = seededRegistry(libraryFixture({ books: [title("a", "A")] }));
   assert.equal(registry.get(books).length, 1);
+});
+
+test("the shelf's data keeps its reference until something it is made from changes", () => {
+  const book = title("a", "A");
+  const chapter = (name: string): TreeNode => ({
+    name,
+    path: `a/${name}.md`,
+    is_dir: false,
+    children: [],
+  });
+  const sources = {
+    books: memoryStore<Book[]>([book]),
+    recent: memoryStore<readonly ProgressEntry[]>([]),
+    textForest: memoryStore<TreeNode[]>([
+      { name: "A", path: "a", is_dir: true, children: [chapter("1"), chapter("2")] },
+    ]),
+    audioForest: memoryStore<TreeNode[]>([]),
+    language: memoryStore<"en" | "zh">("en"),
+    narration: memoryStore(NOTHING_SYNCING),
+    downloadedText: memoryStore<ReadonlySet<string> | null>(null),
+  };
+  const shelf = shelfData(sources);
+  const seen: string[] = [];
+  const stops = (["progress", "generating", "unavailableOffline"] as const).map((name) =>
+    shelf[name].subscribe(() => seen.push(name))
+  );
+  assert.deepEqual(shelf.progress.get(), {});
+  assert.equal(shelf.unavailableOffline.get(), undefined);
+
+  sources.recent.set([{ path: "a/1.md", scroll: 1, updated_at: 1 } as ProgressEntry]);
+  const progress = shelf.progress.get();
+  assert.equal(progress["a"]?.text?.chapterLabel, "1");
+  assert.equal(shelf.progress.get(), progress);
+  assert.deepEqual(seen.splice(0), ["progress"]);
+
+  sources.narration.set({
+    ...NOTHING_SYNCING,
+    ...rollUp([
+      { book_slug: "a", done: 1, total: 2, pending: 1, failed: 0 },
+      { book_slug: "b", done: 2, total: 2, pending: 0, failed: 0 },
+    ]),
+  });
+  assert.deepEqual([...shelf.generating.get()], ["a"]);
+  assert.equal(shelf.progress.get(), progress);
+  assert.deepEqual(seen.splice(0), ["generating"]);
+
+  sources.downloadedText.set(new Set());
+  assert.deepEqual([...shelf.unavailableOffline.get() ?? []], ["a"]);
+  assert.deepEqual(seen.splice(0), ["unavailableOffline"]);
+
+  for (const stop of stops) stop();
+  sources.downloadedText.set(null);
+  assert.deepEqual(seen, []);
+  assert.equal(shelf.unavailableOffline.get(), undefined, "a value read later is current");
 });

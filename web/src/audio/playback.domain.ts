@@ -24,11 +24,10 @@ export interface NowPlaying {
   marksHash?: string | undefined;
 }
 
-/** Read-along state of the playing chapter. Split OUT of `AudioPlayer` because
- *  `currentIdx` advances at every spoken sentence: folding it into the main
- *  context re-rendered the whole app shell (every `useAudioPlayer()` consumer)
- *  several times per minute. Only the read-along surfaces read it, through
- *  `useAudioReadAlong()`. */
+/** Read-along state of the playing chapter. Kept apart from the transport because
+ *  `currentIdx` advances at every spoken sentence: as one value, it re-rendered
+ *  every reader of the transport several times per minute. Only the read-along
+ *  surfaces read it, through `playbackReadAlong`. */
 export interface AudioReadAlong {
   /** Read-along sentences of the playing chapter, in spoken order. */
   sentences: string[];
@@ -38,11 +37,10 @@ export interface AudioReadAlong {
   currentIdx: number;
 }
 
-/** The fast-ticking playback clock, deliberately split OUT of `AudioPlayer` into
- *  its own context. `currentTime` updates ~4×/s during playback; folding it into
- *  the main context made the WHOLE app tree (every `useAudioPlayer()` consumer)
- *  re-render on every tick, which showed up as a hitch on play-start and steady
- *  jank while playing. Only the scrubbers, the mini progress dots and the
+/** The fast-ticking playback clock, deliberately apart from the transport.
+ *  `currentTime` updates ~4×/s during playback; as one value with the transport
+ *  it re-rendered every reader of that on every tick, which showed up as a hitch
+ *  on play-start and steady jank while playing. Only the scrubbers, the mini progress dots and the
  *  read-along wipe need it — they read it via `useAudioTime()`. */
 export interface AudioTime {
   currentTime: number;

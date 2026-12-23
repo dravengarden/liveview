@@ -9,6 +9,7 @@ import type {
   ProgressEntry,
   TreeNode,
 } from "@/types/content.domain";
+import type { Watch } from "@/sync/watching.ts";
 import type { ArticleInput, Embed, Figure } from "./article.domain.ts";
 import type { ChapterState } from "./chapter.domain.ts";
 import type { PaneInput } from "./contents.domain.ts";
@@ -47,6 +48,8 @@ export class ReaderCatalog extends Context.Service<ReaderCatalog, {
   readonly refreshRecent: () => Promise<void>;
   /** The server broadcast a new text forest; `openSlug` is the open book. */
   readonly applyTree: (forest: TreeNode[], openSlug: string | null) => void;
+  /** Refresh whenever the server's content turns out to be newer. */
+  readonly watchDeploys: Watch;
 }>()("liveview/ReaderCatalog") {}
 
 /** Where the reader is, the chapter it shows, and every way to move. */
@@ -136,8 +139,6 @@ export class ReaderPage extends Context.Service<ReaderPage, {
   readonly listenKeys: (handle: (press: KeyPress) => boolean) => () => void;
   /** Counts returns to the foreground; charts redraw on each. */
   readonly resumes: ReadableStore<number>;
-  /** Reads cannot reach the server. */
-  readonly offline: ReadableStore<boolean>;
   /** Attach to the strip over the iOS status bar: a tap scrolls to the top. */
   readonly statusBarTap: Attach<HTMLElement>;
   readonly scrollReaderBottom: () => void;
