@@ -130,6 +130,38 @@ function svgToDataUrl(svg: SVGSVGElement, isMermaid: boolean): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`;
 }
 
+/** The base width in px of a diagram in the column, or null when it has none.
+ *  Reads layout only. Lets a diagram FIT the column whenever its text stays at
+ *  least readable (≈9px on screen), and only falls back to horizontal scroll
+ *  when fitting would shrink text below that floor. So most diagrams just fit
+ *  (no scrollbar); only genuinely-huge ones (a wide sequence diagram, a
+ *  sprawling SVG) scroll — and tap-to-zoom covers any fine detail. A lower floor
+ *  than the QA target (11) is deliberate: scrolling-too-eagerly is worse UX than
+ *  slightly-small-but-tappable inline text. */
+const MIN_INLINE_FONT_PX = 9;
+function inlineWidth(svg: SVGSVGElement, body: HTMLElement): number | null {
+  const vbw = svg.viewBox.baseVal.width ||
+    svg.getBoundingClientRect().width;
+  if (!vbw) return null;
+  let minFont = Infinity;
+  svg
+    .querySelectorAll<HTMLElement>("text, .nodeLabel, .edgeLabel")
+    .forEach((t) => {
+      if (!(t.textContent ?? "").trim()) return;
+      const fs = Number.parseFloat(getComputedStyle(t).fontSize);
+      if (fs && fs < minFont) minFont = fs;
+    });
+  if (!Number.isFinite(minFont)) minFont = 14;
+  // Subtract the diagram plate's padding (0.5rem each side) + a little
+  // slack, so a diagram sized to "fit the column" actually fits INSIDE the
+  // scroll wrapper rather than overflowing by the padding and scrolling for
+  // no reason.
+  const col = Math.max(120, (body.clientWidth || vbw) - 24);
+  return Math.round(
+    Math.min(vbw, Math.max(col, (vbw * MIN_INLINE_FONT_PX) / minFont)),
+  );
+}
+
 /** Make every (non-linked) doc image and diagram a zoomable, tappable target and
  *  collect them into an ordered gallery for the lightbox. The open listener is
  *  bound to a wrapper element directly, NOT delegated from the container: iOS
@@ -190,59 +222,33 @@ export function wireFigures(
         return svg as unknown as HTMLElement;
       }),
   ];
-  diagrams.forEach((el) => {
+  // Three passes: measure every diagram, then size them all, then snapshot them.
+  // Each write invalidates the layout of the whole chapter, so measuring after
+  // one costs a full layout per diagram (~100 ms each in a long chapter).
+  const measured = diagrams.flatMap((el) => {
     const svg = el.tagName.toLowerCase() === "svg"
       ? (el as unknown as SVGSVGElement)
       : el.querySelector("svg");
-    if (!svg) return;
-
-    // Responsive inline sizing — let a diagram FIT the column whenever its
-    // text stays at least readable (≈9px on screen), and only fall back to
-    // horizontal scroll when fitting would shrink text below that floor. So
-    // most diagrams just fit (no scrollbar); only genuinely-huge ones (a wide
-    // sequence diagram, a sprawling SVG) scroll — and tap-to-zoom (below)
-    // covers any fine detail. A lower floor than the QA target (11) is
-    // deliberate: scrolling-too-eagerly is worse UX than slightly-small-but-
-    // tappable inline text.
-    const MIN_INLINE_FONT_PX = 9;
-    const vbw = svg.viewBox.baseVal.width ||
-      svg.getBoundingClientRect().width;
-    if (vbw) {
-      let minFont = Infinity;
-      svg
-        .querySelectorAll<HTMLElement>("text, .nodeLabel, .edgeLabel")
-        .forEach((t) => {
-          if (!(t.textContent ?? "").trim()) return;
-          const fs = Number.parseFloat(getComputedStyle(t).fontSize);
-          if (fs && fs < minFont) minFont = fs;
-        });
-      if (!Number.isFinite(minFont)) minFont = 14;
-      // Subtract the diagram plate's padding (0.5rem each side) + a little
-      // slack, so a diagram sized to "fit the column" actually fits INSIDE the
-      // scroll wrapper rather than overflowing by the padding and scrolling for
-      // no reason.
-      const col = Math.max(120, (body.clientWidth || vbw) - 24);
-      const rendered = Math.round(
-        Math.min(vbw, Math.max(col, (vbw * MIN_INLINE_FONT_PX) / minFont)),
-      );
-      let wrap = el.parentElement;
-      if (!wrap?.classList.contains("lv-diagram-scroll")) {
-        const w = document.createElement("div");
-        w.className = "lv-diagram-scroll";
-        el.parentElement?.insertBefore(w, el);
-        w.appendChild(el);
-        wrap = w;
-      }
-      // `rendered` is the base (font-default) width that keeps the smallest
-      // label ≈9px. Scale it by the live font factor so a larger reading font
-      // enlarges the whole diagram — overflowing into the .lv-diagram-scroll
-      // wrapper's horizontal scroll — instead of being normalized back. The
-      // var updates on a font change with no re-render (see the observer).
-      svg.style.width = `calc(${rendered}px * var(--lv-chart-scale, 1))`;
-      svg.style.maxWidth = "none";
-      svg.style.height = "auto";
+    return svg ? [{ el, svg, width: inlineWidth(svg, body) }] : [];
+  });
+  for (const { el, svg, width } of measured) {
+    if (width === null) continue;
+    if (!el.parentElement?.classList.contains("lv-diagram-scroll")) {
+      const wrap = document.createElement("div");
+      wrap.className = "lv-diagram-scroll";
+      el.parentElement?.insertBefore(wrap, el);
+      wrap.appendChild(el);
     }
-
+    // `width` is the base (font-default) width that keeps the smallest
+    // label ≈9px. Scale it by the live font factor so a larger reading font
+    // enlarges the whole diagram — overflowing into the .lv-diagram-scroll
+    // wrapper's horizontal scroll — instead of being normalized back. The
+    // var updates on a font change with no re-render (see the observer).
+    svg.style.width = `calc(${width}px * var(--lv-chart-scale, 1))`;
+    svg.style.maxWidth = "none";
+    svg.style.height = "auto";
+  }
+  for (const { el, svg } of measured) {
     const idx = gallery.length;
     // Mermaid is theme-native (re-rendered per mode); a standalone book SVG
     // (.lv-svg-figure) has fixed baked-in colours. The lightbox must invert the
@@ -259,7 +265,7 @@ export function wireFigures(
     // finger scrolled the page or panned a wide diagram → the lightbox popped
     // open by accident). See `onTapToOpen` — Flutter/iOS touch-slop model.
     cleanups.push(onTapToOpen(el, () => open(idx)));
-  });
+  }
 
   return {
     gallery,
