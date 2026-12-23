@@ -1,11 +1,10 @@
-export { Sidebar } from "./Sidebar";
-export { MarkdownViewer } from "./MarkdownViewer";
+export { ContentsConnector as Sidebar } from "../reader/contents.connector.tsx";
 export { SettingsButton } from "./SettingsDialog";
-export { ContentViewer } from "./ContentViewer";
+export { ContentConnector as ContentViewer } from "../reader/content.connector.tsx";
 export { AudiobookPlayer } from "./AudiobookPlayer";
-export { ChapterPager } from "./ChapterPager";
+export { ChapterPagerConnector as ChapterPager } from "../reader/content.connector.tsx";
 export { PlaybackSheet } from "./PlaybackSheet";
 export { SpatialPlaybackPreview } from "./SpatialPlaybackPreview";
 export { Landing } from "./Landing";
-export { ScrollToTopButton } from "./ScrollToTopButton";
+export { ScrollToTopButton } from "./ScrollToTopButton.ts";
 export { SyncIndicator } from "./SyncIndicator";
