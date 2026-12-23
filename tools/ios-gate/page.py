@@ -4,6 +4,7 @@ A device offers js(body), gesture(points), type(text), launch(), terminate(),
 home(), resume(), audio(command) and screenshot(path); see device.py.
 """
 import json
+import os
 import time
 
 READER = "[data-lv-scroller=reader]"
@@ -56,6 +57,7 @@ class Page:
         self.device = device
         self.js = device.js
         self.width, self.height = 0, 0
+        self.side = "new"  # the bundle under test
 
     def measure(self):
         self.width, self.height = self.js("return [innerWidth, innerHeight]")
@@ -109,6 +111,12 @@ class Page:
         start = 0.72 if up else 0.3
         end = start - reach if up else start + reach
         self.drag(x, self.height * start, x, self.height * end, 0.13)
+
+    def save(self, name, value):
+        """Keep evidence of a check beside the result."""
+        path = os.path.join(self.device.log_dir, f"{self.device.kind}-{name}.json")
+        with open(path, "w", encoding="utf-8") as out:
+            json.dump(value, out, indent=1, ensure_ascii=False)
 
     # -- places ---------------------------------------------------------------
 

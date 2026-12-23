@@ -16,7 +16,8 @@ SHA-256 in `build.py`, into the cache. The cache also holds the gate's own
 simulators' identifiers, builds and unfinished results; keep it between calls.
 
 Give a call 720 seconds. Work that does not fit in the rest of a budget is not
-started: `update` needs 370 seconds in one piece, a first simulator boot 170.
+started: `update` needs 370 seconds in one piece, a known simulator 280 and a
+new one, which prepares itself for minutes, 500.
 
 | Suite | What it does |
 | --- | --- |
@@ -36,7 +37,10 @@ signal; call again with the same cache. `DIR/gate.json` is always valid:
 ```
 
 Next to it: `perf-table.log`, the raw `*.json`, `*.log`, and up to 16 pictures
-of what failed. Finished work is kept per suite as long as its inputs (sources,
+of what failed. `<device>-shelf-return-<bundle>.json` holds the touches, clicks
+and native-shell messages around each tap. When the app stops answering,
+`hang-<device>-<n>-*.log` holds samples of the app and its web process, the
+app's log and the state of the Mac's audio service. Finished work is kept per suite as long as its inputs (sources,
 gate, machine) stay the same. After a complete call that failed, the next one
 repeats what failed and still names the earlier failure in the notes; `perf`
 adds two runs to the failed cases instead of discarding any.
@@ -53,6 +57,10 @@ adds two runs to the failed cases instead of discarding any.
 - A worse p99 is only a remark when gaps lose no more time per loop (± 5 ms) and
   the longest is no longer than before: then one gap was split into several.
 - `skipped` means that the Simulator cannot decide, not that it passed.
+
+- `cold_resume` delays the server's reading positions by 1.5 seconds. Without
+  the delay the old bundle passes, too: on loopback the server's rows arrive
+  before the reader restores the position.
 
 ## How it works
 

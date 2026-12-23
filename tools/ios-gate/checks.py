@@ -14,6 +14,9 @@ LONG = f"{library.LONG_BOOK}/01-chapter.md"
 SPOKEN = f"{library.AUDIO_BOOKS[0]}/01-chapter.spoken.md"
 
 
+PROGRESS_DELAY = 1.5  # seconds
+
+
 class Unclear(Exception):
     """The Simulator cannot decide this check; a person must."""
 
@@ -71,22 +74,61 @@ def first_paint(page, _):
     return f"shelf {shelf} ms after navigation, dark from the first app frame"
 
 
+HOVERED = "return document.querySelector('[data-lv-book]:hover')?.dataset.lvBook ?? null"
+
+
+def tap_story(events, tapped):
+    """How far a tap got, from what the page recorded after it."""
+    kinds = [kind for when, kind, _ in events if when >= tapped]
+    if "click" in kinds:
+        return "clicked, but no book opened"
+    if "touchstart" not in kinds:
+        return "the touch never reached the page"
+    if "touchcancel" in kinds:
+        return "the touch was cancelled"
+    return "touched, but WebKit sent no click"
+
+
 def shelf_return(page, _):
     """A tap right after swiping back must reach the shelf."""
-    delays = []
-    for _ in range(4):
+    rounds = []
+    opened = f"location.hash && document.querySelector('{READER}')"
+    for turn in range(1, 5):
         page.shelf()
         page.open(f"{library.LONG_BOOK}/02-chapter.md")
+        native = page.js("return __gate.watch()")
         edge_back(page)
         page.wait("document.querySelector('[aria-label=\"Sort & Filter\"]')", 5)
+        now = {"round": turn, "native": native, "hovered_before": page.js(HOVERED)}
+        now["tapped"] = round(time.time() * 1000)
         page.tap("text:" + page.first_book)
         begun = time.monotonic()
-        page.wait(
-            f"location.hash && document.querySelector('{READER}')", 4,
-            "the first tap after swiping back was lost",
-        )  # fmt: skip
-        delays.append(round((time.monotonic() - begun) * 1000))
-    return f"book opened {delays} ms after the tap"
+        try:
+            page.wait(opened, 4)
+            now["opened_ms"] = round((time.monotonic() - begun) * 1000)
+        except Missing:
+            now["hovered_after"] = page.js(HOVERED)
+        now["events"] = page.js("return __gate.events")
+        if "opened_ms" not in now:
+            now["story"] = tap_story(now["events"], now["tapped"])
+            try:
+                page.tap("text:" + page.first_book, 3)
+                page.wait(opened, 4)
+                now["second_tap"] = "opened the book"
+            except Missing:
+                now["second_tap"] = "was lost, too"
+        rounds.append(now)
+    page.save(f"shelf-return-{page.side}", rounds)
+    lost = [r for r in rounds if "opened_ms" not in r]
+    expect(
+        not lost,
+        "the first tap after swiping back was lost in "
+        + "; ".join(
+            f"round {r['round']} of 4 ({r['story']}; a second tap {r['second_tap']})"
+            for r in lost
+        ),
+    )
+    return f"book opened {[r['opened_ms'] for r in rounds]} ms after the tap"
 
 
 def shelf_position(page, _):
@@ -105,9 +147,22 @@ def shelf_position(page, _):
 
 
 def cold_resume(page, backend):
-    """Three sessions: every cold start opens where the last one ended."""
-    seen = []
+    """Three sessions: every cold start opens where the last one ended.
+
+    The server answers late, as over a mobile network. On loopback its rows
+    arrive before the reader restores the position, which hides whether the
+    device remembers it itself.
+    """
     backend.forget_reader()
+    backend.origin.progress_delay = PROGRESS_DELAY
+    try:
+        return resume_three_times(page)
+    finally:
+        backend.origin.progress_delay = 0
+
+
+def resume_three_times(page):
+    seen = []
     for share in (0.3, 0.6, 0.45):
         page.open(LONG)
         left = scroll_reader(page, share)
@@ -161,27 +216,42 @@ def safe_areas(page, _):
     return "; ".join(remarks)
 
 
+KEYBOARD = """const view = visualViewport, field = document.activeElement;
+const r = field?.getBoundingClientRect();
+return { height: view.height, top: view.offsetTop, inner: innerHeight, scroll: scrollY,
+  field: field?.tagName === 'INPUT' ? [r.top, r.bottom] : null };"""
+
+
 def keyboard(page, _):
     page.shelf()
+    # Not innerHeight at that time: in WKWebView it shrinks with the keyboard.
+    full = page.js("return visualViewport.height")
     page.tap("label:Search all content")
     try:
-        page.wait("visualViewport.height < innerHeight - 150", 6)
+        page.wait(f"visualViewport.height < {full - 150}", 8)
     except Missing:
-        raise Unclear("the software keyboard did not appear") from None
+        seen = page.js(KEYBOARD)
+        raise Unclear(f"no software keyboard: {full} px before, now {seen}") from None
     time.sleep(0.8)
-    view = page.js("return { h: visualViewport.height, y: visualViewport.offsetTop }")
-    box = page.box("label:Search all content")
-    expect(box, "the search field is covered while the keyboard is open")
-    bottom = box["y"] + box["h"]
-    expect(bottom <= view["h"] + view["y"] + 1, f"field ends at {bottom}, keyboard at {view}")
+    view = page.js(KEYBOARD)
+    page.save("keyboard", {"full": full, **view})
+    expect(view["field"], "the search field lost the focus")
+    top, bottom = view["field"]
+    expect(
+        top >= view["top"] - 1 and bottom <= view["top"] + view["height"] + 1,
+        f"the field at {top:.0f}-{bottom:.0f} is not in the visible part: {view}",
+    )
     page.device.type("memory")
     time.sleep(1)
     value = page.js("return document.activeElement?.value")
     expect(value == "memory", f"typing gave {value!r}")
     page.js("document.activeElement?.blur()")
-    page.wait("visualViewport.height > innerHeight - 20", 6, "the page stays short")
+    page.wait(f"visualViewport.height > {full - 20}", 6, "the page stays short")
     page.launch()
-    return f"field ends at {bottom:.0f} of {view['h']:.0f} visible px"
+    return (
+        f"the keyboard takes {full - view['height']:.0f} of {full:.0f} px, "
+        f"the field ends {view['top'] + view['height'] - bottom:.0f} px above it"
+    )
 
 
 def status_bar(page, _):

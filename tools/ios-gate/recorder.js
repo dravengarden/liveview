@@ -53,5 +53,58 @@
     running++;
     return { gaps, errors };
   };
+  // After watch(): what the page saw of a touch, what it told the native shell,
+  // and what changed around it. Times are Date.now(), the Mac's own clock.
+  const name = (node) => {
+    if (!(node instanceof Element)) return String(node?.nodeName || node).slice(0, 20);
+    const control = node.closest("button,a,input,[role=button]") || node;
+    const label = control.getAttribute("aria-label") || control.textContent || "";
+    return `${control.tagName.toLowerCase()} ${label.trim().replace(/\s+/g, " ").slice(0, 24)}`;
+  };
+  gate.watch = () => {
+    const first = !gate.events;
+    gate.events = [];
+    if (!first) return gate.native;
+    const note = (kind, detail) => {
+      if (gate.events.length < 500) gate.events.push([Date.now(), kind, detail]);
+    };
+    for (const kind of ["touchstart", "touchend", "touchcancel", "pointerdown",
+      "pointerup", "pointercancel", "mouseover", "mousemove", "mousedown", "mouseup", "click"]) {
+      addEventListener(kind, (event) => {
+        const at = event.changedTouches?.[0] || event;
+        note(kind, `${Math.round(at.clientX)},${Math.round(at.clientY)} ${name(event.target)}`);
+      }, { capture: true, passive: true });
+    }
+    for (const kind of ["hashchange", "popstate"])
+      addEventListener(kind, () => note(kind, location.hash.slice(0, 40)));
+    new MutationObserver((records) => {
+      const added = records.reduce((sum, r) => sum + r.addedNodes.length, 0);
+      const removed = records.reduce((sum, r) => sum + r.removedNodes.length, 0);
+      note("changed", `${records.length} records, +${added} -${removed}, ${name(records[0].target)}`);
+    }).observe(document, { subtree: true, childList: true, attributes: true });
+    let before = performance.now();
+    const pace = (now) => {
+      if (now - before > 40) note("frame", `${Math.round(now - before)} ms`);
+      before = now;
+      requestAnimationFrame(pace);
+    };
+    requestAnimationFrame(pace);
+    gate.native = "no native shell";
+    try {
+      // Kept on `gate`, or WebKit may make a new object without our function.
+      const shell = gate.shell = globalThis.webkit.messageHandlers.lvNativeNav;
+      const post = shell.postMessage;
+      shell.postMessage = (message) => {
+        note("native", message.type);
+        return post.call(shell, message);
+      };
+      gate.native = globalThis.webkit.messageHandlers.lvNativeNav.postMessage === post
+        ? "messages cannot be watched"
+        : "watched";
+    } catch (problem) {
+      gate.native = String(problem);
+    }
+    return gate.native;
+  };
   globalThis.__gate = gate;
 })();

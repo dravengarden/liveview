@@ -8,11 +8,19 @@ import socket
 import subprocess
 import time
 
+import hang
+from proc import OutOfBudget
+
 BUNDLE_ID = "xyz.stormbird.liveview"
 BRIDGE_PORT = 4170  # LvDevBridge.swift
 TOUCH_PORT = 4171  # touch/GateTouch.m
+MAX_HANGS = 2  # full reports per device and call
 TOUCH_START = 240  # seconds; the first start on a new, busy simulator needs over 100
 QUIET = {"stdin": subprocess.DEVNULL}
+
+
+class Blocked(RuntimeError):
+    """The app runs but does not answer."""
 
 
 def simctl(*arguments, seconds=120, check=True):
@@ -73,14 +81,25 @@ def ask(port, payload, seconds):
 
 
 class Device:
-    def __init__(self, kind, state_dir, children, log_dir):
+    def __init__(self, kind, state_dir, children, log_dir, left=lambda: 3600.0):
+        """`left()` is the time this call may still spend on work."""
         self.kind = kind
         self.children = children
         self.log_dir = log_dir
         self.record = os.path.join(state_dir, f"simulator-{kind}.json")
+        self.left = left
         self.runner = None
         self.udid = None
+        self.pid = None
+        self.hangs = 0
         self.label = kind
+
+    def within(self, seconds, what):
+        """At most the time that is left; stop here if that is nothing."""
+        left = self.left()
+        if left < 3:
+            raise OutOfBudget(what)
+        return min(seconds, left)
 
     # -- the simulator --------------------------------------------------------
 
@@ -101,7 +120,12 @@ class Device:
 
     def boot(self):
         simctl("boot", self.udid, check=False)
-        simctl("bootstatus", self.udid, "-b", seconds=400)
+        what = f"boot the {self.kind} simulator"
+        try:
+            simctl("bootstatus", self.udid, "-b", seconds=self.within(400, what))
+        except subprocess.TimeoutExpired:
+            self.within(400, what)
+            raise RuntimeError("the simulator did not boot in 400 s") from None
         simctl("ui", self.udid, "appearance", "light", check=False)
 
     def shutdown(self):
@@ -125,7 +149,8 @@ class Device:
                 ],
                 stdout=log,
             )  # fmt: skip
-            deadline = time.monotonic() + TOUCH_START
+            what = f"start the {self.kind} touch runner"
+            deadline = time.monotonic() + self.within(TOUCH_START, what)
             while time.monotonic() < deadline and self.runner.poll() is None:
                 try:
                     ask(TOUCH_PORT, b"?\n", 5)
@@ -133,11 +158,14 @@ class Device:
                 except OSError:
                     time.sleep(0.5)
             self.children.stop(self.runner)
+            self.within(TOUCH_START, what)
         raise RuntimeError("the touch runner did not start; see the touch log")
 
     def touch(self, line):
         try:
-            answer = ask(TOUCH_PORT, line.encode() + b"\n", 40).decode().strip()
+            answer = ask(
+                TOUCH_PORT, line.encode() + b"\n", self.within(40, "a touch")
+            ).decode().strip()
         except OSError:
             # A crashed test process is a harness problem: start it again and
             # say so, instead of blaming the reader for a missing touch.
@@ -157,10 +185,11 @@ class Device:
     def launch(self):
         for attempt in range(5):
             try:
-                simctl(
+                answer = simctl(
                     "launch", "--terminate-running-process", self.udid, BUNDLE_ID,
-                    seconds=60,
+                    seconds=self.within(60, "launch the app"),
                 )  # fmt: skip
+                self.pid = answer.rsplit(" ", 1)[-1]  # "bundle: pid"
                 return
             except (RuntimeError, subprocess.TimeoutExpired):
                 if attempt == 4:
@@ -198,16 +227,44 @@ class Device:
         deadline = time.monotonic() + 40
         while True:
             try:
-                answer = ask(BRIDGE_PORT, payload, seconds)
+                answer = ask(BRIDGE_PORT, payload, self.within(seconds, path))
                 if answer:
                     return answer.split(b"\r\n\r\n", 1)[1].decode("utf-8", "replace")
+            except socket.timeout:
+                self.within(seconds, path)
+                raise Blocked(
+                    f"the app did not answer {path} for {seconds} s; {self.examine()}"
+                ) from None
             except (ConnectionError, IndexError):
                 pass
             if time.monotonic() > deadline:
                 raise RuntimeError("the app's debug bridge does not answer")
             time.sleep(0.15)
 
-    def js(self, body, timeout=60):
+    def answers(self, path):
+        body = b"1" if path == "/eval" else b""
+        head = f"POST {path} HTTP/1.1\r\nContent-Length: {len(body)}\r\n\r\n".encode()
+        try:
+            return bool(ask(BRIDGE_PORT, head + body, 3))
+        except OSError:
+            return False
+
+    def examine(self):
+        """Say why the app may be stuck; the details go to hang-*.log."""
+        self.hangs += 1
+        if self.hangs > MAX_HANGS:
+            return "see the earlier hang-*.log"
+        base = f"hang-{self.kind}-{self.hangs}"
+        try:
+            found = hang.report(
+                os.path.join(self.log_dir, base), self.udid, self.pid,
+                self.answers, self.left,
+            )  # fmt: skip
+        except Exception as problem:  # evidence is never worth the result
+            found = f"no evidence: {problem}"
+        return f"{found} ({base}-*.log)"
+
+    def js(self, body, timeout=30):
         deadline = time.monotonic() + 20
         wrapped = f"return JSON.stringify((await (async () => {{{body}\n}})()) ?? null)"
         while True:

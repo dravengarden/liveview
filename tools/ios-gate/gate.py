@@ -36,7 +36,8 @@ from proc import Children, OutOfBudget  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLEANUP = 40  # seconds kept free to stop everything and write the result
-SESSION = 130  # least time worth booting a simulator for
+SESSION = 240  # least time worth starting a simulator the gate has used before
+FIRST_SESSION = 460  # the same for a new one, which prepares itself for minutes
 CHECK = 75  # least time worth starting one function check for
 LONG_CHECKS = {"offline": 200, "cold_resume": 110, "background_audio": 90}
 UPDATE = 330
@@ -304,16 +305,23 @@ class Gate:
         if self.device and self.device.kind == kind:
             return
         self.close_device()
-        self.clock.need(SESSION, f"boot the {kind} simulator")
-        self.start_backend()
         states = os.path.join(self.cache, "state")
+        used = os.path.join(states, f"started-{kind}")
+        self.clock.need(
+            SESSION if os.path.exists(used) else FIRST_SESSION, f"boot the {kind} simulator"
+        )
+        self.start_backend()
         self.report.step(f"boot the {kind} simulator")
-        self.device = devices.Device(kind, states, self.children, self.out)
-        self.device.create()
+        self.device = devices.Device(
+            kind, states, self.children, self.out, self.clock.left
+        )
+        if self.device.create() and os.path.exists(used):
+            os.unlink(used)
         self.device.boot()
         self.report.note(f"{kind}: {self.device.label}")
         self.report.step(f"start the {kind} touch runner")
         self.device.start_touch(self.built["touch runner"])
+        open(used, "w").close()
         self.page = Page(self.device)
         self.page.first_book = self.first_book
         self.synced = False
@@ -340,6 +348,7 @@ class Gate:
     def use(self, side):
         """Start a run: this side's bundle, and a reader without history."""
         bundle = self.old if side == "old" else self.new
+        self.page.side = side
         self.device.terminate()
         self.device.use_bundle(self.old, self.recorder)
         self.device.use_bundle(self.new, self.recorder)
@@ -395,7 +404,7 @@ class Gate:
             verdict, remark = "passed", function()
         except checks.Unclear as problem:
             verdict, remark = "skipped", str(problem)
-        except (AssertionError, Missing) as problem:
+        except (AssertionError, Missing, devices.Blocked) as problem:
             verdict, remark = "failed", str(problem)
         except (RuntimeError, OSError, ValueError, KeyError, TypeError) as problem:
             verdict, remark = "failed", f"harness: {problem}"
@@ -431,7 +440,10 @@ class Gate:
             if not result:
                 continue
             if "/old/" in name:
-                seen = "shows the known defect" if result["verdict"] == "failed" else "is clean"
+                seen = {
+                    "failed": "shows the known defect",
+                    "passed": "is CLEAN, so this check proved little",
+                }.get(result["verdict"], "is undecided")
                 self.report.note(f"control {name} {seen}: {result['remark']}")
                 continue
             counts[result["verdict"]] += 1

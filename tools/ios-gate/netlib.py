@@ -196,6 +196,7 @@ class Origin:
         self.upstream = upstream
         self.bundle = None
         self.rate = 0  # bytes per second for synchronized content; 0 = no limit
+        self.progress_delay = 0  # seconds until a read of reading positions is answered
         self.cut_after = None  # stop the server after this many bundle files
         self.bundle_files = []
         self.requests = []
@@ -311,6 +312,8 @@ class Origin:
         if not upgrade:  # one request per connection keeps the relay simple
             lines = [li for li in lines if not li.lower().startswith("connection:")]
             lines.append("Connection: close")
+        if lines[0].startswith("GET /api/progress"):
+            time.sleep(self.progress_delay)
         server = socket.create_connection(("127.0.0.1", self.upstream), 10)
         server.settimeout(None)
         with self.lock:

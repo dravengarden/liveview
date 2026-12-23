@@ -17,7 +17,9 @@ sys.path.insert(0, HERE)
 
 import build  # noqa: E402
 import checks  # noqa: E402
+import device  # noqa: E402
 import gate  # noqa: E402
+import hang  # noqa: E402
 import perf  # noqa: E402
 from proc import Children, OutOfBudget  # noqa: E402
 
@@ -267,6 +269,69 @@ class Order(unittest.TestCase):
             self.assertEqual({old[2], new[2]}, {"old", "new"})
             self.assertEqual((old[0], old[1], old[3], old[4]), (new[0], new[1], new[3], new[4]))
         self.assertEqual([u[2] for u in units[:4]], ["old", "new", "new", "old"])
+
+
+SAMPLE = """Analysis of sampling App (pid 7) every 1 millisecond
+Call graph:
+    1700 Thread_10   DispatchQueue_1: com.apple.main-thread  (serial)
+    + 1700 start  (in dyld) + 100  [0x1]
+    +   1700 NativeAudioController.load(_:)  (in App) + 40  [0x2]
+    +     1690 -[AVAudioSession setActive:]  (in AudioSession) + 8  [0x3]
+    +     ! 1690 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x4]
+    +     10 other  (in App) + 1  [0x5]
+    1700 Thread_11
+    + 1700 worker  (in App) + 1  [0x6]
+"""
+
+
+class Hang(Fixture):
+    def test_the_main_thread_is_named(self):
+        self.assertEqual(
+            hang.main_thread(SAMPLE),
+            ["start", "NativeAudioController.load(_:)", "-[AVAudioSession setActive:]",
+             "mach_msg2_trap"],
+        )  # fmt: skip
+        self.assertEqual(hang.main_thread("nothing"), [])
+
+    def test_a_silent_app_is_a_finding_and_not_a_harness_error(self):
+        os.makedirs(self.out)
+        phone = device.Device("iphone", self.cache, Children(), self.out)
+        with mock.patch.object(device, "ask", side_effect=device.socket.timeout), \
+                mock.patch.object(hang, "report", return_value="main thread in x"):  # fmt: skip
+            with self.assertRaisesRegex(device.Blocked, "/audio for 15 s; main thread in x"):
+                phone.audio()
+
+    def test_waits_end_with_the_budget(self):
+        phone = device.Device("iphone", self.cache, Children(), self.out, lambda: 2.0)
+        with mock.patch.object(device, "ask", side_effect=device.socket.timeout):
+            for wait in (phone.audio, lambda: phone.touch("h"), phone.boot):
+                with mock.patch.object(device, "simctl"), self.assertRaises(OutOfBudget):
+                    wait()
+
+    def test_a_boot_cut_short_by_the_budget_is_not_a_failure(self):
+        left = [50.0, 0.0]
+        phone = device.Device("ipad", self.cache, Children(), self.out, lambda: left.pop(0))
+
+        def slow(*arguments, **_):
+            if arguments[0] == "bootstatus":
+                raise subprocess.TimeoutExpired("simctl", 50)
+
+        with mock.patch.object(device, "simctl", side_effect=slow):
+            with self.assertRaises(OutOfBudget):
+                phone.boot()
+
+
+class LostTap(unittest.TestCase):
+    def test_the_events_tell_where_a_tap_got_lost(self):
+        before = [[1, "touchstart", ""], [2, "click", ""]]
+        for later, story in (
+            ([], "never reached the page"),
+            (["touchstart", "touchend"], "no click"),
+            (["touchstart", "touchcancel"], "cancelled"),
+            (["touchstart", "touchend", "click"], "no book opened"),
+        ):
+            events = before + [[5, kind, ""] for kind in later]
+            self.assertIn(story, checks.tap_story(events, 4))
 
 
 class State(Fixture):
