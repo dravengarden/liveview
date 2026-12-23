@@ -71,7 +71,7 @@ import {
 import { LocationButton, LocationSheet } from "@/library/LocationSheet";
 import { SearchField } from "@/library/SearchField";
 import { FILTER_KIND_LABEL, SortFilterSheet } from "@/library/SortFilterSheet";
-import { BrandMark } from "./BrandMark";
+import { BrandMark } from "@/ui/BrandMark.view.tsx";
 import { ScrollToTopButton } from "./ScrollToTopButton";
 import { SyncIndicator } from "./SyncIndicator";
 import { BottomDock } from "@/shell/bottom-dock.tsx";

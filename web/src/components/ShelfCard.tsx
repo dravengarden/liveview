@@ -1,15 +1,13 @@
-import { rem } from "@/px";
-import { Box, IconButton, Stack, Typography } from "@mui/material";
-import {
-  Headphones as AudiobookIcon,
-  MenuBook as BookIcon,
-} from "@mui/icons-material";
-import { Fragment, memo } from "react";
+import { memo } from "react";
 import type { Book, BookProgress, ReadingProgress } from "@/types";
 import type { useI18n } from "@/i18n";
-import { type BookSearchMatch, matchContext } from "@/librarySearch";
+import {
+  type BookSearchMatch,
+  matchContext,
+  splitHighlight,
+} from "@/librarySearch";
 import { resumableLibraryProgress } from "@/libraryHome";
-import { Highlighted } from "./SearchHighlight";
+import { ShelfCardView } from "@/ui/ShelfCard.view.tsx";
 
 /** The shelf splits into three mutually-exclusive kinds, each with its own card
  *  treatment and filter chip. A `book.toml` book that ships an audio rendition
@@ -70,7 +68,7 @@ export const ShelfCard = memo(function ShelfCard({
   hasAudio,
   progress: bp,
   generating,
-  resumeOnly,
+  resumeOnly = false,
   directoryLabel,
   match,
   onOpen,
@@ -111,154 +109,45 @@ export const ShelfCard = memo(function ShelfCard({
     : textP && audioP
     ? (textP.updatedAt >= audioP.updatedAt ? textP : audioP)
     : (textP ?? audioP);
+  const badge = t(
+    category === "docs" ? "landing.docsBadge" : "landing.bookBadge",
+  );
+  const description = unavailableOffline
+    ? t("landing.notDownloaded")
+    : b.description;
+  // Why this result matched, when the title does not show it; else the
+  // description. Offline, that line says why the card is dimmed, so the card
+  // keeps its height.
+  const note = context
+    ? {
+      segments: splitHighlight(context.text, context.ranges),
+      accent: context.kind === "tags",
+    }
+    : !resume && description
+    ? { segments: splitHighlight(description, undefined), accent: false }
+    : undefined;
   return (
-    <Box
-      data-lv-book={b.slug}
-      data-lv-offline-unavailable={unavailableOffline ? "" : undefined}
-      component="article"
-      sx={{
-        opacity: unavailableOffline ? 0.5 : 1,
-        border: 1,
-        borderColor: "divider",
-        borderRadius: "14px",
-        bgcolor: "background.paper",
-        display: "flex",
-        alignItems: "stretch",
-        overflow: "hidden",
-        height: "100%",
-        width: "100%",
-      }}
-    >
-      <Box
-        component="button"
-        onClick={() =>
-          onOpen(b.slug, resumeOnly ? resumeMode?.kind : undefined)}
-        sx={{
-          flex: 1,
-          minWidth: 0,
-          border: 0,
-          bgcolor: "transparent",
-          color: "text.primary",
-          textAlign: "left",
-          cursor: "pointer",
-          p: resumeOnly ? 1.25 : 2,
-          touchAction: "pan-y",
-          "&:focus-visible": {
-            outline: "2px solid",
-            outlineColor: "primary.main",
-            outlineOffset: -2,
-          },
-          "&:hover": { bgcolor: "action.hover" },
-        }}
-      >
-        <Typography
-          fontWeight={700}
-          sx={{
-            fontSize: rem(resumeOnly ? 14 : 15),
-            lineHeight: 1.4,
-            display: "-webkit-box",
-            WebkitLineClamp: resumeOnly ? 1 : 2,
-            WebkitBoxOrient: "vertical",
-            overflow: "hidden",
-          }}
-        >
-          <Highlighted text={b.label} ranges={match?.highlights.label} />
-        </Typography>
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          noWrap
-          component="div"
-          sx={{ mt: 0.5, display: resumeOnly ? "none" : "block" }}
-        >
-          {byline.length
-            ? byline.map((part, i) => (
-              <Fragment key={i}>
-                {i > 0 && " · "}
-                <Highlighted text={part.text} ranges={part.ranges} />
-              </Fragment>
-            ))
-            : t(
-              category === "docs" ? "landing.docsBadge" : "landing.bookBadge",
-            )}
-        </Typography>
-        {resume && (
-          <Typography
-            variant="caption"
-            color="primary.main"
-            noWrap
-            component="div"
-            sx={{ mt: 0.5 }}
-          >
-            {t("landing.continue", { chapter: resume.chapterLabel })}
-            {b.manifest ? ` · ${pctOf(resume)}%` : ""}
-          </Typography>
-        )}
-        {context
-          ? (
-            // Why this result matched, when the title does not show it.
-            <Typography
-              variant="caption"
-              color={context.kind === "tags"
-                ? "primary.main"
-                : "text.secondary"}
-              noWrap
-              component="div"
-              sx={{ mt: 0.5 }}
-            >
-              <Highlighted text={context.text} ranges={context.ranges} />
-            </Typography>
-          )
-          : !resume && (b.description || unavailableOffline) && (
-            // Offline, the description line says why the card is dimmed, so
-            // the card keeps its height.
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              noWrap
-              component="div"
-              sx={{ mt: 0.5 }}
-            >
-              {unavailableOffline
-                ? t("landing.notDownloaded")
-                : b.description}
-            </Typography>
-          )}
-        {generating && (
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            component="div"
-          >
-            {t("landing.generatingAudio")}
-          </Typography>
-        )}
-      </Box>
-      <Stack
-        direction={resumeOnly ? "row" : "column"}
-        alignItems="center"
-        justifyContent="center"
-        sx={{ pr: 1 }}
-      >
-        {hasText && (
-          <IconButton
-            aria-label={t("landing.bookBadge")}
-            onClick={() => onOpen(b.slug, "text")}
-            sx={{ width: 44, height: 44 }}
-          >
-            <BookIcon fontSize="small" />
-          </IconButton>
-        )}
-        {hasAudio && (
-          <IconButton
-            aria-label={t("landing.audiobookBadge")}
-            onClick={() => onOpen(b.slug, "audio")}
-            sx={{ width: 44, height: 44 }}
-          >
-            <AudiobookIcon fontSize="small" />
-          </IconButton>
-        )}
-      </Stack>
-    </Box>
+    <ShelfCardView
+      slug={b.slug}
+      title={splitHighlight(b.label, match?.highlights.label)}
+      byline={(byline.length ? byline : [{ text: badge, ranges: undefined }])
+        .map((part) => splitHighlight(part.text, part.ranges))}
+      resumeLine={resume
+        ? `${t("landing.continue", { chapter: resume.chapterLabel })}${
+          b.manifest ? ` · ${pctOf(resume)}%` : ""
+        }`
+        : undefined}
+      note={note}
+      generatingLabel={generating ? t("landing.generatingAudio") : undefined}
+      resumeOnly={resumeOnly}
+      unavailableOffline={unavailableOffline}
+      onOpen={() => onOpen(b.slug, resumeOnly ? resumeMode?.kind : undefined)}
+      textAction={hasText
+        ? { label: t("landing.bookBadge"), onPress: () => onOpen(b.slug, "text") }
+        : undefined}
+      audioAction={hasAudio
+        ? { label: t("landing.audiobookBadge"), onPress: () => onOpen(b.slug, "audio") }
+        : undefined}
+    />
   );
 });

@@ -34,6 +34,7 @@ import { useI18n } from "@/i18n";
 import { pwaAudioSupported, pwaDownloadsEnabled, pwaOfflineAvailable } from "@/pwa";
 import { PwaOfflineControls } from "./PwaOfflineControls";
 import { useSettingsSurfaceOpen } from "../shell/settings-sheet.tsx";
+import { SettingRow } from "@/ui/SettingRow.view.tsx";
 import { audioPreloadStrategy, setAudioPreloadStrategy, type AudioPreloadStrategy } from "@/audio/preload";
 import { downloadPolicy } from "@/signals.ts";
 
@@ -421,13 +422,12 @@ function ToggleRow({
   disabled?: boolean;
 }): React.JSX.Element {
   return (
-    <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ py: 0.25 }}>
-      <Box>
-        <Typography variant="body2">{label}</Typography>
-        <Typography variant="caption" color="text.secondary">{hint}</Typography>
-      </Box>
-      <Switch checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} size="small" />
-    </Stack>
+    <SettingRow
+      density="tight"
+      label={label}
+      hint={hint}
+      control={<Switch checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} size="small" />}
+    />
   );
 }
 

@@ -1,8 +1,6 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
-import { Fab, Fade } from "@mui/material";
-import { alpha } from "@mui/material/styles";
-import { KeyboardArrowUp as UpIcon } from "@mui/icons-material";
 import { useI18n } from "@/i18n";
+import { ScrollToTopButtonView } from "@/ui/ScrollToTopButton.view.tsx";
 
 // Reveal the button once the reader has scrolled past ~1.5 screens — far enough
 // that "back to top" is a real shortcut, not noise on a short page. The native
@@ -10,23 +8,8 @@ import { useI18n } from "@/i18n";
 // so this explicit affordance is the reliable way back up.
 const SHOW_AFTER_PX = 700;
 
-/**
- * A floating "scroll to top" button for a scroll container. Watches `targetRef`
- * and fades in past the threshold; tapping it smooth-scrolls that container to
- * the top. Positioned `absolute`, so it must live inside a `position: relative`
- * content area.
- *
- * `bottomLift` is added to the button's bottom offset so it rides above the
- * surface's bottom dock, which overlays the same content area: pass
- * `var(--lv-dock-h, 0px)`; 0 keeps the plain placement.
- */
-export function ScrollToTopButton(
-  { targetRef, bottomLift = "0px" }: {
-    targetRef: RefObject<HTMLElement | null>;
-    bottomLift?: string;
-  },
-): React.JSX.Element {
-  const { t } = useI18n();
+/** True once `targetRef` has scrolled past the reveal threshold. */
+function useScrolledPast(targetRef: RefObject<HTMLElement | null>): boolean {
   const [shown, setShown] = useState(false);
   const shownRef = useRef(false);
 
@@ -47,48 +30,36 @@ export function ScrollToTopButton(
     return () => el.removeEventListener("scroll", onScroll);
   }, [targetRef]);
 
+  return shown;
+}
+
+/**
+ * A floating "scroll to top" button for a scroll container. Watches `targetRef`
+ * and fades in past the threshold; tapping it smooth-scrolls that container to
+ * the top. Positioned `absolute`, so it must live inside a `position: relative`
+ * content area.
+ *
+ * `bottomLift` is added to the button's bottom offset so it rides above the
+ * surface's bottom dock, which overlays the same content area: pass
+ * `var(--lv-dock-h, 0px)`; 0 keeps the plain placement.
+ */
+export function ScrollToTopButton(
+  { targetRef, bottomLift = "0px" }: {
+    targetRef: RefObject<HTMLElement | null>;
+    bottomLift?: string;
+  },
+): React.JSX.Element {
+  const { t } = useI18n();
+  const shown = useScrolledPast(targetRef);
   const toTop = (): void => {
     targetRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   };
-
   return (
-    <Fade in={shown}>
-      <Fab
-        size="small"
-        aria-label={t("app.scrollTop")}
-        onClick={toTop}
-        sx={{
-          position: "absolute",
-          right: "calc(16px + env(safe-area-inset-right, 0px))",
-          bottom:
-            `calc(16px + env(safe-area-inset-bottom, 0px) + ${bottomLift})`,
-          zIndex: 3,
-          // NO backdrop-filter. This disc floats over the reader's scroller, and a
-          // `backdrop-filter: blur()` re-rasterizes the moving content under it
-          // EVERY frame — on iPad landscape it sits in the empty side margin, so
-          // dragging there janked the whole scroll (root cause of "在这个区域上下
-          // 滑动会卡"). Same call already made for the bottom bars. Use a NEAR-OPAQUE
-          // solid tint instead: legible over busy text without the per-frame blur.
-          color: "text.secondary",
-          bgcolor: (t) =>
-            alpha(
-              t.palette.background.paper,
-              t.palette.mode === "dark" ? 0.88 : 0.94,
-            ),
-          border: 1,
-          borderColor: "divider",
-          boxShadow: 2,
-          "&:hover": {
-            bgcolor: (t) =>
-              alpha(
-                t.palette.background.paper,
-                t.palette.mode === "dark" ? 0.95 : 0.99,
-              ),
-          },
-        }}
-      >
-        <UpIcon />
-      </Fab>
-    </Fade>
+    <ScrollToTopButtonView
+      shown={shown}
+      label={t("app.scrollTop")}
+      bottomLift={bottomLift}
+      onPress={toTop}
+    />
   );
 }

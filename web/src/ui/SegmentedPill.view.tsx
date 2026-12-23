@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import type { SxProps, Theme } from "@mui/material";
 import { Box, ButtonBase } from "@mui/material";
 import { alpha } from "@mui/material/styles";
-import { rem } from "@/px";
 
 // A quiet segmented "pill" switch — the 微信读书 / iOS segmented-control shape,
 // MUI-themed: a static tonal track with a single filled active pill
@@ -89,15 +88,15 @@ export function SegmentedPill<T extends string>({
               zIndex: 1,
               width: "100%",
               justifyContent: "center",
-              minWidth: rem(72),
+              minWidth: "4.5rem",
               // rem so the control (text + its breathing room) scales with the
               // app-wide font-size setting, like every other UI surface.
-              px: rem(14),
+              px: "0.875rem",
               py: 0.5,
               // A segment is a primary touch target (design-system: 40–44 px).
               minHeight: 40,
               borderRadius: 999,
-              fontSize: rem(13.5),
+              fontSize: "0.84375rem",
               fontWeight: 600,
               letterSpacing: 0.1,
               // Active label: neutral in dark; in light a touch of the brand purple

@@ -13,15 +13,11 @@ import {
   Typography,
 } from "@mui/material";
 import { Pause, PlayArrow, SkipNext, SkipPrevious } from "@mui/icons-material";
-import { Forward15Icon, Replay15Icon } from "./Skip15Icons";
+import { Forward15Icon, Replay15Icon } from "@/ui/Skip15Icons.view.tsx";
 import { CoverTile } from "./CoverTile";
 import { BottomSheet } from "../shell";
-import {
-  fmtTime,
-  SleepChip,
-  SpeedChip,
-  useScrubber,
-} from "@/audio/playback-ui";
+import { fmtTime, useScrubber } from "@/audio/playback-ui";
+import { SleepChip, SpeedChip } from "./PlaybackChips";
 import { useAudioPlayer, useAudioTime } from "@/audio/player";
 import { useI18n } from "@/i18n";
 import { SpeechSettings } from "./SpeechSettings";
