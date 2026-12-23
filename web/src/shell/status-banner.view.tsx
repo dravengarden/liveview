@@ -1,6 +1,6 @@
 // The two looks of the connection / version banner: a full-width bar on the top
 // edge and a tappable pill above the bottom chrome. Policy lives in
-// connection-store.ts, wiring in connection-banner.tsx.
+// app/connection-store.ts, wiring in app/connection.connector.tsx.
 
 import { Box, Button, CircularProgress } from "@mui/material";
 import CheckIcon from "@mui/icons-material/Check";

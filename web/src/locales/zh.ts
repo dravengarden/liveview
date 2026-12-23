@@ -289,5 +289,4 @@ export const zh: Dict = {
   "shell.zoomOut": "缩小",
   "shell.connectionLost": "离线模式 · 已下载的内容照常可用",
   "shell.reconnected": "已重新连接",
-  "shell.updateReloading": "有新版本 · {n} 秒后刷新",
 };

@@ -29,12 +29,12 @@ import {
   ContentViewer,
   Landing,
   PlaybackSheet,
-  ReconnectBanner,
   SettingsButton,
   Sidebar,
   SpatialPlaybackPreview,
   SyncIndicator,
 } from "@/components";
+import { ConnectionConnector } from "@/app/connection.connector.tsx";
 import { NowPlayingRow } from "@/components/NowPlayingRow";
 import {
   useFont,
@@ -204,7 +204,7 @@ export function App(): React.JSX.Element {
   // Detect a deploy when the tab returns to the foreground (an iOS home-screen
   // PWA otherwise resumes its frozen page and never picks one up) and raise the
   // blue "new version" banner instead of yanking the page out from under the
-  // reader/listener. See connectionStore + ReconnectBanner.
+  // reader/listener. See connectionStore + app/connection.connector.tsx.
   useAutoUpdate();
   // Drive the offline audio fill from app level, so it runs the moment the app
   // opens (not only while the Settings → Downloads panel is mounted).
@@ -849,7 +849,7 @@ export function App(): React.JSX.Element {
           /* Connection / version banner, above everything so it spans the width
               and pushes the view stack + mini-player down when shown. */
         }
-        <ReconnectBanner />
+        <ConnectionConnector />
         {
           /* The view stack (bookshelf + open book) fills the space above the
               persistent mini-player, which takes its own row below so it pushes

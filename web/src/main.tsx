@@ -4,6 +4,7 @@ import { App } from "./App";
 import { RegistryContext, scheduleTask } from "@effect/atom-react";
 import { Layer } from "effect";
 import { AtomRegistry } from "effect/reactivity";
+import { ConnectionLive } from "./app/connection.live.ts";
 import { application } from "./app-runtime.ts";
 import { AudioPlayerProvider } from "./audio/player";
 import { ShellLabelsConnector } from "./i18n/i18n.connector.tsx";
@@ -102,6 +103,7 @@ const registry = AtomRegistry.make({ scheduleTask, defaultIdleTTL: 400 });
 application.seedLive(
   registry,
   Layer.mergeAll(
+    ConnectionLive,
     I18nLive,
     LibraryLive,
     ReaderLive,

@@ -1,18 +1,14 @@
-// Connection / version banner store, sourced from the repository-owned shell
-// primitive. This file creates LiveView's singleton (probing "/api/version")
-// and re-exports the bound API the
-// rest of the app already imports from "@/connectionStore", so no caller changes.
+// LiveView's connection / version banner policy: the singleton (probing
+// "/api/version") that the socket and service-worker code reports into.
 //
 // The live-reload WebSocket (web/src/hooks/useWebSocket.ts) drives the reconnect
 // side; the version side is probed after each reconnect and on foreground
-// (web/src/hooks/useAutoUpdate.ts). Only the banner is shared React state (read
-// via useConnectionBanner); the WebSocket stays in the single useWebSocket hook.
+// (web/src/hooks/useAutoUpdate.ts). The banner itself is rendered through the
+// Connection service (app/connection.live.ts).
 
-import { type Banner, type BannerKind, createConnectionStore } from "@/shell";
+import { createConnectionStore } from "./app/connection-store.ts";
 import { applyReaderUpdate } from "./pwa-update.ts";
 import { setPwaBackendConnected } from "./pwa.ts";
-
-export type { Banner, BannerKind };
 
 export const connectionStore = createConnectionStore({
   versionUrl: "/api/version",
@@ -31,7 +27,7 @@ export const connectionStore = createConnectionStore({
 });
 
 // Bound re-exports — same named bindings the rest of liveview imports today, so
-// useWebSocket / useAutoUpdate / ReconnectBanner are untouched.
+// useWebSocket / useAutoUpdate are untouched.
 export const connectionReady = (): void => {
   setPwaBackendConnected(true);
   connectionStore.connectionReady();
@@ -40,8 +36,5 @@ export const connectionLost = (): number => {
   setPwaBackendConnected(false);
   return connectionStore.connectionLost();
 };
-export const applyUpdate = (): Promise<void> => connectionStore.applyUpdate();
 export const watchForegroundVersion = (): () => void =>
   connectionStore.watchForegroundVersion();
-export const useConnectionBanner = (): Banner | undefined =>
-  connectionStore.useConnectionBanner();

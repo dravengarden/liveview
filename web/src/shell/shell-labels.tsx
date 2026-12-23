@@ -1,6 +1,5 @@
 // ShellLabels — the user-visible strings the shell primitives render on their
-// own (close buttons, navigation landmarks, lightbox controls, connection
-// banner). The primitives stay business-free and dependency-free: they read
+// own (close buttons, navigation landmarks, lightbox controls). The primitives stay business-free and dependency-free: they read
 // these through a context whose default is plain English, and the host app
 // supplies translated labels once, near its i18n root.
 
@@ -18,10 +17,6 @@ export interface ShellLabels {
   readonly nextImage: string;
   readonly zoomIn: string;
   readonly zoomOut: string;
-  readonly connectionLost: string;
-  readonly reconnected: string;
-  /** The redeploy banner, with its live reload countdown in seconds. */
-  readonly updateReloading: (seconds: number) => string;
 }
 
 export const DEFAULT_SHELL_LABELS: ShellLabels = {
@@ -36,9 +31,6 @@ export const DEFAULT_SHELL_LABELS: ShellLabels = {
   nextImage: "Next image",
   zoomIn: "Zoom in",
   zoomOut: "Zoom out",
-  connectionLost: "Connection lost — reconnecting…",
-  reconnected: "Reconnected",
-  updateReloading: (seconds) => `New version · reloading in ${String(seconds)}s`,
 };
 
 const ShellLabelsContext = createContext<ShellLabels>(DEFAULT_SHELL_LABELS);

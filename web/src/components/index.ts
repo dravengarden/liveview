@@ -7,6 +7,5 @@ export { ChapterPager } from "./ChapterPager";
 export { PlaybackSheet } from "./PlaybackSheet";
 export { SpatialPlaybackPreview } from "./SpatialPlaybackPreview";
 export { Landing } from "./Landing";
-export { ReconnectBanner } from "./ReconnectBanner";
 export { ScrollToTopButton } from "./ScrollToTopButton";
 export { SyncIndicator } from "./SyncIndicator";

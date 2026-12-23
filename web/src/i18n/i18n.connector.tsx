@@ -19,9 +19,6 @@ export function ShellLabelsConnector({ children }: { readonly children: ReactNod
     nextImage: t("shell.nextImage"),
     zoomIn: t("shell.zoomIn"),
     zoomOut: t("shell.zoomOut"),
-    connectionLost: t("shell.connectionLost"),
-    reconnected: t("shell.reconnected"),
-    updateReloading: (n) => t("shell.updateReloading", { n }),
   }), [t]);
   return <ShellLabelsProvider labels={labels}>{children}</ShellLabelsProvider>;
 }

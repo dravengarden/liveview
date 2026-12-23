@@ -1,4 +1,4 @@
-// Connection store — the UI-free policy behind ConnectionBanner, for any app
+// Connection store — the UI-free policy behind the connection banner, for any app
 // that lives behind a long-lived socket and ships its own build id.
 //
 // The store side is a FACTORY (createConnectionStore) returning a fresh,
@@ -14,16 +14,11 @@
 //   - blue "update"       — a redeploy was detected; the floating overlay counts
 //                           down and clears caches + hard-reloads on its own.
 //
-// Only the banner is shared React state (read via useConnectionBanner); the
-// socket itself stays in the app, which just reports open/close here and reads
+// Only the banner is shared UI state (the `banner` store); the socket itself stays in the app, which just reports open/close here and reads
 // back the backoff delay.
 
-import { useSyncExternalStore } from "react";
-
-export type BannerKind = "down" | "reconnected" | "update";
-export interface Banner {
-  readonly kind: BannerKind;
-}
+import { memoryStore, type ReadableStore } from "@/_store/store.domain.ts";
+import type { Banner } from "./connection.domain.ts";
 
 export interface ConnectionStoreOptions {
   /** Build-id probe endpoint, for example "/api/version". */
@@ -64,12 +59,10 @@ export interface ConnectionStore {
   /** Probe for a new build whenever the tab returns to the foreground. Returns a
    *  cleanup fn for the effect. */
   watchForegroundVersion(): () => void;
-  /** useSyncExternalStore over this instance's banner. */
-  useConnectionBanner(): Banner | undefined;
+  /** The banner to show, if any. */
+  readonly banner: ReadableStore<Banner | undefined>;
   /** The current known build id — for cache-busting fetches keyed on the build. */
   version(): string | undefined;
-  /** Whether the outage banner is a transient offline notice. */
-  readonly offlineCapable: boolean;
 }
 
 // Surface the red banner once this many consecutive (re)connect cycles fail.
@@ -103,8 +96,7 @@ export function createConnectionStore(opts: ConnectionStoreOptions): ConnectionS
   const outageNoticeMs = opts.outageNoticeMs;
 
   // ─── Per-instance closure state (was module-level in liveview's store) ─────
-  let banner: Banner | undefined = undefined;
-  const listeners = new Set<() => void>();
+  const banner = memoryStore<Banner | undefined>(undefined);
   // Consecutive failed (re)connect cycles; reset to 0 on a successful open.
   let attempts = 0;
   // Whether the current outage actually surfaced the red banner — so the reopen
@@ -116,17 +108,6 @@ export function createConnectionStore(opts: ConnectionStoreOptions): ConnectionS
   // The build id this tab loaded against; re-probed after each reconnect and on
   // foreground. A change means the server was redeployed under a now-stale tab.
   let knownVersion: string | undefined = undefined;
-
-  function emit(): void {
-    for (const l of listeners) {
-      l();
-    }
-  }
-
-  function setBanner(next: Banner | undefined): void {
-    banner = next;
-    emit();
-  }
 
   async function probeVersion(): Promise<void> {
     let probed: string | undefined = undefined;
@@ -144,7 +125,7 @@ export function createConnectionStore(opts: ConnectionStoreOptions): ConnectionS
       return;
     }
     if (probed !== knownVersion) {
-      setBanner({ kind: "update" });
+      banner.set({ kind: "update" });
     }
   }
 
@@ -161,8 +142,8 @@ export function createConnectionStore(opts: ConnectionStoreOptions): ConnectionS
     // Recovered from a surfaced outage → flash green, but never stomp a sticky
     // blue update banner (it outranks everything). The async probe may replace
     // the green with blue moments later.
-    if (recovered && banner?.kind !== "update") {
-      setBanner({ kind: "reconnected" });
+    if (recovered && banner.get()?.kind !== "update") {
+      banner.set({ kind: "reconnected" });
       if (reconnectedTimer) {
         clearTimeout(reconnectedTimer);
       }
@@ -170,8 +151,8 @@ export function createConnectionStore(opts: ConnectionStoreOptions): ConnectionS
         reconnectedTimer = undefined;
         // Only clear if still green — don't stomp an update banner the probe
         // raised in the meantime.
-        if (banner?.kind === "reconnected") {
-          setBanner(undefined);
+        if (banner.get()?.kind === "reconnected") {
+          banner.set(undefined);
         }
       }, reconnectedDismissMs);
     }
@@ -186,13 +167,13 @@ export function createConnectionStore(opts: ConnectionStoreOptions): ConnectionS
     // An offline-capable app announces the outage once; later failed retries
     // of the same outage stay quiet.
     const announce = outageNoticeMs === undefined || !outageSurfaced;
-    if (attempts >= reconnectBannerThreshold && banner?.kind !== "update" && announce) {
+    if (attempts >= reconnectBannerThreshold && banner.get()?.kind !== "update" && announce) {
       outageSurfaced = true;
-      setBanner({ kind: "down" });
+      banner.set({ kind: "down" });
       if (outageNoticeMs !== undefined) {
         outageNoticeTimer = setTimeout(() => {
           outageNoticeTimer = undefined;
-          if (banner?.kind === "down") setBanner(undefined);
+          if (banner.get()?.kind === "down") banner.set(undefined);
         }, outageNoticeMs);
       }
     }
@@ -209,7 +190,7 @@ export function createConnectionStore(opts: ConnectionStoreOptions): ConnectionS
   }
 
   function updateAvailable(): void {
-    setBanner({ kind: "update" });
+    banner.set({ kind: "update" });
   }
 
   // Probe for a new build whenever the tab returns to the foreground. An installed
@@ -226,21 +207,6 @@ export function createConnectionStore(opts: ConnectionStoreOptions): ConnectionS
     };
     globalThis.document.addEventListener("visibilitychange", onVisible);
     return () => globalThis.document.removeEventListener("visibilitychange", onVisible);
-  }
-
-  function subscribe(listener: () => void): () => void {
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
-  }
-
-  function useConnectionBanner(): Banner | undefined {
-    return useSyncExternalStore(
-      subscribe,
-      () => banner,
-      () => banner,
-    );
   }
 
   function version(): string | undefined {
@@ -261,8 +227,7 @@ export function createConnectionStore(opts: ConnectionStoreOptions): ConnectionS
     updateAvailable,
     applyUpdate: opts.applyUpdate ?? applyUpdate,
     watchForegroundVersion,
-    useConnectionBanner,
+    banner,
     version,
-    offlineCapable: outageNoticeMs !== undefined,
   };
 }

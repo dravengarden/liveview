@@ -299,5 +299,4 @@ export const en: Dict = {
   "shell.zoomOut": "Zoom out",
   "shell.connectionLost": "Offline · downloaded books still work",
   "shell.reconnected": "Reconnected",
-  "shell.updateReloading": "New version · reloading in {n}s",
 };
