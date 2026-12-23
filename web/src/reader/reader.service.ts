@@ -151,8 +151,10 @@ export class ReadingPositions extends Context.Service<ReadingPositions, {
    *  rendition-aware resume: text + audio chapters share one per-book progress
    *  table, so resuming a rendition must pick the newest row whose path is in
    *  THAT rendition's spine — not the globally-newest (which may be the other
-   *  rendition). */
-  readonly loadBook: (slug: string) => Promise<ProgressEntry[]>;
+   *  rendition). Answers from the local copy; `restoring` names a chapter whose
+   *  scroll position depends on the answer, so without a position written on
+   *  this device the server gets a moment to answer first. */
+  readonly loadBook: (slug: string, restoring?: string) => Promise<ProgressEntry[]>;
   /** Fetch the latest-read chapter of every book (newest first), for the
    *  landing "continue reading" indicators. */
   readonly loadRecent: () => Promise<ProgressEntry[]>;

@@ -68,9 +68,12 @@ Narration units carry the one-based source block line. The renderer emits `data-
 
 ### req-rn0009: Progress isolation
 
-An older server scroll row must not overwrite a newer local position.
+An older server scroll row must not overwrite a newer local position. That holds across a relaunch: the device keeps its latest positions, and a chapter it has no position for waits briefly for the server's row instead of trusting the local copy.
 
 - Verified-by: `test:web/src/scrollCache.test.ts::server rows never regress a newer local scroll position`
+- Verified-by: `test:web/src/scrollCache.test.ts::a stale local copy never regresses a row the server just delivered`
+- Verified-by: `test:web/src/reader/progress-client.test.ts::a relaunch reopens a chapter where this device left it, not where older rows say`
+- Verified-by: `test:web/src/reader/progress-client.test.ts::a chapter without a position from this device is restored from the server's row`
 
 ### req-rn0010: Contents selection and reveal
 

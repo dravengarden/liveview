@@ -211,7 +211,7 @@ export function createReaderNavigation(
     }
     if (claimed !== epoch) return;
     // Load the book's progress first so the doc restores its scroll.
-    if (slug) await progress.loadBook(slug);
+    if (slug) await progress.loadBook(slug, path);
     if (claimed !== epoch) return;
     move({ path });
     if (rendition !== "audio") loadBody(path, lang, rendition);

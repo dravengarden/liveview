@@ -17,3 +17,11 @@ test("server rows never regress a newer local scroll position", () => {
   ]);
   assert.equal(ratios.get("b/01"), 0.9);
 });
+
+test("a stale local copy never regresses a row the server just delivered", () => {
+  const ratios = new Map<string, number>();
+  const newestAt = new Map<string, number>();
+  seedScrollCache(ratios, newestAt, [{ path: "b/01", scroll: 0.7, updated_at: 2_000 }]);
+  seedScrollCache(ratios, newestAt, [{ path: "b/01", scroll: 0.2, updated_at: 1_000 }]);
+  assert.equal(ratios.get("b/01"), 0.7);
+});

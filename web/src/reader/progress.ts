@@ -19,10 +19,42 @@ export type ReadingProgress = Context.Service.Shape<typeof ReadingPositions>;
 
 const SAVE_DEBOUNCE_MS = 800;
 
-export function createReadingProgress(): ReadingProgress {
+const POSITIONS_KEY = "lv-reading-positions";
+const MAX_POSITIONS = 100;
+
+/** This device's latest positions, oldest first. The next launch restores the
+ *  reader from the local copy of the server's rows, which is older than the last
+ *  thing read here: without these it would reopen a chapter where the session
+ *  before left it, or at its top. */
+function readPositions(): ProgressEntry[] {
+  try {
+    const rows: unknown = JSON.parse(localStorage.getItem(POSITIONS_KEY) ?? "[]");
+    if (!Array.isArray(rows)) return [];
+    return (rows as Partial<ProgressEntry>[]).filter((r): r is ProgressEntry =>
+      typeof r?.path === "string" && typeof r.scroll === "number" &&
+      typeof r.updated_at === "number"
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writePositions(rows: readonly ProgressEntry[]): void {
+  try {
+    localStorage.setItem(POSITIONS_KEY, JSON.stringify(rows));
+  } catch {
+    // Private mode / quota: the server's rows still restore most positions.
+  }
+}
+
+export function createReadingProgress(
+  read: typeof contentFetch = contentFetch,
+): ReadingProgress {
   const ratios = new Map<string, number>();
-  // Wall-clock ms of this device's last write per path (see seedScrollCache).
-  const writtenAt = new Map<string, number>();
+  // Wall-clock ms at which each known position was written (see seedScrollCache).
+  const newestAt = new Map<string, number>();
+  let positions = readPositions();
+  seedScrollCache(ratios, newestAt, positions);
   // One mirrored store per open doc path, created on first write.
   const stores = new Map<string, MirroredStore<number>>();
 
@@ -45,10 +77,10 @@ export function createReadingProgress(): ReadingProgress {
     options: { cacheFirst: true } | { fresh: true },
   ): Promise<ProgressEntry[]> => {
     try {
-      const res = await contentFetch(url, options);
+      const res = await read(url, options);
       if (!res.ok) return [];
       const rows = (await res.json()) as ProgressEntry[];
-      seedScrollCache(ratios, writtenAt, rows);
+      seedScrollCache(ratios, newestAt, rows);
       return rows; // backend orders newest-first
     } catch {
       return [];
@@ -60,14 +92,24 @@ export function createReadingProgress(): ReadingProgress {
     // so a network-first read here is what made the offline jump lag — it ate the
     // connect timeout. Serve the last-known rows from cache instantly; the live
     // progress is also tracked locally, so slightly-stale resume is fine.
-    loadBook: (slug) =>
-      load(`/api/progress?book=${encodeURIComponent(slug)}`, { cacheFirst: true }),
+    // The local copy of a chapter this device never wrote may be older than the
+    // server's row, and nothing here would notice.
+    loadBook: (slug, restoring) =>
+      load(
+        `/api/progress?book=${encodeURIComponent(slug)}`,
+        restoring === undefined || positions.some((r) => r.path === restoring)
+          ? { cacheFirst: true }
+          : { fresh: true },
+      ),
     // fresh: live history online, last-known offline.
     loadRecent: () => load("/api/progress/recent", { fresh: true }),
     savedScroll: (path) => ratios.get(path),
     save: (path, scroll) => {
+      const row: ProgressEntry = { path, scroll, updated_at: Date.now() };
       ratios.set(path, scroll);
-      writtenAt.set(path, Date.now());
+      newestAt.set(path, row.updated_at);
+      positions = [...positions.filter((r) => r.path !== path), row].slice(-MAX_POSITIONS);
+      writePositions(positions);
       storeFor(path).set(scroll);
     },
     // iOS backgrounds the native shell and home-screen PWAs without `pagehide`,
