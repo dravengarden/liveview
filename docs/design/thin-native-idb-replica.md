@@ -13,6 +13,10 @@ description: Thin native host, IndexedDB replica, and TypeScript OTA architectur
 | **Supersedes (storage ownership)** | [docs/offline-first.md](../offline-first.md) §5 (native blob store), [docs/offline-first-plan.md](../offline-first-plan.md) P3 native store, [docs/offline-rearchitecture.md](../offline-rearchitecture.md) (SQLite + Rust plugin as source of truth), [docs/ota-optimization.md](../ota-optimization.md) (plugin-owned app-root store) |
 | **Does not supersede** | [docs/core-requirements.md](../core-requirements.md) (product gate), Merkle DAG identity of covers/backdrops, native ownership of background audio / lock-screen, protocol compatibility rule (version stays 1), SW-on-iOS rejection, O(1) Downloads stats, `lvsync://localhost` origin |
 
+> **File names.** This record names the web files of its time. `components/` and
+> `hooks/` have since moved into feature directories; [web modules](../../specs/architecture/web-modules.md)
+> describes the current layout.
+
 ---
 
 ## Overview

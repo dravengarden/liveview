@@ -5,10 +5,9 @@ import preview from "#storybook/preview.tsx";
 import { ContentsConnector } from "./contents.connector.tsx";
 import {
   EmptyContents,
-  HUGE_CONTENTS,
   HugeContents,
+  OfflineContents,
   PlayingContents,
-  SHORT_CONTENTS,
   ShortContents,
 } from "./reader.fixtures.ts";
 
@@ -16,10 +15,8 @@ const meta = preview.meta({
   title: "Reader/Contents",
   component: ContentsConnector,
   args: {
-    tree: SHORT_CONTENTS,
     visible: true,
     persistent: true,
-    unavailable: undefined,
     onSelected: () => undefined,
   },
   decorators: [(Story) => (
@@ -37,15 +34,12 @@ export const Playing = meta.story({
   ...scene({ fixtureName: "playing", fixtures: PlayingContents }),
 });
 export const Offline = meta.story({
-  args: { unavailable: (path) => path.includes("/hills/") },
-  ...scene({ fixtureName: "offline", fixtures: ShortContents }),
+  ...scene({ fixtureName: "offline", fixtures: OfflineContents }),
 });
 export const Empty = meta.story({
-  args: { tree: [] },
   ...scene({ fixtureName: "empty", fixtures: EmptyContents }),
 });
 export const Huge = meta.story({
-  args: { tree: HUGE_CONTENTS },
   ...scene({ fixtureName: "huge", fixtures: HugeContents }),
 });
 export const AllOpen = meta.story({

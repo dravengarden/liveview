@@ -9,7 +9,7 @@ import {
   NewerRelease,
   NoRelease,
 } from "./native-release.fixtures.ts";
-import { NativeReleaseUpdatePrompt } from "./native-release-update.connector.tsx";
+import { NativeReleaseUpdatePrompt } from "@/app/native-release.connector.tsx";
 
 const meta = preview.meta({
   title: "Shell/Native release",

@@ -1,18 +1,26 @@
 // What the reader shows, derived from where it is and from the catalog, and the
 // session that keeps the page, the widget and the playback engine in step.
 
-import { Effect } from "effect";
-import { Atom } from "effect/reactivity";
+import { persistent, tracked, trackedStream } from "@construct/runtime";
+import { Effect, Stream } from "effect";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { AppRuntime } from "@/app-runtime.ts";
 import { serviceAtom, storeAtom, writableStoreAtom } from "@/app/store-atom.ts";
+import { type BookAudioPlan, bookAudioPlan } from "@/audio/book-plan.domain.ts";
+import { contentsAudio } from "@/audio/contents.domain.ts";
 import type { NowPlaying, Track } from "@/audio/playback.domain.ts";
 import { I18n } from "@/i18n/i18n.service.ts";
-import { Playback } from "@/playback/playback.service.ts";
+import { Shelf } from "@/library/library.service.ts";
+import { OfflineAudio, Playback } from "@/playback/playback.service.ts";
 import { findNode, flattenTracks } from "@/readerTree.domain";
 import { DevicePreferences } from "@/settings/settings.service.ts";
+import { LiveUpdates, Reachability } from "@/sync/sync.service.ts";
+import { watching } from "@/sync/watching.ts";
+import { whileMounted } from "@/sync/while-mounted.ts";
 import type { Book, LangInfo, RenditionInfo, TreeNode } from "@/types/content.domain";
 import { spineKey } from "./catalog.domain.ts";
 import { bookSlugOf } from "./location.domain.ts";
-import { shelfProgress } from "./progress.domain.ts";
+import { chapterUnavailable } from "./offline.domain.ts";
 import { engineShouldLoad, followEngine, narrates, onPlayingBook } from "./readAlong.domain.ts";
 import {
   Notices,
@@ -24,7 +32,7 @@ import {
 
 export const readerNavigation = serviceAtom("reader navigation", ReaderNavigation);
 export const readingPositions = serviceAtom("reading positions", ReadingPositions);
-export const readerCatalog = serviceAtom("reader catalog", ReaderCatalog);
+const readerCatalog = serviceAtom("reader catalog", ReaderCatalog);
 
 export const readerLocation = storeAtom(
   "reader location",
@@ -38,14 +46,11 @@ export const notice = writableStoreAtom("notice", Effect.map(Notices, (s) => s.c
 
 export const books = storeAtom("books", Effect.map(ReaderCatalog, (s) => s.books));
 const textForest = storeAtom("text contents", Effect.map(ReaderCatalog, (s) => s.textForest));
-const audioForest = storeAtom("audio contents", Effect.map(ReaderCatalog, (s) => s.audioForest));
 const spines = storeAtom("book contents", Effect.map(ReaderCatalog, (s) => s.spines));
-const recent = storeAtom("recent progress", Effect.map(ReaderCatalog, (s) => s.recent));
 
 /** The page's fixed facts and gestures. */
 export const readerPage = serviceAtom("reader page", ReaderPage);
 export const pageResumes = storeAtom("page resumes", Effect.map(ReaderPage, (s) => s.resumes));
-export const readsOffline = storeAtom("reads offline", Effect.map(ReaderPage, (s) => s.offline));
 
 // State of other features, read from its owning Service: a Model cannot import
 // another Model.
@@ -56,6 +61,11 @@ const readingLayout = storeAtom(
 );
 const transport = storeAtom("reader transport", Effect.map(Playback, (s) => s.transport));
 const spokenLine = storeAtom("reader spoken line", Effect.map(Playback, (s) => s.readAlong));
+const shelfProgress = storeAtom("widget progress", Effect.map(Shelf, (s) => s.progress));
+const downloadedText = storeAtom(
+  "downloaded chapters",
+  Effect.map(Reachability, (s) => s.downloadedText),
+);
 const engine = serviceAtom("reader engine", Effect.map(Playback, (s) => s.commands));
 
 /** The chapter loaded in the engine. */
@@ -63,6 +73,9 @@ export const nowPlaying = Atom.make((get) => get(transport).nowPlaying);
 
 /** The chapter shown, or null on the shelf. */
 export const openPath = Atom.make((get) => get(readerLocation).path);
+// Separate from the location, which also changes with every chapter.
+const shownLang = Atom.make((get) => get(readerLocation).lang);
+const shownRendition = Atom.make((get) => get(readerLocation).rendition);
 /** The open book, or null on the shelf. */
 export const openSlug = Atom.make((get) => {
   const path = get(openPath);
@@ -165,7 +178,7 @@ export const narration = Atom.make((get) => ({
 }));
 
 /** The open chapter as the engine loads it, with the book's order as queue. */
-export const openNarration: Atom.Atom<
+const openNarration: Atom.Atom<
   { readonly chapter: Omit<NowPlaying, "chapterLabel">; readonly queue: Track[] } | null
 > = Atom.make((get) => {
   const book = get(openBook);
@@ -184,11 +197,6 @@ export const openNarration: Atom.Atom<
   };
 });
 
-/** Reading and listening progress by book, for the shelf cards. */
-export const progressBySlug = Atom.make((get) =>
-  shelfProgress(get(recent), get(textForest), get(audioForest), get(uiLang))
-);
-
 /** Name the window after what is being read: it shows in the browser tab,
  *  history, and the iOS app switcher, where a raw `<slug>/<file>.md` path means
  *  nothing. */
@@ -198,6 +206,155 @@ export const windowTitle = Atom.make((get) => {
   const book = get(openBookLabel);
   return chapter && chapter !== book ? `${chapter} · ${book}` : chapter || book || "LiveView";
 });
+
+/** A book's contents, refreshed while observed. Starts as `initial`. */
+function refreshedContents(
+  initial: TreeNode[],
+  slug: string,
+  rendition: string,
+): Atom.Atom<TreeNode[]> {
+  const refreshed = persistent(AppRuntime.atom(
+    trackedStream(
+      "refresh book contents",
+      Stream.unwrap(Effect.map(OfflineAudio, (s) => s.contents(initial, slug, rendition))),
+      true,
+    ),
+  ));
+  return Atom.make((get) => AsyncResult.getOrElse(get(refreshed), () => initial));
+}
+const refreshingContents = Atom.make((get) => {
+  const slug = get(openSlug);
+  const initial = get(openContents);
+  return slug === null ? openContents : refreshedContents(initial, slug, get(shownRendition));
+});
+/** The open book's contents, refreshed while it is read: synthesis updates its
+ *  audio, and feeds the downloader even while the contents drawer is shut. */
+export const contentsTree: Atom.Atom<TreeNode[]> = Atom.make((get) => get(get(refreshingContents)));
+
+const voicePreferenceOf = (slug: string | null, rendition: string, lang: string) =>
+  storeAtom(
+    "voice preference",
+    Effect.map(OfflineAudio, (s) => s.voicePreference(slug ?? undefined, rendition, lang)),
+  );
+const voicePreference = Atom.make((get) =>
+  voicePreferenceOf(get(openSlug), get(shownRendition), get(shownLang))
+);
+
+/** The chapter loaded in the engine, if it belongs to the open edition. Its own
+ *  voice and chapter then lead that chapter's audio lines. */
+export const loadedHere = Atom.make((get) => {
+  const playing = get(nowPlaying);
+  return playing !== null && playing.bookSlug === get(openSlug) &&
+      playing.rendition === get(shownRendition) && playing.lang === get(shownLang)
+    ? playing
+    : null;
+});
+
+/** The audio of every chapter of the open book that has some. */
+export const chapterAudio = Atom.make((get) => {
+  const loaded = get(loadedHere);
+  return contentsAudio(
+    get(contentsTree),
+    get(shownLang),
+    get(get(voicePreference)),
+    loaded?.voice,
+    loaded?.chapterPath,
+  );
+});
+
+/** Offline: whether a chapter of the open book is not on this device. Undefined
+ *  while every chapter opens. */
+export const unavailableChapters = Atom.make((get) => {
+  const edition = { lang: get(shownLang), rendition: get(shownRendition) };
+  return chapterUnavailable(get(downloadedText), edition, get(openBook));
+});
+
+/** What to download of the open book, as text: synthesis polls may change
+ *  unrelated voices or titles, and only a changed selection should replace the
+ *  running preload and interrupt its bounded inspection. */
+const openBookPlan = Atom.make((get) => {
+  const loaded = get(loadedHere);
+  const focus = loaded && get(transport).playing ? loaded.chapterPath : get(openPath);
+  return JSON.stringify(bookAudioPlan(get(chapterAudio), focus));
+});
+
+/** Downloads the open book's audio, nearest to the listener first. Mount once. */
+export const openBookPreload = Atom.make((get) => get(preload(get(openBookPlan))));
+// A replaced plan stops at once, so that returning to it soon starts it again:
+// the downloader follows the plan that was started last.
+const preload = Atom.family((plan: string) =>
+  persistent(Atom.setIdleTTL(
+    AppRuntime.atom(
+      tracked(
+        "preload book audio",
+        Effect.flatMap(OfflineAudio, (s) => s.preload(JSON.parse(plan) as BookAudioPlan)),
+        true,
+      ),
+    ),
+    0,
+  ))
+);
+
+/** Reads the open TEXT chapter aloud: hands the engine this chapter on the `text`
+ *  rendition (units-driven synthesis on the server) with the text spine as its
+ *  queue, so the in-place highlight follows the spoken sentence in the rich
+ *  reader. One tap starts speaking, and the view stays. A plain function, for
+ *  the reason given at `playbackCommands`. */
+export const readAloud = Atom.make((get) => {
+  const { playChapter } = get(engine);
+  const { registry } = get;
+  return () => {
+    const open = registry.get(openNarration);
+    if (open) playChapter({ ...open.chapter, rendition: "text" }, open.queue, true);
+  };
+});
+
+/** Opens whatever is playing, in its own mode: the audiobook page for an audio
+ *  rendition, or the text chapter for a read-aloud. */
+export const goToPlaying = Atom.make((get) => {
+  const { openAudiobook, openFile } = get(readerNavigation);
+  const { registry } = get;
+  return () => {
+    const playing = registry.get(nowPlaying);
+    if (!playing) return;
+    const { bookSlug, chapterPath, lang, rendition } = playing;
+    if (rendition === "audio") openAudiobook(bookSlug, chapterPath, "playing");
+    else openFile(chapterPath, lang, rendition, "playing");
+  };
+});
+
+/** A chapter is loaded that is not the one on screen. */
+export const playingElsewhere = Atom.make((get) => {
+  const playing = get(nowPlaying);
+  return playing !== null &&
+    (playing.chapterPath !== get(openPath) || playing.rendition !== get(shownRendition));
+});
+
+/** Refreshes the shelf when the server deploys. Mount once. */
+export const watchDeploys = whileMounted(
+  "watch for deploys",
+  Effect.map(ReaderCatalog, (s) => s.watchDeploys),
+);
+
+/** Shows chapters and contents as the server pushes them. Mount once: a page
+ *  owns exactly one live connection, whatever is being read. */
+export const liveReading = whileMounted(
+  "follow live updates",
+  Effect.gen(function* () {
+    const { open } = yield* LiveUpdates;
+    const { applyLive, location } = yield* ReaderNavigation;
+    const { applyTree } = yield* ReaderCatalog;
+    return watching(() =>
+      open({
+        onContentUpdate: applyLive,
+        onTreeUpdate: (forest) => {
+          const { path } = location.get();
+          applyTree(forest, path === null ? null : bookSlugOf(path));
+        },
+      })
+    );
+  }),
+);
 
 /** Keeps the page around the reader in step with it. Mount once, for as long as
  *  the app runs. */
@@ -222,7 +379,7 @@ export const readerSession = Atom.make((get) => {
     { immediate: true },
   );
   get.subscribe(
-    Atom.make((get) => ({ books: get(books), progress: get(progressBySlug) })),
+    Atom.make((get) => ({ books: get(books), progress: get(shelfProgress) })),
     ({ books, progress }) => page.publishWidget(books, progress),
     { immediate: true },
   );

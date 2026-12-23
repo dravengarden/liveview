@@ -1,13 +1,5 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReadableStore } from "@/_store/store.domain.ts";
 import type { Mark, SpokenContent } from "@/types/content.domain";
 import { chapterMedia } from "@/audioHash";
 import { contentFetch } from "@/native-sync";
@@ -84,6 +76,7 @@ import {
   type NowPlaying,
   type Track,
 } from "./playback.domain";
+import { PlaybackEngineBridge } from "@/playback/engine-bridge.ts";
 import type { PlaybackCommands, PlaybackTransport } from "@/playback/playback.domain.ts";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -92,14 +85,13 @@ import type { PlaybackCommands, PlaybackTransport } from "@/playback/playback.do
 // Why a root-level provider: the audio element and all playback state live here,
 // ABOVE every view, so navigating (bookshelf ⇄ reader, chapter ⇄ chapter, book ⇄
 // book, text ⇄ audio) never unmounts the <audio> — playback is decoupled from
-// the screen and simply doesn't stop. Views (the read-along reader, the mini
-// player) observe this state; they don't own the audio. This is the standard
-// "persistent player = mounted-at-root context" pattern.
+// the screen and simply doesn't stop. Views never read this component: each commit
+// is published to the Playback service, and Connectors follow the part they show.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** The transport state plus the commands that drive it, as one context value.
+/** The transport state plus the commands that drive it, published together.
  *  Connectors read them apart, through `playback/playback.model.ts`. */
-export type AudioPlayer = PlaybackTransport & PlaybackCommands;
+type AudioPlayer = PlaybackTransport & PlaybackCommands;
 
 // Device-local FAST PATH for the resume position + rate. The cross-device
 // authority (+ the >8s same-chapter reconcile) now lives in the `mirroredStore`s
@@ -118,18 +110,6 @@ function query(path: string, lang: string, rendition: string): string {
     encodeURIComponent(lang)
   }&rendition=${encodeURIComponent(rendition)}`;
 }
-
-const Ctx = createContext<AudioPlayer | null>(null);
-const ReadAlongCtx = createContext<AudioReadAlong | null>(null);
-// Preparation changes independently from the transport and never ticks the
-// app-wide player context. Only the status surfaces subscribe to it.
-const PreparationCtx = createContext<SpeechPreparation | null>(null);
-export interface AudioTimeStore {
-  getSnapshot: () => AudioTime;
-  subscribe: (listener: () => void) => () => void;
-}
-const TimeCtx = createContext<AudioTimeStore | null>(null);
-const NOOP_SUBSCRIBE = (): () => void => () => undefined;
 
 export function AudioPlayerProvider(
   { children }: { children: React.ReactNode },
@@ -162,8 +142,8 @@ export function AudioPlayerProvider(
     currentProgress: 0,
   });
   const timeListenersRef = useRef(new Set<() => void>());
-  const timeStore = useMemo<AudioTimeStore>(() => ({
-    getSnapshot: () => timeSnapshotRef.current,
+  const timeStore = useMemo<ReadableStore<AudioTime>>(() => ({
+    get: () => timeSnapshotRef.current,
     subscribe: (listener) => {
       timeListenersRef.current.add(listener);
       return () => {
@@ -174,7 +154,7 @@ export function AudioPlayerProvider(
   const [queue, setQueue] = useState<Track[]>([]);
   const [queueIndex, setQueueIndex] = useState(-1);
   // Raised once when a fresh load adopts a newer resume point from another
-  // device (see the server-reconcile effect). App reads it to toast "已同步…".
+  // device (see the server-reconcile effect). `readerSession` reads it to toast "已同步…".
   const [syncNotice, setSyncNotice] = useState<
     { message: string; seq: number } | null
   >(null);
@@ -1768,70 +1748,20 @@ export function AudioPlayerProvider(
   }, [currentTime, duration, currentProgress]);
 
   return (
-    <Ctx.Provider value={value}>
-      <ReadAlongCtx.Provider value={readAlong}>
-        <TimeCtx.Provider value={timeStore}>
-          <PreparationCtx.Provider value={preparation}>
-            {children}
-            {
-              /* The single, always-mounted narration element — never unmounts, so
-                playback survives every in-app navigation. */
-            }
-            <audio ref={audioRef} preload="metadata" hidden />
-          </PreparationCtx.Provider>
-        </TimeCtx.Provider>
-      </ReadAlongCtx.Provider>
-    </Ctx.Provider>
+    <>
+      {/* Before `children`, so that they find the engine's committed state. */}
+      <PlaybackEngineBridge
+        player={value}
+        readAlong={readAlong}
+        preparation={preparation}
+        clock={timeStore}
+      />
+      {children}
+      {
+        /* The single, always-mounted narration element — never unmounts, so
+          playback survives every in-app navigation. */
+      }
+      <audio ref={audioRef} preload="metadata" hidden />
+    </>
   );
-}
-
-export function useAudioPlayer(): AudioPlayer {
-  const ctx = useContext(Ctx);
-  if (!ctx) {
-    throw new Error(
-      "useAudioPlayer must be used within an AudioPlayerProvider",
-    );
-  }
-  return ctx;
-}
-
-export function useAudioPreparation(): SpeechPreparation | null {
-  return useContext(PreparationCtx);
-}
-
-/** Read-along state (sentences + the spoken index). Changes once per sentence,
- *  so only the surfaces that render the highlight should subscribe. */
-export function useAudioReadAlong(): AudioReadAlong {
-  const ctx = useContext(ReadAlongCtx);
-  if (!ctx) {
-    throw new Error(
-      "useAudioReadAlong must be used within an AudioPlayerProvider",
-    );
-  }
-  return ctx;
-}
-
-/** The fast-ticking playback clock (`currentTime`/`duration`/`currentProgress`).
- *  Read it ONLY where you actually render the moving value (scrubbers, progress
- *  dots, the read-along wipe) — subscribing here re-renders ~4×/s while playing,
- *  whereas `useAudioPlayer()` stays still through a tick. */
-export function useAudioTime(enabled = true): AudioTime {
-  const store = useContext(TimeCtx);
-  if (!store) {
-    throw new Error("useAudioTime must be used within an AudioPlayerProvider");
-  }
-  return useSyncExternalStore(
-    enabled ? store.subscribe : NOOP_SUBSCRIBE,
-    store.getSnapshot,
-    store.getSnapshot,
-  );
-}
-
-/** The clock itself, for a subscriber that is not a component. */
-export function useAudioClock(): AudioTimeStore {
-  const store = useContext(TimeCtx);
-  if (!store) {
-    throw new Error("useAudioClock must be used within an AudioPlayerProvider");
-  }
-  return store;
 }

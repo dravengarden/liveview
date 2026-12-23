@@ -2,16 +2,15 @@ import { useConstructResult } from "@construct/runtime/react";
 import { useAtomMount, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import type { ReactNode } from "react";
-import { nativeReleaseChannelLabel, type NativeReleaseSource } from "./native-release.domain.ts";
+import { nativeReleaseChannelLabel, type NativeReleaseSource } from "@/shell/native-release.domain.ts";
 import {
   dismissNativeRelease,
   nativeReleaseOffered,
   openNativeStore,
   watchNativeRelease,
-} from "./native-release.model.ts";
-import { NativeReleaseUpdateView } from "./native-release-update.view.tsx";
-
-export type NativeReleaseUpdatePromptProps = NativeReleaseSource;
+} from "@/shell/native-release.model.ts";
+import { nativeReleaseSource } from "./connection.model.ts";
+import { NativeReleaseUpdateView } from "@/shell/native-release-update.view.tsx";
 
 const LABELS = {
   title: "A new version is available",
@@ -23,7 +22,7 @@ const LABELS = {
 
 /** The prompt for a newer native release. */
 export function NativeReleaseUpdatePrompt(
-  { appId, manifestUrl }: NativeReleaseUpdatePromptProps,
+  { appId, manifestUrl }: NativeReleaseSource,
 ): ReactNode {
   useAtomMount(watchNativeRelease({ appId, manifestUrl }));
   const offer = useAtomValue(nativeReleaseOffered);
@@ -44,4 +43,10 @@ export function NativeReleaseUpdatePrompt(
       onOpen={() => openStore(channel.url)}
     />
   );
+}
+
+/** Points to the store when a newer native app was released. */
+export function NativeReleaseConnector(): ReactNode {
+  const source = useAtomValue(nativeReleaseSource);
+  return source && <NativeReleaseUpdatePrompt {...source} />;
 }

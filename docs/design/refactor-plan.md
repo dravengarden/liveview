@@ -12,6 +12,10 @@ sections they concern. Scope: the web reader
 (`src/`). The native shell (`app/`) is out of scope except where the web side
 stops depending on it incorrectly.
 
+> **File names.** This record names the web files of its time. `components/` and
+> `hooks/` have since moved into feature directories; [web modules](../../specs/architecture/web-modules.md)
+> describes the current layout.
+
 ## 1. Verdict
 
 The repository is not uniformly rotten, but its two most-edited files have
@@ -636,7 +640,7 @@ Follow-up record (2026-11-05): the items first deferred above are done.
   replica's offline probe and `readingOffline`. A network-class change now
   updates the offline flag before notifying listeners.
 - The `nativeAudioRecovery` and `readAlongRecovery` checks on moved code are
-  behavioural tests (`hooks/readAlongCache.ts` holds the read-along cache
+  behavioural tests (`reader/readAlongCache.domain.ts` holds the read-along cache
   rules). Checks that read Swift and component markup stay source checks.
 
 - Chapter lookup (§5.2): the request context (`ReqCtx::chapter` and

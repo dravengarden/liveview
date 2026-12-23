@@ -2,7 +2,7 @@ import { valueFixture } from "@construct/core";
 import { Effect } from "effect";
 import { memoryStore } from "@/_store/store.domain.ts";
 import type { BannerKind } from "./connection.domain.ts";
-import { Connection, UpdateFailed } from "./connection.service.ts";
+import { Connection, ReleaseChannel, UpdateFailed } from "./connection.service.ts";
 
 const showing = (
   kind: BannerKind | undefined,
@@ -24,3 +24,6 @@ export const alternatives = {
 export const failures = {
   "update-failed": showing("update", Effect.fail(new UpdateFailed({ cause: "offline" }))),
 };
+
+/** This build was given no release channel. */
+export const NoReleaseChannel = valueFixture(ReleaseChannel, { source: memoryStore(null) });

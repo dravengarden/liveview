@@ -4,20 +4,19 @@
 
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Exit } from "effect";
-import { type ReactNode, useCallback, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useCallback, useRef, useState } from "react";
 import { fmtTime, type NowPlaying, RATES } from "@/audio/playback.domain.ts";
 import { fmtSleep, SLEEP_MINUTES } from "@/audio/sleep-timer.domain.ts";
 import type { SpeechOptions } from "@/audio/voice-model.domain.ts";
 import { useScrubber } from "@/audio/use-scrubber.ts";
-import { useReadingOffline } from "@/hooks/useOfflineReading.ts";
 import { i18n } from "@/i18n/i18n.model.ts";
 import type { Translate } from "@/i18n/i18n.domain.ts";
 import { DockPortal } from "@/shell/bottom-dock.tsx";
 import { BottomSheet } from "@/shell/bottom-sheet.tsx";
+import { readingOffline } from "@/sync/sync.model.ts";
 import { READING_COLUMN_MAX } from "@/types/settings.domain.ts";
 import { CoverTileView } from "@/ui/CoverTile.view.tsx";
 import { ProgressFilament } from "@/ui/ProgressFilament.view.tsx";
-import { ScrollToTopButtonView } from "@/ui/ScrollToTopButton.view.tsx";
 import {
   SelectChip,
   type SelectChipProps,
@@ -44,7 +43,6 @@ import { preparationStatus } from "./preparation.domain.ts";
 import { ElapsedLabel, PlaybackPreparationView } from "./playback-preparation.view.tsx";
 import { PlaybackProgressMirror } from "./progress-mirror.ts";
 import { ReadAlongWipe } from "./read-along-wipe.ts";
-import { useScrolledPast } from "./scrolled-past.ts";
 import { BarScrubber, type ScrubberProps, SheetScrubber } from "./scrubber.view.tsx";
 import { speechEditor } from "./speech-editor.model.ts";
 import {
@@ -135,7 +133,7 @@ export function PlaybackPreparation(
   const preparation = useAtomValue(playbackPreparation);
   const transport = useAtomValue(playbackTransport);
   const { togglePlay, chooseVoice } = useAtomValue(playbackCommands);
-  const offline = useReadingOffline();
+  const offline = useAtomValue(readingOffline);
   const status = preparationStatus(transport, preparation, { timeline, offline });
   const retry = (): void => {
     if (transport.error) togglePlay();
@@ -530,8 +528,10 @@ export interface AudiobookPlayerProps {
   /** Persist playback progress (chapter path + 0..1 fraction) — same store as
    *  text reading, so the shelf card can show an audio %. */
   readonly onSaveScroll?: (path: string, ratio: number) => void;
-  /** Footer under the read-along text — the prev/next <ChapterPager>. */
+  /** Footer under the read-along text — the prev/next chapter pager. */
   readonly footer?: ReactNode;
+  /** The control that returns the given scroller to its top. */
+  readonly scrollToTop?: ((scroller: RefObject<HTMLElement | null>) => ReactNode) | undefined;
 }
 
 /** The full read-along reader for the currently-playing chapter: the spoken text
@@ -541,7 +541,7 @@ export interface AudiobookPlayerProps {
  *
  *  It never reads the clock itself: a tick must not re-render the sentences. */
 export function AudiobookPlayerConnector(
-  { contentMaxWidth, lineHeight, navbarAtBottom = false, onSaveScroll, footer }:
+  { contentMaxWidth, lineHeight, navbarAtBottom = false, onSaveScroll, footer, scrollToTop }:
     AudiobookPlayerProps,
 ): ReactNode {
   const { t } = useAtomValue(i18n);
@@ -550,7 +550,6 @@ export function AudiobookPlayerConnector(
   const { seekToSentence } = useAtomValue(playbackCommands);
   const scrollRef = useRef<HTMLDivElement>(null);
   const { following, start, cancel, jumpToCurrent } = useFollowScroll(scrollRef, currentIdx);
-  const scrolledPast = useScrolledPast(scrollRef);
   const onSelect = useCallback((index: number) => {
     start();
     seekToSentence(index);
@@ -570,14 +569,7 @@ export function AudiobookPlayerConnector(
         onSelect={onSelect}
         onUserScroll={cancel}
         footer={footer}
-        scrollToTop={
-          <ScrollToTopButtonView
-            shown={scrolledPast}
-            label={t("app.scrollTop")}
-            bottomLift="var(--lv-dock-h, 0px)"
-            onPress={() => scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
-          />
-        }
+        scrollToTop={scrollToTop?.(scrollRef)}
         transport={
           <PlaybackBarConnector
             navbarAtBottom={navbarAtBottom}

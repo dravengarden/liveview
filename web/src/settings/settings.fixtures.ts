@@ -1,9 +1,15 @@
-import { effectFixture, mergeFixtures } from "@construct/core";
+import { effectFixture, mergeFixtures, valueFixture } from "@construct/core";
 import { Effect } from "effect";
 import { memoryStore } from "@/_store/store.domain.ts";
+import { SleepDefault } from "@/playback/playback.service.ts";
 import type { ThemeMode, ThemeVariant } from "@/types/settings.domain";
 import { DEFAULT_READING_LAYOUT, type NarrationQueueStatus } from "./settings.domain.ts";
-import { DevicePreferences, NarrationQueue, NarrationQueueFailed } from "./settings.service.ts";
+import {
+  DevicePreferences,
+  NarrationQueue,
+  NarrationQueueFailed,
+  PageStyle,
+} from "./settings.service.ts";
 
 /** Working preferences that start afresh in every Frame. */
 export const Preferences = effectFixture(
@@ -17,7 +23,7 @@ export const Preferences = effectFixture(
   })),
 );
 /** Values an older version stored, which no longer match a preset. */
-export const LegacyPreferences = effectFixture(
+const LegacyPreferences = effectFixture(
   DevicePreferences,
   Effect.sync(() => ({
     readingLayout: memoryStore({ contentMaxWidth: 27, lineHeight: 1.72, fontScale: 1.9 }),
@@ -44,7 +50,7 @@ const queue = (status: NarrationQueueStatus | null, failure?: string) =>
     }),
   );
 
-export const QueueRunning = queue({
+const QueueRunning = queue({
   paused: false,
   total: 940,
   ready: 412,
@@ -66,7 +72,32 @@ export const QueueUnreachable = queue(
   "TypeError: Failed to fetch",
 );
 
-export const Normal = mergeFixtures(Preferences, QueueRunning);
-export const Empty = mergeFixtures(Preferences, NoQueue);
-export const Huge = mergeFixtures(LegacyPreferences, HugeQueue);
-export const Failing = mergeFixtures(Preferences, QueueUnreachable);
+/** The sleep timer the settings offer; it belongs to playback. */
+const Sleep = effectFixture(SleepDefault, Effect.sync(() => ({ minutes: memoryStore(0) })));
+
+export const Normal = mergeFixtures(mergeFixtures(Preferences, QueueRunning), Sleep);
+export const Empty = mergeFixtures(mergeFixtures(Preferences, NoQueue), Sleep);
+export const Huge = mergeFixtures(mergeFixtures(LegacyPreferences, HugeQueue), Sleep);
+export const Failing = mergeFixtures(mergeFixtures(Preferences, QueueUnreachable), Sleep);
+
+/** Leaves the document around the scene as it is. */
+export const FixedPageStyle = valueFixture(PageStyle, {
+  showTheme: () => undefined,
+  showFont: () => undefined,
+  start: () => () => undefined,
+});
+
+const choosing = (variant: ThemeVariant, mode: ThemeMode, systemDark = false) =>
+  valueFixture(DevicePreferences, {
+    readingLayout: memoryStore(DEFAULT_READING_LAYOUT),
+    readingFont: memoryStore("inter"),
+    themeVariant: memoryStore(variant),
+    themeMode: memoryStore(mode),
+    systemDark: memoryStore(systemDark),
+  });
+export const ClassicLight = choosing("classic", "light");
+export const ClassicDark = choosing("classic", "dark");
+export const WarmLight = choosing("warm", "light");
+export const WarmDark = choosing("warm", "dark");
+/** No choice made: the operating system decides. */
+export const FollowingSystem = choosing("classic", "auto", true);

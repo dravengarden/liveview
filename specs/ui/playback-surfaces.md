@@ -23,6 +23,7 @@ A single opaque bottom dock stacks status strip, accessory and bar in normal flo
 Audiobook and text read-aloud share transport controls: play/pause, previous/next chapter, skip ±15 seconds and follow where available. Compact in-place transport keeps speed, sleep and scrubber in the sheet; adapt the full transport to its available width. Scrubbing previews locally and seeks once on commit.
 
 - Verified-by: `test:web/src/scrollMaterials.test.ts::scrolling shelf surfaces avoid live backdrop filters`
+- Verified-by: `test:web/src/playback/surfaces.test.tsx::scrubbing previews locally and seeks once, when it is released`
 
 ### req-ps0004: Playback sheet
 
@@ -33,6 +34,9 @@ The shared sheet provides full transport, speed, sleep and speech controls and a
 Only a shown now-playing row or open playback sheet subscribes to the time clock; the audiobook sentence list must not re-render on every tick.
 
 - Verified-by: `test:web/src/scrollMaterials.test.ts::scrolling shelf surfaces avoid live backdrop filters`
+- Verified-by: `test:web/src/playback/surfaces.test.tsx::only a shown now-playing row follows the clock`
+- Verified-by: `test:web/src/playback/surfaces.test.tsx::only an open playback sheet follows the clock`
+- Verified-by: `test:web/src/playback/surfaces.test.tsx::the sentences do not render on a clock tick, and only two change per sentence`
 
 ### req-ps0006: Read-along ownership
 
@@ -60,3 +64,4 @@ In-place read-aloud seeks on a prose tap while playing, but not on a paused ordi
 Keep the known timeline visible during playback or seek buffering; use the transport loading indication rather than replacing the scrubber with preparation.
 
 - Verified-by: `test:web/src/nativeAudioRecovery.test.ts::buffering with a known timeline keeps the scrubber in place`
+- Verified-by: `test:web/src/playback/surfaces.test.tsx::a known timeline stays while playback buffers`

@@ -75,10 +75,10 @@ function dimHex(base: string, dim: number): string {
 // standalone status bar. The native shell draws this scrim beneath its
 // transparent status bar already; changing theme-color there additionally
 // invalidates WebKit's native surface during the transition. Permanent theme
-// changes remain owned by useTheme. Standalone PWAs replace the node: they
+// changes remain owned by settings/page-style.ts. Standalone PWAs replace the node: they
 // frequently ignore an in-place attribute change but re-read a
-// freshly-inserted node. This matches each app's own theme-color writer (e.g.
-// liveview's useTheme), so a sheet's dim/restore and a runtime theme switch
+// freshly-inserted node. This matches each app's own theme-color writer (here
+// settings/page-style.ts), so a sheet's dim/restore and a runtime theme switch
 // agree on the mechanism — the sheet's restore-on-close (the page surface) then
 // reliably lands the post-switch colour instead of leaving it stuck. No-op-safe
 // when no meta exists (we just append one).

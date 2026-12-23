@@ -8,7 +8,7 @@ import {
   locatedMapStale,
   readAlongKey as readAlongKeyOf,
   resourceFor,
-} from "../hooks/readAlongCache.ts";
+} from "./readAlongCache.domain.ts";
 import type { Mark, SpokenUnits, Unit } from "@/types/content.domain";
 import { createReactions, type Reaction } from "./dom-host.ts";
 import { type NarrationFrame, narrates } from "./readAlong.domain.ts";

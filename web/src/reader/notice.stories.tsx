@@ -1,0 +1,29 @@
+import { scene, scriptPlay, step } from "@construct/core";
+import type { StoryContext } from "@storybook/react";
+import preview from "#storybook/preview.tsx";
+import { NoticeConnector } from "./notice.connector.tsx";
+import { LongNotice, NoAudiobook, NoNotice, PositionSynced } from "./reader.fixtures.ts";
+
+const meta = preview.meta({ title: "Reader/Notice", component: NoticeConnector });
+export default meta;
+
+export const Synced = meta.story({
+  ...scene({ fixtureName: "synced", fixtures: PositionSynced }),
+});
+export const AudiobookMissing = meta.story({
+  ...scene({ fixtureName: "no-audiobook", fixtures: NoAudiobook }),
+});
+export const Empty = meta.story({
+  ...scene({ fixtureName: "no-notice", fixtures: NoNotice }),
+});
+export const Long = meta.story({
+  ...scene({ fixtureName: "long-notice", fixtures: LongNotice }),
+});
+export const Dismissed = meta.story({
+  ...scene({ fixtureName: "dismissed", fixtures: PositionSynced }),
+  play: scriptPlay<StoryContext>(
+    step("close the notice", async ({ canvas, userEvent }) => {
+      await userEvent.click(await canvas.findByRole("button", { name: "close" }));
+    }),
+  ),
+});

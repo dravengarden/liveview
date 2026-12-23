@@ -47,10 +47,6 @@ export const shelfSort = writableStoreAtom(
   "shelf sort",
   Effect.map(ShelfPreferences, (s) => s.sort),
 );
-export const shelfGroup = writableStoreAtom(
-  "shelf group",
-  Effect.map(ShelfPreferences, (s) => s.group),
-);
 export const collapsedGroups = writableStoreAtom(
   "collapsed shelf groups",
   Effect.map(ShelfPreferences, (s) => s.collapsedGroups),

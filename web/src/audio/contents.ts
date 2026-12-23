@@ -96,7 +96,7 @@ export function watchContents(
   };
 }
 
-export function contentsPreference(bookSlug: string | undefined, rendition: string, lang: string | undefined): string | null {
+function contentsPreference(bookSlug: string | undefined, rendition: string, lang: string | undefined): string | null {
   return bookSlug && lang ? localStorage.getItem(voicePreferenceKey({ bookSlug, rendition, lang, bookLabel: "", cover: false, chapterPath: "", chapterLabel: "" })) : null;
 }
 

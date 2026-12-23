@@ -1,5 +1,4 @@
 import type { ReadableStore } from "@/_store/store.domain.ts";
-import { useStore } from "@/_store/use-store.ts";
 import { probeCachedAudio, hostAudioAvailable } from "@/native-host";
 import { contentFetch, nativeRefreshManifest, offlineWifiOnly } from "@/native-sync";
 import { pwaOfflineAvailable } from "@/pwa";
@@ -35,11 +34,6 @@ export const audioCacheStates: ReadableStore<ReadonlyMap<string, AudioCacheState
     return () => { listeners.delete(listener); };
   },
 };
-
-/** For code that is not split into Connector and View yet. */
-export function useAudioCache(): ReadonlyMap<string, AudioCacheState> {
-  return useStore(audioCacheStates);
-}
 
 export function audioCacheAvailable(): boolean {
   return hostAudioAvailable() || pwaOfflineAvailable();
@@ -110,3 +104,9 @@ export const audioPreloader = new AudioPreloader({
   wake: () => audioCacheWake.emit(),
 });
 onCacheSettled(hash => audioPreloader.invalidateHash(hash));
+
+/** Try every failed file again, now. */
+export function retryAudioDownloads(): void {
+  audioPreloader.retry();
+  void audioPreloader.tick();
+}

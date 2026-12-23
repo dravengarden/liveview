@@ -1,6 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { type ReactNode, useState } from "react";
-import { useNavbarAtBottom } from "@/hooks/useNavbarPosition.ts";
+import { useNavbarAtBottom } from "@/app/navbar-position.ts";
 import { i18n } from "@/i18n/i18n.model.ts";
 import { DockPortal } from "@/shell/bottom-dock.tsx";
 import { useAnyDetentSheetOpen } from "@/shell/detent-sheet-open.ts";

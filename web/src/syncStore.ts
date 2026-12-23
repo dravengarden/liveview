@@ -4,7 +4,6 @@
 // through the Narration service (sync/sync.service.ts).
 
 import { memoryStore, type ReadableStore } from "@/_store/store.domain.ts";
-import { useStore } from "@/_store/use-store.ts";
 import { contentFetch } from "@/native-sync";
 import { keepUnchanged } from "@/sync/keep-unchanged.ts";
 import {
@@ -74,10 +73,4 @@ export function pollSyncStatus(): () => void {
     window.clearInterval(timer);
     document.removeEventListener("visibilitychange", onVisible);
   };
-}
-
-/** For components that are not split into Connector and View yet; a Connector
- *  reads the atoms in `sync/sync.model.ts`. */
-export function useSyncStatus(): SyncStatus {
-  return useStore(syncStatus);
 }

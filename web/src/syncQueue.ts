@@ -28,7 +28,6 @@
 // response (even a rejected-as-stale 204) means the server has made its call, so
 // the entry is dropped; only a network failure keeps it for retry.
 
-import { memoryStore, type ReadableStore } from "./_store/store.domain.ts";
 import { onServerReachability } from "./serverReachability.ts";
 
 interface Entry {
@@ -43,9 +42,6 @@ const RETRY_MS = 20_000;
 // key = "<ns>:<id>" → the collapsed final state for that target. Globally unique
 // across namespaces so settings + progress share one queue/loop.
 const pending = new Map<string, Entry>();
-const waiting = memoryStore(0);
-/** How many writes still wait for delivery. */
-export const waitingMutations: ReadableStore<number> = waiting;
 let flushing = false;
 // Set when a flush is requested WHILE one is already running (e.g. the app
 // enqueues session/rate during boot's first in-flight flush). The running flush
@@ -54,7 +50,6 @@ let dirty = false;
 let started = false;
 
 function persist(): void {
-  waiting.set(pending.size);
   try {
     localStorage.setItem(LS_KEY, JSON.stringify([...pending.entries()]));
   } catch {
@@ -73,7 +68,6 @@ function restore(): void {
         pending.set(k, e);
       }
     }
-    waiting.set(pending.size);
   } catch {
     // corrupt blob — start clean rather than wedging the loop
     try {

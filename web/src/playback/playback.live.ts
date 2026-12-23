@@ -1,8 +1,9 @@
 import { Effect, Layer, Queue, Stream } from "effect";
 import { startBookPreload } from "@/audio/book-preload.ts";
-import { audioCacheStates } from "@/audio/cache.ts";
+import { audioCacheAvailable, audioCacheStates, retryAudioDownloads } from "@/audio/cache.ts";
 import { voicePreferenceStore, watchContents } from "@/audio/contents.ts";
 import { startLibraryAudioSync } from "@/audio/library-sync.ts";
+import { sleepDefaultMinutes } from "@/audio/sleep-default.ts";
 import { loadSpeechPolicies, saveSpeechPolicy } from "@/audio/speech-policies.ts";
 import {
   cardBackdropSrc,
@@ -16,6 +17,7 @@ import {
   Artwork,
   OfflineAudio,
   Playback,
+  SleepDefault,
   SpeechPolicies,
   SpeechPoliciesUnavailable,
   SpeechRequestFailed,
@@ -47,7 +49,8 @@ const SpeechPoliciesLive = Layer.succeed(SpeechPolicies, {
     }),
 });
 
-const OfflineAudioLive = Layer.succeed(OfflineAudio, {
+const OfflineAudioLive = Layer.sync(OfflineAudio, () => ({
+  available: audioCacheAvailable(),
   cacheStates: audioCacheStates,
   contents: (initial, book, rendition) =>
     Stream.callback<TreeNode[]>((queue) =>
@@ -56,12 +59,14 @@ const OfflineAudioLive = Layer.succeed(OfflineAudio, {
       )
     ),
   voicePreference: voicePreferenceStore,
+  retryFailed: Effect.sync(retryAudioDownloads),
   preload: (plan) => running(() => startBookPreload(plan)),
   syncLibrary: running(startLibraryAudioSync),
-});
+}));
 
 export const PlaybackLive = Layer.mergeAll(
   Layer.succeed(Playback, enginePort),
+  Layer.succeed(SleepDefault, { minutes: sleepDefaultMinutes }),
   Layer.succeed(Artwork, {
     coverSrc,
     recoverCover: recoverCoverImage,

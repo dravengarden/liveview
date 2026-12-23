@@ -11,6 +11,7 @@ import {
   Screen,
   StorageDeclined,
 } from "./settings.stories.tsx";
+import * as Theme from "./theme.stories.tsx";
 
 export default canvas({
   title: "Settings",
@@ -41,6 +42,13 @@ export default canvas({
     section("Audio queue", [
       frame("Running", AudioQueue, { device: "iphone18Pro" }),
       frame("Server unreachable", AudioQueueUnreachable, { device: "iphone18Pro" }),
+    ]),
+    section("Theme", [
+      frame("Classic", Theme.Light, { device: "iphone18Pro" }),
+      frame("Classic, dark", Theme.Dark, { device: "iphone18Pro" }),
+      frame("Warm", Theme.Warm, { device: "iphone18Pro" }),
+      frame("Warm, dark", Theme.WarmNight, { device: "iphone18Pro" }),
+      frame("Empty, dark system", Theme.Empty, { device: "iphone18Pro" }),
     ]),
   ],
 });

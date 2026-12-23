@@ -13,7 +13,7 @@ html[data-lv-spatial-drawer-open] {
   font-family:
     -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica,
     Arial, sans-serif;
-  /* Reading-surface font; useFont overrides this with the selected preset's
+  /* Reading-surface font; settings/page-style.ts overrides this with the selected preset's
      stack and lazy-loads its faces. */
   --lv-reading-font:
     system-ui,
@@ -65,7 +65,7 @@ textarea,
    the navbar at the bottom, so its top would sit UNDER the iOS status bar /
    Dynamic Island. Add a scroll-WITH-content spacer of the top safe-area inset at
    the head of every reader scroller, so the first line clears the status bar at
-   rest yet scrolls up under the frosted strip (App.tsx). env() is 0 in a normal
+   rest yet scrolls up under the frosted strip (app/frame.view.tsx). env() is 0 in a normal
    browser tab and on no-notch screens, so this costs nothing off-device and the
    PWA/standalone behaves the same as the native shell. Matches the lg breakpoint
    that drives `useNavbarAtBottom` (bottom navbar). */
@@ -297,7 +297,7 @@ textarea,
 [data-theme="sepia"] .markdown-body {
   color-scheme: light;
   color: #5b4636;
-  /* useTheme owns the page canvas. Keeping a second historic cream here made
+  /* settings/page-style.ts owns the page canvas. Keeping a second historic cream here made
      the prose column, chapter-end whitespace, and navigation rail look like
      three unrelated off-whites after palette changes. */
   background-color: var(--lv-page-bg);

@@ -10,7 +10,7 @@ export interface SyncStripViewProps {
   readonly detailsLabel: string;
   /** Undefined on the shelf, where there is no single goal to fill toward. */
   readonly progress: { readonly count: string; readonly pct: number } | undefined;
-  /** In the compact tier's bottom dock, instead of the top edge of a desktop. */
+  /** In the compact tier's bottom dock, instead of under a desktop's header. */
   readonly docked: boolean;
   readonly onOpen: () => void;
 }
@@ -21,7 +21,7 @@ export interface SyncStripViewProps {
 export function SyncStripView(
   { label, detailsLabel, progress, docked, onOpen }: SyncStripViewProps,
 ): ReactNode {
-  return (
+  const strip = (
     <Box
       role="button"
       tabIndex={0}
@@ -33,10 +33,19 @@ export function SyncStripView(
       sx={{
         //   • Compact tier: the top row of the surface's bottom dock, above
         //     the transport and bar (reader) or the toolbar (shelf).
-        //   • Desktop: the bar owns the top, so a fixed hairline at top:0.
+        //   • Desktop: over the head of the content column, under the header,
+        //     whose buttons it must not cover. The reader's column begins below
+        //     its header; the shelf's toolbar and folder rail overlay the
+        //     shelf, which publishes their sizes.
         ...(docked
           ? { position: "relative", borderTop: 1 }
-          : { position: "fixed", left: 0, right: 0, top: 0, borderBottom: 1 }),
+          : {
+            position: "absolute",
+            top: "var(--lv-toolbar-h, 0px)",
+            left: "var(--lv-rail-w, 0px)",
+            right: 0,
+            borderBottom: 1,
+          }),
         zIndex: (th) => th.zIndex.appBar,
         // In the reader this strip is mounted inside the spatial drawer's
         // translated surface, so it slides with the bar and transport
@@ -58,15 +67,14 @@ export function SyncStripView(
         // bled-through to collide with the label. Docked it overlays the
         // reading content, where even 4% of light body text reads as ghost
         // text under the label, so it is fully opaque there. On desktop it
-        // rides over the NavShell bar, but a static material keeps it safe when
-        // a responsive layout change moves it over the scroller.
+        // covers the padding above the text, so a tint is enough.
         bgcolor: (th) =>
           docked
             ? th.palette.background.default
             : alpha(th.palette.background.default, 0.92),
-        // No backdrop-filter: this fixed status surface can overlap a reader
-        // or shelf after a breakpoint change, and WKWebView otherwise
-        // re-rasterizes the moving page beneath it on every frame.
+        // No backdrop-filter: this status surface overlaps the reader and the
+        // shelf, and WKWebView would otherwise re-rasterize the moving page
+        // beneath it on every frame.
         borderColor: "divider",
         "@media (hover: hover)": {
           transition: "background-color .15s, opacity .18s ease",
@@ -135,4 +143,9 @@ export function SyncStripView(
         )}
     </Box>
   );
+  // Undocked it needs a place in the column that takes no height, so that it
+  // neither moves the text under it nor covers what stands above.
+  return docked
+    ? strip
+    : <Box data-lv-sync-strip="true" sx={{ position: "relative", flexShrink: 0 }}>{strip}</Box>;
 }

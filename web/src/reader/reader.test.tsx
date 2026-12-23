@@ -1,9 +1,14 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { Layer } from "effect";
+import { Effect, Layer, Stream } from "effect";
 import type { AtomRegistry } from "effect/reactivity";
+import { memoryStore } from "@/_store/store.domain.ts";
 import type { AppServices } from "@/app-runtime.ts";
+import type { BookAudioPlan } from "@/audio/book-plan.domain.ts";
 import { English } from "@/i18n/i18n.fixtures.ts";
+import { engine, IDLE_STATE } from "@/playback/playback.fixtures.ts";
+import { OfflineAudio } from "@/playback/playback.service.ts";
+import { LiveUpdates, type LiveUpdateHandlers } from "@/sync/sync.service.ts";
 import { seededRegistry } from "@/testing/registry.ts";
 import type { TreeNode } from "@/types/content.domain";
 import { articleHtml } from "./article.model.ts";
@@ -20,20 +25,66 @@ import { csvDocument, excalidrawDocument, jsonDocument, latexDocument } from "./
 import { createReactions, domHost } from "./dom-host.ts";
 import { chapterUnavailable, unavailableBooks } from "./offline.domain.ts";
 import * as Fixtures from "./reader.fixtures.ts";
+import { NO_CHAPTER } from "./chapter.domain.ts";
 import {
+  chapterAudio,
+  contentsTree,
+  goToPlaying,
+  liveReading,
   neighbours,
   openBook,
+  openBookPreload,
   openChapterLabel,
   openContents,
+  playingElsewhere,
   playingPath,
+  readAloud,
   readingAloud,
+  unavailableChapters,
   windowTitle,
 } from "./reader.model.ts";
+import { ReaderCatalog, ReaderNavigation } from "./reader.service.ts";
 import { type KeyPress, shortcutAction, steppedRate } from "./shortcuts.domain.ts";
 import { keyboard, shortcutsOpen } from "./shortcuts.model.ts";
 
 const seeded = (fixture: Layer.Layer<never, unknown>): AtomRegistry.AtomRegistry =>
   seededRegistry(Layer.merge(fixture, English) as Layer.Layer<AppServices>);
+
+/** Every service the fixture provides, except those in `parts`. */
+const seededWith = (
+  fixture: Layer.Layer<never, unknown>,
+  ...parts: Layer.Layer<never, unknown>[]
+): AtomRegistry.AtomRegistry =>
+  seeded(parts.reduce((merged, part) => Layer.merge(merged, part), fixture));
+
+const OPEN = "field-guide/shore/tides.md";
+
+/** Navigation that records where it was sent, over a location a test can move. */
+function navigation() {
+  const location = memoryStore<{ path: string | null; lang: string; rendition: string }>({
+    path: OPEN,
+    lang: "en",
+    rendition: "text",
+  });
+  const calls: unknown[][] = [];
+  const note = (name: string) => (...args: unknown[]): void => void calls.push([name, ...args]);
+  const layer = Layer.succeed(ReaderNavigation, {
+    location,
+    chapter: memoryStore({ ...NO_CHAPTER, content: "" }),
+    openFile: note("openFile"),
+    openChapter: note("openChapter"),
+    retry: note("retry"),
+    enterBook: note("enterBook"),
+    openAudiobook: note("openAudiobook"),
+    backToLanding: note("backToLanding"),
+    switchLang: note("switchLang"),
+    switchRendition: note("switchRendition"),
+    followAudioChapter: note("followAudioChapter"),
+    applyLive: note("applyLive"),
+    start: () => () => undefined,
+  });
+  return { location, calls, layer };
+}
 
 // ---- models ----
 
@@ -64,6 +115,182 @@ test("reading aloud marks the chapter the engine plays", () => {
   const silent = seeded(Fixtures.ShortContents);
   assert.equal(silent.get(playingPath), null);
   assert.equal(silent.get(readingAloud), false);
+});
+
+test("reading aloud hands the engine the open text chapter, before the tap's task ends", () => {
+  const calls: unknown[][] = [];
+  const { fixture } = engine(IDLE_STATE, {
+    playChapter: (...args) => void calls.push(args),
+  });
+  const registry = seededWith(Fixtures.BookOpen, fixture);
+  const speak = registry.get(readAloud);
+  assert.equal(calls.length, 0);
+  speak();
+  assert.equal(calls.length, 1);
+  const [chapter, queue, autoplay] = calls[0]!;
+  assert.deepEqual(chapter, {
+    bookSlug: "field-guide",
+    bookLabel: "Field Guide",
+    cover: false,
+    chapterPath: OPEN,
+    lang: "en",
+    rendition: "text",
+  });
+  assert.equal((queue as unknown[]).length, 6);
+  assert.equal(autoplay, true);
+
+  const shelf = seededWith(Fixtures.OnShelf, fixture);
+  shelf.get(readAloud)();
+  assert.equal(calls.length, 1, "nothing is open on the shelf");
+});
+
+test("what plays is opened in its own mode, and only offered while it is elsewhere", () => {
+  const nav = navigation();
+  const { fixture, transport } = engine(IDLE_STATE);
+  const registry = seededWith(Fixtures.BookOpen, nav.layer, fixture);
+  const go = registry.get(goToPlaying);
+  registry.mount(playingElsewhere);
+  go();
+  assert.deepEqual(nav.calls, [], "nothing is loaded");
+
+  const loaded = {
+    bookSlug: "field-guide",
+    bookLabel: "Field Guide",
+    cover: false,
+    chapterPath: OPEN,
+    chapterLabel: "",
+    lang: "zh",
+    rendition: "text",
+  };
+  transport.set((now) => ({ ...now, nowPlaying: loaded }));
+  assert.equal(registry.get(playingElsewhere), false);
+  nav.location.set((now) => ({ ...now, path: null }));
+  assert.equal(registry.get(playingElsewhere), true);
+  go();
+  transport.set((now) => ({ ...now, nowPlaying: { ...loaded, rendition: "audio" } }));
+  go();
+  assert.deepEqual(nav.calls, [
+    ["openFile", OPEN, "zh", "text", "playing"],
+    ["openAudiobook", "field-guide", OPEN, "playing"],
+  ]);
+});
+
+test("one refresh of the contents lasts as long as the edition is open, and feeds the downloads", async () => {
+  const nav = navigation();
+  const refreshed: TreeNode[] = [{
+    name: "Reading the tides",
+    path: OPEN,
+    is_dir: false,
+    children: [],
+    audio: {
+      en: {
+        id: "en",
+        default_voice: "narrator",
+        voices: [{
+          id: "narrator",
+          label: "Narrator",
+          status: "ready",
+          audio_hash: "sound",
+          marks_hash: "marks",
+          bytes: 9,
+        }],
+      },
+    },
+  }];
+  let refreshes = 0;
+  const plans: BookAudioPlan[] = [];
+  const audio = Layer.succeed(OfflineAudio, {
+    available: true,
+    cacheStates: memoryStore(new Map()),
+    contents: () => {
+      refreshes++;
+      return Stream.concat(Stream.succeed(refreshed), Stream.never);
+    },
+    voicePreference: () => memoryStore(null),
+    retryFailed: Effect.void,
+    preload: (plan) => Effect.andThen(Effect.sync(() => void plans.push(plan)), Effect.never),
+    syncLibrary: Effect.never,
+  });
+  const { fixture, transport } = engine(IDLE_STATE);
+  const registry = seededWith(Fixtures.BookOpen, nav.layer, audio, fixture);
+  registry.mount(openBookPreload);
+  assert.deepEqual(registry.get(contentsTree), refreshed);
+  assert.equal(registry.get(chapterAudio).get(OPEN)?.voice.id, "narrator");
+  const job = { path: OPEN, hash: "sound", marksHash: "marks", bytes: 9 };
+  assert.deepEqual(plans.at(-1), { paths: [OPEN], jobs: [job], focus: OPEN });
+  const started = plans.length;
+
+  // Another chapter moves the focus; it starts no new refresh.
+  nav.location.set((now) => ({ ...now, path: "field-guide/README.md" }));
+  assert.equal(refreshes, 1);
+  assert.equal(plans.length, started + 1);
+  assert.equal(plans.at(-1)?.focus, "field-guide/README.md");
+
+  // The listener's chapter leads while it plays here. That is the first plan again,
+  // and it starts anew: the downloader follows the plan started last.
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const nowPlaying = {
+    bookSlug: "field-guide",
+    bookLabel: "",
+    cover: false,
+    chapterPath: OPEN,
+    chapterLabel: "",
+    lang: "en",
+    rendition: "text",
+  };
+  transport.set((now) => ({ ...now, nowPlaying, playing: true }));
+  assert.equal(plans.at(-1)?.focus, OPEN);
+  const playing = plans.length;
+  transport.set((now) => ({ ...now, buffering: true }));
+  assert.equal(plans.length, playing);
+
+  nav.location.set((now) => ({ ...now, path: null }));
+  assert.deepEqual(plans.at(-1), { paths: [], jobs: [], focus: null });
+});
+
+test("live updates keep one connection and refresh the book that is open then", () => {
+  const nav = navigation();
+  const trees: unknown[][] = [];
+  let handlers: LiveUpdateHandlers | undefined;
+  let connections = 0;
+  const live = Layer.succeed(LiveUpdates, {
+    open: (next) => {
+      handlers = next;
+      connections++;
+      return () => void connections--;
+    },
+  });
+  const catalog = Layer.succeed(ReaderCatalog, {
+    books: memoryStore([]),
+    textForest: memoryStore([]),
+    audioForest: memoryStore([]),
+    spines: memoryStore({}),
+    recent: memoryStore([]),
+    loadSpine: () => Promise.resolve([]),
+    putSpine: () => undefined,
+    load: () => Promise.resolve(),
+    refresh: () => Promise.resolve(),
+    refreshRecent: () => Promise.resolve(),
+    applyTree: (...args) => void trees.push(args),
+    watchDeploys: Effect.void,
+  });
+  const registry = seeded(Layer.mergeAll(nav.layer, live, catalog));
+  const stop = registry.mount(liveReading);
+  handlers?.onTreeUpdate([]);
+  nav.location.set((now) => ({ ...now, path: null }));
+  handlers?.onTreeUpdate([]);
+  handlers?.onContentUpdate(OPEN, "en", "markdown", "<p>new</p>");
+  assert.deepEqual(trees, [[[], "field-guide"], [[], null]]);
+  assert.deepEqual(nav.calls, [["applyLive", OPEN, "en", "markdown", "<p>new</p>"]]);
+  assert.equal(connections, 1);
+  stop();
+});
+
+test("only while offline are chapters out of reach", () => {
+  assert.equal(seeded(Fixtures.ShortContents).get(unavailableChapters), undefined);
+  const missing = seeded(Fixtures.OfflineContents).get(unavailableChapters);
+  assert.equal(missing?.(OPEN), false);
+  assert.equal(missing?.("field-guide/hills/heather.md"), true);
 });
 
 test("each document model says what its viewer can show", () => {

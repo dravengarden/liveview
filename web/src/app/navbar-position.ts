@@ -1,10 +1,9 @@
 import { useMediaQuery } from "@mui/material";
 
-// Where the nav bar sits. On the compact (mobile/tablet) tier it's ALWAYS at the
-// bottom — the mobile-browser-style bar — and on desktop it's a top bar / left
-// sidebar. There's no longer a user choice for this: liveview committed to a
-// bottom bar on mobile, so this is just "are we on the compact tier".
-
+/** Whether the nav bar sits at the bottom. On the compact (mobile/tablet) tier it
+ *  is ALWAYS there, the mobile-browser-style bar, and on desktop it is a top bar
+ *  beside a left sidebar. There is no user choice for this, so it is just "are we
+ *  on the compact tier". */
 export function useNavbarAtBottom(): boolean {
   // Below 1000px the in-book NavShell uses a temporary navigation surface.
   // This keeps iPad portrait compact while giving iPad landscape a useful

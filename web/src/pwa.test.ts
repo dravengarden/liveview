@@ -14,8 +14,22 @@ const source = await readFile(
 );
 
 test("updates never force a reload from the shelf while downloads or playback are active", async () => {
-  const app = await readFile(new URL("./App.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(app, /if\s*\(currentPath\s*===\s*null\).*applyUpdate\(/);
+  for (
+    const path of [
+      "App.tsx",
+      "app/background.connector.tsx",
+      "app/connection.connector.tsx",
+      "app/frame.connector.tsx",
+      "app/reader-stage.connector.tsx",
+      "reader/reader.model.ts",
+      "sync/sync.model.ts",
+    ]
+  ) {
+    const app = await readFile(new URL(`./${path}`, import.meta.url), "utf8");
+    assert.doesNotMatch(app, /if\s*\((?:currentPath|path|slug)\s*===\s*null\).*applyUpdate\(/, path);
+    // The one update runs from the banner's tap.
+    if (path !== "app/connection.connector.tsx") assert.doesNotMatch(app, /applyUpdate/, path);
+  }
 });
 function harness(failPath?: string, htmlPath?: string) {
   const stores = new Map<string, Map<string, Response>>();

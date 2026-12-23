@@ -4,7 +4,14 @@ import { memoryStore } from "@/_store/store.domain.ts";
 import type { AudioPreloadStrategy } from "@/audio/preload.domain";
 import type { DownloadCapabilities, DownloadProgress, NetworkClass } from "./downloads.domain.ts";
 import { type BookAudioStatus, NOTHING_SYNCING, rollUp } from "./narration.domain.ts";
-import { Downloads, Narration, Reachability, ReaderBuild, StorageDeclined } from "./sync.service.ts";
+import {
+  Downloads,
+  LiveUpdates,
+  Narration,
+  Reachability,
+  ReaderBuild,
+  StorageDeclined,
+} from "./sync.service.ts";
 
 const GIB = 1_073_741_824;
 
@@ -113,7 +120,7 @@ const reaching = (network: NetworkClass) =>
   valueFixture(Reachability, {
     offline: memoryStore(network === "none"),
     network: memoryStore(network),
-    storedTextPaths: Effect.succeed(new Set<string>()),
+    downloadedText: memoryStore<ReadonlySet<string> | null>(network === "none" ? new Set() : null),
   });
 
 export const Downloading = mergeFixtures(library(downloading), reaching("wifi"));
@@ -170,3 +177,8 @@ export const EverythingStored = mergeFixtures(
 // ── The running build ───────────────────────────────────────────────────────
 
 export const Build = valueFixture(ReaderBuild, { id: "Dq3xK9_a", watchForUpdates: Effect.void });
+
+// ── What the app keeps running ──────────────────────────────────────────────
+
+/** No server pushes. */
+export const Undisturbed = valueFixture(LiveUpdates, { open: () => () => undefined });
