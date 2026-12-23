@@ -1,3 +1,4 @@
+import { seedTest } from "@construct/core";
 import type { Layer } from "effect";
 import { AtomRegistry } from "effect/reactivity";
 import { application, type AppServices } from "@/app-runtime.ts";
@@ -8,6 +9,6 @@ export function seededRegistry<R extends AppServices>(
   layer: Layer.Layer<R>,
 ): AtomRegistry.AtomRegistry {
   const registry = AtomRegistry.make({ defaultIdleTTL: 400 });
-  application.seedLive(registry, layer as unknown as Layer.Layer<AppServices>);
+  seedTest(application, registry, layer);
   return registry;
 }
