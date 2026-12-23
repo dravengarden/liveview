@@ -1,4 +1,4 @@
-import { MAIN_THREAD_BUDGET_MS, TEXT_ART_CONCURRENCY } from "./schema.ts";
+import { MAIN_THREAD_BUDGET_MS, TEXT_ART_CONCURRENCY } from "./schema.domain.ts";
 
 export interface ReplicaWorkerInit {
   type: "init";
@@ -119,7 +119,7 @@ async function workerFill(
   persistFullSizeArtwork: boolean | undefined,
 ): Promise<void> {
   const { hasBlob, putBlob } = await import("./blobs.ts");
-  const { isAudioKind } = await import("./schema.ts");
+  const { isAudioKind } = await import("./schema.domain.ts");
   const {
     onPersistFullSizeArtworkChange,
     persistBodyForKind,

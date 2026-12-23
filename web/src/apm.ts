@@ -29,7 +29,7 @@ import {
   drainApmEvents,
   putApmEvent,
 } from "./replica/mod.ts";
-import { APM_MAX_ROWS } from "./replica/schema.ts";
+import { APM_MAX_ROWS } from "./replica/schema.domain.ts";
 
 const ENABLED = (import.meta.env["VITE_APM_ENABLED"] as string | undefined)
   ?.toLocaleLowerCase() === "true";

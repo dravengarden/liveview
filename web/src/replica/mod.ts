@@ -3,7 +3,6 @@ import {
   getBlob,
   hasBlob,
   putBlob,
-  resetKnownBodies,
   setPinned,
 } from "./blobs.ts";
 import {
@@ -22,6 +21,7 @@ import {
   resetPathIndex,
 } from "./manifest.ts";
 import { scheduleEvictUnpinnedAudioToFit } from "./gc.ts";
+import { resetKnownBodies } from "./known-bodies.ts";
 import {
   applyCellularPolicy,
   enqueueCacheFromUrl,
@@ -36,7 +36,7 @@ import {
   INDEX_APM_TS,
   isAudioKind,
   STORE_APM,
-} from "./schema.ts";
+} from "./schema.domain.ts";
 import {
   replayWorklist,
   replicaRemoteBase,
@@ -64,9 +64,9 @@ export {
   getWorklist,
   setWorklist,
 } from "./worklist.ts";
+export { evictUnpinnedLru } from "./evict.ts";
 export {
   evictUnpinnedAudioToFit,
-  evictUnpinnedLru,
   scheduleEvictUnpinnedAudioToFit,
 } from "./gc.ts";
 export {
@@ -108,7 +108,7 @@ export type {
   ReplicaStats,
   Resource,
   Worklist,
-} from "./schema.ts";
+} from "./schema.domain.ts";
 export type {
   ReplicaAudioResource,
   ReplicaContentFetchOpts,

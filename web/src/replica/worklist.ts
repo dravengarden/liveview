@@ -5,7 +5,7 @@ import {
   STORE_META,
   type MetaRecord,
   type Worklist,
-} from "./schema.ts";
+} from "./schema.domain.ts";
 
 let chain: Promise<unknown> = Promise.resolve();
 

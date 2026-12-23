@@ -1,52 +1,16 @@
 import { applyCachedDelta, readAgg } from "./agg.ts";
-import { forgetKnownBodies } from "./blobs.ts";
+import { unpinnedLruRange } from "./evict.ts";
 import { forEachCursor, idbRequest, withTxn } from "./idb.ts";
 import { enqueueCacheDelete } from "./media-bridge.ts";
 import { currentReplicaPolicy } from "./policy.ts";
 import {
   AGG_AUDIO,
   type BlobRecord,
-  GC_BATCH,
   INDEX_LRU,
   isAudioKind,
   STORE_AGG,
   STORE_BLOBS,
-} from "./schema.ts";
-
-function unpinnedRange(): IDBKeyRange {
-  return IDBKeyRange.bound([0, 0], [0, Number.MAX_SAFE_INTEGER]);
-}
-
-/** Per-file LRU, pin-exempt, bounded cursor. Quota recovery is image/text only.
- *  Placeholder rows (present=0) hold no body, so deleting them frees nothing and
- *  only loses the DAG metadata; they are skipped. */
-export async function evictUnpinnedLru(opts?: {
-  limit?: number;
-}): Promise<number> {
-  const limit = opts?.limit ?? GC_BATCH;
-  const pending: BlobRecord[] = [];
-  await withTxn(
-    [STORE_BLOBS, STORE_AGG],
-    "readwrite",
-    async (txn) => {
-      const store = txn.objectStore(STORE_BLOBS);
-      const index = store.index(INDEX_LRU);
-      await forEachCursor<BlobRecord>(index, unpinnedRange(), (value, cursor) => {
-        if (pending.length >= limit) return false;
-        if (value.pinned === 1 || isAudioKind(value.kind)) return true;
-        if (value.present !== 1) return true;
-        pending.push(value);
-        cursor.delete();
-        return true;
-      });
-      for (const rec of pending) {
-        await applyCachedDelta(txn, rec, undefined);
-      }
-    },
-  );
-  forgetKnownBodies(pending.map((rec) => rec.hash));
-  return pending.length;
-}
+} from "./schema.domain.ts";
 
 /** User-facing audio cap: per-file LRU, pinned-exempt. Native only deletes
  *  files when TS calls cacheDelete — native never GCs on its own.
@@ -66,7 +30,7 @@ export async function evictUnpinnedAudioToFit(capBytes: number): Promise<number>
     async (txn) => {
       const store = txn.objectStore(STORE_BLOBS);
       const index = store.index(INDEX_LRU);
-      await forEachCursor<BlobRecord>(index, unpinnedRange(), (value) => {
+      await forEachCursor<BlobRecord>(index, unpinnedLruRange(), (value) => {
         if (over <= 0) return false;
         if (value.pinned === 1 || !isAudioKind(value.kind)) return true;
         if (value.present !== 1) return true;

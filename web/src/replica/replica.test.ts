@@ -10,13 +10,13 @@ import {
   putBlob,
   setPresent,
 } from "./blobs.ts";
-import { evictUnpinnedLru } from "./gc.ts";
+import { evictUnpinnedLru } from "./evict.ts";
 import { closeReplicaDb, openReplicaDb, withTxn } from "./idb.ts";
 import {
   bodyKnownPresent,
   resetKnownBodies,
   seedKnownBodies,
-} from "./blobs.ts";
+} from "./known-bodies.ts";
 import { applyDag, parseManifest, parseRoot } from "./manifest.ts";
 import { installMemoryIndexedDB, type MemoryIdbHandle } from "./testing/memory-idb.ts";
 import { contentFetch } from "../native-sync.ts";
@@ -518,6 +518,8 @@ test("replica modules never getAll() blobs", async () => {
     "manifest.ts",
     "agg.ts",
     "gc.ts",
+    "evict.ts",
+    "known-bodies.ts",
     "worklist.ts",
     "sync.ts",
     "idb.ts",

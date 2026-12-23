@@ -5,7 +5,7 @@ import {
   mutateWorklistUnlocked,
   withWorklistLock,
 } from "./worklist.ts";
-import { forgetKnownBodies } from "./blobs.ts";
+import { forgetKnownBodies } from "./known-bodies.ts";
 import {
   enqueueCacheDelete,
   nativeAudioCacheAvailable,
@@ -28,7 +28,7 @@ import {
   STORE_META,
   STORE_PATHS,
   isAudioKind,
-} from "./schema.ts";
+} from "./schema.domain.ts";
 
 let pathIndex = new Map<string, PathRecord>();
 let hashUrls = new Map<string, string>();

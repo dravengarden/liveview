@@ -7,7 +7,7 @@ import {
   type DataMode,
   type MetaRecord,
   type ReplicaPolicy,
-} from "./schema.ts";
+} from "./schema.domain.ts";
 import { idbRequest, withTxn } from "./idb.ts";
 import { pwaDownloadsEnabled } from "../pwa.ts";
 import { audioPreloadStrategy } from "../audio/preload.ts";

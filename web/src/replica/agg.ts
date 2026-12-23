@@ -10,7 +10,7 @@ import {
   STORE_AGG,
   aggKindOf,
   type ReplicaStats,
-} from "./schema.ts";
+} from "./schema.domain.ts";
 import { idbRequest, openReplicaDb, withTxn } from "./idb.ts";
 
 const AGG_KINDS: AggKind[] = [AGG_ALL, AGG_AUDIO, AGG_TEXT, AGG_ARTWORK];

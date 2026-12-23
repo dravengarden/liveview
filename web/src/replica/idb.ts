@@ -12,7 +12,7 @@ import {
   STORE_BLOBS,
   STORE_META,
   STORE_PATHS,
-} from "./schema.ts";
+} from "./schema.domain.ts";
 
 let dbPromise: Promise<IDBDatabase> | undefined;
 

@@ -1,14 +1,7 @@
 import { readAgg } from "./agg.ts";
 import { pwaDownloadsEnabled, pwaNetworkAvailable, pwaOfflineAvailable } from "../pwa.ts";
-import {
-  bodyKnownPresent,
-  deleteBlob,
-  getBlobRecord,
-  hasBlob,
-  noteBodyPresent,
-  seedKnownBodies,
-  putBlob,
-} from "./blobs.ts";
+import { deleteBlob, getBlobRecord, hasBlob, putBlob } from "./blobs.ts";
+import { bodyKnownPresent, noteBodyPresent, seedKnownBodies } from "./known-bodies.ts";
 import { forEachCursor, withTxn } from "./idb.ts";
 import {
   enqueueCacheDelete,
@@ -36,7 +29,7 @@ import {
   INDEX_BY_KIND,
   isAudioKind,
   STORE_BLOBS,
-} from "./schema.ts";
+} from "./schema.domain.ts";
 import {
   joinRemoteUrl,
   type ReplicaWorkerFill,

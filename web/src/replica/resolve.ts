@@ -26,7 +26,7 @@ import {
   REPLICA_FRESH_GRACE_MS,
   REPLICA_UNREACHABLE_FETCH_MS,
   STORE_META,
-} from "./schema.ts";
+} from "./schema.domain.ts";
 import { replicaRemoteBase } from "./sync.ts";
 import {
   noteServerStatus,
