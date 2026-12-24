@@ -97,7 +97,6 @@ class Device:
         self.pid = None
         self.hangs = 0
         self.host = None  # what is wrong with the Mac, once a report found it
-        self.helper = None  # mac/gate-audio.c
         self.label = kind
 
     def within(self, seconds, what):
@@ -177,8 +176,9 @@ class Device:
             # say so, instead of blaming the reader for a missing touch.
             self.start_touch(self.touch_file)
             raise RuntimeError("the touch runner stopped and was restarted") from None
-        if answer != "ok":
+        if not answer.startswith("ok"):
             raise RuntimeError(f"touch: {answer or 'no answer'}")
+        return [tuple(map(int, one.split(","))) for one in answer[2:].split()]
 
     # -- the app --------------------------------------------------------------
 
@@ -212,8 +212,12 @@ class Device:
         self.touch("h")
 
     def gesture(self, *strokes):
-        """Strokes of (time, x, y) points on one clock, so gaps are exact."""
-        self.touch(
+        """Strokes of (time, x, y) points, one after the other.
+
+        A stroke starts at its first time, or as soon as the one before it is
+        finished. Returns when each was sent and finished, in ms since 1970.
+        """
+        return self.touch(
             "g "
             + ";".join(
                 ",".join(f"{t:.3f},{x:.1f},{y:.1f}" for t, x, y in points)
@@ -272,7 +276,7 @@ class Device:
         try:
             found, self.host = hang.report(
                 os.path.join(self.log_dir, base), self.udid, self.pid,
-                self.answers, self.left, self.helper,
+                self.answers, self.left,
             )  # fmt: skip
         except Exception as problem:  # evidence is never worth the result
             found = f"no evidence: {problem}"

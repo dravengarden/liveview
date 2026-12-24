@@ -45,7 +45,7 @@ LONG_CHECKS = {
 }  # fmt: skip
 SILENCE = 3600  # seconds to believe that this Mac cannot play sound
 UPDATE = 330
-MAX_SHOTS = 15  # and one of the Mac's own screen
+MAX_SHOTS = 16
 MAX_NOTES = 40
 MAX_LOG = 1_000_000
 MAX_OUT = 14 * 1024 * 1024  # the whole output directory
@@ -235,11 +235,6 @@ def probe(report, cache):
         "audio output: "
         + ("present" if "Output" in sound else "none found; playback may not run")
     )
-    if duplex(sound):
-        report.note(
-            "the default sound output also has input channels; the gate puts an "
-            "output-only device in front of it while it runs"
-        )
     free = shutil.disk_usage(cache).free // 10**9
     report.note(f"free disk: {free} GB")
     if free < 15:
@@ -258,15 +253,6 @@ def probe(report, cache):
     return 0 if not missing else 1
 
 
-def duplex(sound):
-    """Whether system_profiler's default output is a device with inputs, too."""
-    devices_ = re.split(r"\n(?= {8}\S)", sound)
-    return any(
-        "Default Output Device: Yes" in one and re.search(r"Input Channels: [1-9]", one)
-        for one in devices_
-    )
-
-
 class Gate:
     def __init__(self, arguments, report, clock, children):
         self.suite = arguments.suite
@@ -278,7 +264,6 @@ class Gate:
         self.backend = None
         self.device = None
         self.page = None
-        self.sound = None  # the running helper that holds the output-only device
         with open(os.path.join(HERE, "recorder.js"), encoding="utf-8") as source:
             self.recorder = source.read()
 
@@ -301,7 +286,7 @@ class Gate:
             build.key_of(
                 HERE,
                 [
-                    "mac", "touch",
+                    "touch",
                     *sorted(n for n in os.listdir(HERE) if n.endswith((".py", ".js"))),
                 ],
             ),
@@ -311,8 +296,6 @@ class Gate:
         os.makedirs(states, exist_ok=True)
         self.state = State(os.path.join(states, f"{self.suite}.json"), key)
         self.silence = State(os.path.join(states, "silence.json"), key)
-        if builder.sound_problem:
-            self.report.note(f"no sound helper: {builder.sound_problem}")
         self.report.note(f"old bundle {self.old.version}, new bundle {self.new.version}")
 
     def start_backend(self):
@@ -330,35 +313,6 @@ class Gate:
         self.first_book = books[library.LONG_BOOK]
 
     # -- sound ----------------------------------------------------------------
-
-    def hold_sound(self):
-        """Put an output-only device in front of the Mac's default output."""
-        helper = self.built.get("sound helper")
-        if self.sound or not helper:
-            return
-        path = os.path.join(self.out, "audio-output.log")
-        with open(path, "wb") as log:
-            self.sound = self.children.start([helper, "hold"], log)
-        said = ""
-        deadline = time.monotonic() + 20
-        while "ready" not in said and time.monotonic() < deadline:
-            if self.sound.poll() is not None:
-                break
-            time.sleep(0.1)
-            with open(path, encoding="utf-8", errors="replace") as source:
-                said = source.read()
-        self.report.note(f"sound output: {said or 'the helper did not answer'}")
-
-    def release_sound(self):
-        """Give the Mac its own output back, also after a killed helper."""
-        if not self.sound:
-            return
-        self.children.stop(self.sound)
-        self.sound = None
-        said = output_of(self.built["sound helper"], "restore")
-        self.report.say(f"sound output: {said or 'NOT restored'}")
-        if said is None:
-            self.report.note("missing: the Mac's previous sound output was not restored")
 
     def silent(self):
         """Why this Mac could not play sound lately, or None."""
@@ -387,12 +341,10 @@ class Gate:
             SESSION if os.path.exists(used) else FIRST_SESSION, f"boot the {kind} simulator"
         )
         self.start_backend()
-        self.hold_sound()  # before the boot: the simulator picks its output then
         self.report.step(f"boot the {kind} simulator")
         self.device = devices.Device(
             kind, states, self.children, self.out, self.clock.left
         )
-        self.device.helper = self.built.get("sound helper")
         if self.device.create() and os.path.exists(used):
             os.unlink(used)
         self.device.boot()
@@ -812,7 +764,6 @@ class Gate:
         """Stop everything this call started. Never raises."""
         for action in (
             self.close_device,
-            self.release_sound,
             lambda: self.backend and self.backend.stop(),
             self.children.stop_all,
         ):

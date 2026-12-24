@@ -60,10 +60,11 @@ adds two runs to the failed cases instead of discarding any.
 - `skipped` means that the Simulator or this Mac cannot decide, not that it
   passed. The next call after a complete one repeats what was skipped because
   the Mac could not play sound.
-- `tap_window` swipes back and taps after an exact delay, 21 times. It counts the
-  lost taps per delay and fails when one is lost 200 ms or more after the swipe.
-  Shorter losses are reported, not hidden: the native shell covers the page until
-  120 ms after the page said that it is ready.
+- `tap_window` swipes back and taps after a chosen delay, 21 times. A round counts
+  only if the finger came down within 40 ms of that delay; touch events carry the
+  time, and a tap that the page never saw is placed by when it was sent. It fails
+  when a tap is lost after the page said that it is ready. A tap before that is
+  held back by the native shell on purpose and only reported.
 - `first_paint` judges what a person sees. Until React's first commit that is the
   static splash; the page under it has no theme yet.
 - `cold_resume` delays the server's reading positions by 1.5 seconds. Without
@@ -81,13 +82,13 @@ adds two runs to the failed cases instead of discarding any.
   content or cut an update.
 - `touch/` is a UI test that performs touches with exact timing on request; the
   app's loopback bridge (debug configuration) evaluates JavaScript.
-- `mac/gate-audio.c` puts an output-only device in front of a default output that
-  also has input channels, and restores the previous default at the end. Through
-  such a device macOS asks for the microphone, and without a person playback
-  hangs. The gate never answers that question and changes no permission. If
-  playback still hangs for this reason, the playback checks are skipped with it,
-  and `hang-<device>-<n>-permission.log` holds the evidence. Reading offline and
-  the update story are then judged without playback.
+- On a Mac whose sound output also has input channels, the Simulator asks for the
+  microphone, and without a person playback hangs. The gate neither answers nor
+  changes a permission: it skips the playback checks with that reason, and
+  `hang-<device>-<n>-permission.log` holds the evidence. Reading offline and the
+  update story are then judged without playback. Once the owner of the Mac has
+  decided about "SimulatorTrampoline", the next call tries playback again.
+- The tests of the app's Swift models run before the app is built.
 - Loopback ports 4160 to 4163, 4170 and 4171 must be free.
 
 `test_gate.py` tests arguments, budget, resuming, signals, output limits and

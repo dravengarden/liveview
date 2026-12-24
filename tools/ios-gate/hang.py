@@ -13,8 +13,9 @@ import time
 WAITS_FOR_PERMISSION = re.compile(r"TCCAccessRequest|CheckTCC")
 NO_ANSWER = (
     "the Mac's audio service waits for a microphone permission that nobody answers "
-    "(coreaudiod: CheckTCC < tccd), so this Mac cannot decide it"
+    "(asked by Apple's SimulatorTrampoline), so this Mac cannot decide it"
 )
+TELLING = re.compile(r"AUTHREQ_|Microphone")
 HEAD = 400_000  # bytes kept of one file; the main thread is at the start
 
 
@@ -76,7 +77,7 @@ def web_processes(listing):
     ][:2]
 
 
-def report(base, udid, pid, ask, left, helper=None):
+def report(base, udid, pid, ask, left):
     """Write `<base>-*.log`; return what was found, and the Mac's fault or None.
 
     `ask(path)` tries the bridge briefly and returns whether it answered;
@@ -115,12 +116,15 @@ def report(base, udid, pid, ask, left, helper=None):
         )))  # fmt: skip
     if left() > 45:
         service = coreaudiod(listing)
-        if WAITS_FOR_PERMISSION.search(service):
+        write("audio-state", audio_state(listing, service))
+        # `sample` sometimes gives up on coreaudiod; tccd's log says it as well.
+        asked = permission()
+        write("permission", "\n".join(
+            line for line in asked.splitlines() if TELLING.search(line)
+        ))  # fmt: skip
+        if WAITS_FOR_PERMISSION.search(service) or unanswered(asked):
             host = NO_ANSWER
             findings.append(host)
-        write("audio-state", audio_state(listing, service))
-    if left() > 45:
-        write("permission", permission(helper, os.path.dirname(base)))
     # Does it ever come back? A pause and a dead end are different findings.
     if not answers["/audio"] and not host:
         while left() > 30 and time.monotonic() - begun < 100:
@@ -143,28 +147,27 @@ def coreaudiod(listing):
     return sampled(found.group(1), 1, "/usr/bin/sudo", "-n") if found else ""
 
 
-def permission(helper, directory):
-    """Whether a permission question is open. It is neither answered nor changed."""
-    parts = {}
-    if helper:
-        parts["devices and windows"] = output([helper, "status"], 10)
-        # Without the right to capture, macOS would only raise another prompt.
-        if "screen capture: allowed" in parts["devices and windows"]:
-            pictures = os.path.join(directory, "screenshots")
-            os.makedirs(pictures, exist_ok=True)
-            picture = os.path.join(pictures, "mac-screen.jpg")
-            output(["/usr/sbin/screencapture", "-x", "-t", "jpg", picture], 10)
-    text = output(
+def permission():
+    """What macOS asked about the microphone. It is neither answered nor changed."""
+    return output(
         ["/usr/bin/log", "show", "--last", "4m", "--info", "--style", "compact",
-         "--predicate", 'process == "tccd" OR (process == "UserNotificationCenter")'], 25,
+         "--predicate", 'process == "tccd"'], 25,
     )  # fmt: skip
-    telling = re.compile(
-        r"Microphone|AudioCapture|AUTHREQ|prompt|coreaudiod|Simulator|liveview|timed out", re.I
-    )
-    parts["tccd log"] = "\n".join(
-        line for line in text.splitlines() if telling.search(line)
-    )[-250_000:]
-    return "\n".join(f"== {name}\n{value}" for name, value in parts.items())
+
+
+def unanswered(text):
+    """Whether tccd's log ends with an open question about the microphone."""
+    waiting = set()
+    for line in text.splitlines():
+        found = re.search(r"AUTHREQ_(PROMPTING|RESULT): msgID=([\d.]+)", line)
+        if not found:
+            continue
+        kind, number = found.groups()
+        if kind == "RESULT":
+            waiting.discard(number)
+        elif "service=kTCCServiceMicrophone" in line:
+            waiting.add(number)
+    return bool(waiting)
 
 
 def audio_state(listing, service):

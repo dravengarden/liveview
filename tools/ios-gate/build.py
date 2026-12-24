@@ -79,6 +79,10 @@ VERSIONS = {
 }
 SYSROOT = ("rustc", "cargo", "rust-std-macos", "rust-std-simulator")
 WEB_PATHS = ("web", "tools")
+MODELS = {  # in the app's sources: their test
+    "NativePlaybackQueue.swift": "native-playback.swift",
+    "SnapshotHold.swift": "snapshot-hold.swift",
+}
 SERVER_PATHS = ("src", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
 GENERATED = {
     "node_modules", "dist", "dist-app", "storybook-static", "target", "Externals",
@@ -141,7 +145,6 @@ class Builder:
         self.out = os.path.join(cache, "out")
         self.src = os.path.join(cache, "src")
         self.new = {}
-        self.sound_problem = ""
         for directory in (self.tools, self.steps, self.out, self.src):
             os.makedirs(directory, exist_ok=True)
 
@@ -454,29 +457,23 @@ class Builder:
         self.finish("touch", key)
         return found()
 
-    # -- the sound helper -----------------------------------------------------
+    # -- the app's Swift models -----------------------------------------------
 
-    def sound(self):
-        """Build mac/gate-audio.c; without it the gate runs, but says so."""
-        key = key_of(HERE, ["mac"])
-        output = os.path.join(self.out, "gate-audio")
-        if self.done("sound", key) and os.path.exists(output):
-            return output
-        try:
-            self.run(
-                [
-                    "/usr/bin/xcrun", "--sdk", "macosx", "clang", "-O1", "-Wall",
-                    "-framework", "CoreAudio", "-framework", "CoreFoundation",
-                    "-framework", "CoreGraphics", "-o", output,
-                    os.path.join(HERE, "mac", "gate-audio.c"),
-                ],
-                "sound", env=self.environment(),
-            )  # fmt: skip
-        except RuntimeError as problem:
-            self.sound_problem = str(problem)
-            return None
-        self.finish("sound", key)
-        return output
+    def models(self):
+        """Run the tests of the app's Swift models on this toolchain."""
+        crate = os.path.join(CHECKOUT, "app", "src-tauri")
+        sources = os.path.join(crate, "gen", "apple", "Sources", "liveview-app")
+        for model, test in MODELS.items():
+            files = [os.path.join(sources, model), os.path.join(crate, "tests", test)]
+            name = f"model-{os.path.splitext(test)[0]}"
+            key = key_of(CHECKOUT, [os.path.relpath(path, CHECKOUT) for path in files])
+            if self.done(name, key):
+                continue
+            output = os.path.join(self.out, name)
+            command = ["/usr/bin/xcrun", "--sdk", "macosx", "swiftc", *files, "-o", output]
+            self.run(command, "models", env=self.environment())
+            self.run([output], "models", env=self.environment())
+            self.finish(name, key)
 
     # -- everything -----------------------------------------------------------
 
@@ -488,9 +485,9 @@ class Builder:
             ("old web bundle", lambda: self.web("old")),
             ("new web bundle", lambda: self.web("new")),
             ("server", self.server),
+            ("Swift models", self.models),
             ("app", self.app),
             ("touch runner", self.touch),
-            ("sound helper", self.sound),
         )
         results = {}
         for name, step in steps:

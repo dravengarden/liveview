@@ -19,7 +19,9 @@ PROGRESS_DELAY = 1.5  # seconds
 SWIPE = 0.22  # seconds
 DELAYS = (0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4)  # from lifting to the next touch
 TAPS = 3  # per delay
-EXPECTED = 0.2  # a tap this long after the swipe has to work
+EXPECTED = 200  # ms after the swipe a tap has to work if the page never says ready
+TOLERANCE = 40  # ms between the wanted and the measured delay of a tap
+CROSSING = 30  # ms for `ready` to get from the page to the shell
 
 
 class Unclear(Exception):
@@ -89,10 +91,12 @@ HOVERED = "return document.querySelector('[data-lv-book]:hover')?.dataset.lvBook
 
 def tap_story(events, tapped):
     """How far a tap got, from what the page recorded after it."""
-    kinds = [kind for when, kind, _ in events if when >= tapped]
+    kinds = [kind for when, kind, *_ in events if when >= tapped]
     if "click" in kinds:
         return "clicked, but no book opened"
     if "touchstart" not in kinds:
+        if any(e[1:3] == ["native", "ready"] and e[0] >= tapped for e in events):
+            return "tapped before the page was ready; the touch never reached it"
         return "the touch never reached the page"
     if "touchcancel" in kinds:
         return "the touch was cancelled"
@@ -144,9 +148,9 @@ def shelf_return(page, _):
 def tap_window(page, _):
     """How soon after swiping back the shelf takes a tap.
 
-    Swipe and tap are one synthesized event, so the delay between them is exact.
-    The book is opened by a touch: only then does the shell hold a picture of the
-    shelf over the page, which it fades out when the page is ready.
+    Each round is judged by when the finger really came down, not by the delay
+    that was asked for; a round that missed its delay does not count. The book is
+    opened by a touch: only then does the shell hold a picture of the shelf.
     """
     page.shelf()
     slug = page.js(
@@ -162,7 +166,7 @@ def tap_window(page, _):
     opened = (
         f"location.hash && (document.querySelector('{READER}')?.textContent || '').length > 200"
     )
-    rounds = []
+    rounds, offsets = [], []
     # Once without a swipe: opening a book for the first time may reorder the shelf.
     page.tap(card)
     page.wait(opened, 10, f"{slug} did not open")
@@ -172,57 +176,94 @@ def tap_window(page, _):
             box = page.box(card)
             expect(box, f"{slug} left the visible part of the shelf")
             x, y = box["x"] + box["w"] / 2, box["y"] + box["h"] / 2
-            page.tap_at(x, y)
-            page.wait(opened, 10, f"{slug} did not open")
-            time.sleep(1.2)
             if page.js("return __gate.watch()") != "watched":
                 raise Unclear("the messages to the native shell cannot be watched")
-            middle, begin = page.height * 0.5, SWIPE + delay
-            page.device.gesture(
+            ((sent, _),) = page.device.gesture([(0, x, y), (0.05, x, y)])
+            page.wait(opened, 10, f"{slug} did not open")
+            time.sleep(1.2)
+            lag = touch_lag(page.js("return __gate.events"), sent)
+            page.js("return __gate.watch()")
+            middle = page.height * 0.5
+            offset = sorted(offsets)[len(offsets) // 2] if offsets else 0
+            begin = max(SWIPE, SWIPE + delay - offset / 1000)
+            swipe, tap = page.device.gesture(
                 page.stroke(3, middle, page.width * 0.75, middle, SWIPE),
                 [(begin, x, y), (begin + 0.05, x, y)],
             )
             time.sleep(2.2)
-            now = tap_result(page.js("return __gate.events"))
-            now.update(delay_ms=round(delay * 1000), turn=turn + 1)
+            now = tap_result(page.js("return __gate.events"), tap[0], lag)
+            now.update(delay_ms=round(delay * 1000), turn=turn + 1, lag_ms=lag)
+            now.update(swipe=swipe, tap=tap, begin_ms=round(begin * 1000))
             now["opened"] = bool(page.js(f"return !!({opened})")) and now["popped"]
+            on_time = tap[0] - swipe[0] <= begin * 1000 + 15
+            if now["popped"] and now["touch_ms"] is not None and on_time:
+                # What the device adds to every delay; the next rounds make up for it.
+                offsets.append(now["touch_ms"] - round((begin - SWIPE) * 1000))
             rounds.append(now)
     page.save(f"tap-window-{page.side}", rounds)
     return tap_verdict(rounds)
 
 
-def tap_result(events):
-    """What the page saw of a swipe and the tap after it, from its events."""
-    pop = next((when for when, kind, what in events if (kind, what) == ("native", "pop")), None)
-    now = {"popped": pop is not None, "events": events}
-    if pop is not None:
-        later = [(when - pop, kind, what) for when, kind, what in events if when >= pop]
-        now["ready_ms"] = next(
-            (when for when, kind, what in later if (kind, what) == ("native", "ready")), None
-        )
-        now["touch_ms"] = next((when for when, kind, _ in later if kind == "touchstart"), None)
-        now["clicked"] = any(kind == "click" for _, kind, _ in later)
+def touch_lag(events, sent):
+    """Milliseconds from sending a tap to the finger on the glass, or None."""
+    return next(
+        (stamp[0] - sent for _, kind, _, *stamp in events if kind == "touchstart" and stamp),
+        None,
+    )
+
+
+def tap_result(events, sent, lag):
+    """What the page saw of a swipe and the tap after it.
+
+    Times count from the moment the swiping finger left the glass. A tap that the
+    page never saw is placed by when it was sent.
+    """
+    pop = next((i for i, e in enumerate(events) if e[1:3] == ["native", "pop"]), None)
+    now = {"popped": pop is not None, "events": events, "touch_ms": None, "ready_ms": None}
+    if pop is None:
+        return now
+    ends = [e[3] for e in events[: pop + 1] if e[1] == "touchend" and len(e) > 3]
+    lift = ends[-1] if ends else events[pop][0]
+    later = events[pop + 1 :]
+    now["ready_ms"] = next((e[0] - lift for e in later if e[1:3] == ["native", "ready"]), None)
+    seen = next((e for e in later if e[1] == "touchstart"), None)
+    now["seen"] = seen is not None
+    now["clicked"] = any(e[1] == "click" for e in later)
+    if seen:
+        now["touch_ms"] = (seen[3] if len(seen) > 3 else seen[0]) - lift
+    elif lag is not None:
+        now["touch_ms"] = sent + lag - lift
     return now
 
 
 def tap_verdict(rounds):
-    good = [r for r in rounds if r["popped"]]
-    if len(good) < len(rounds) * 0.8:
-        raise Unclear(f"only {len(good)} of {len(rounds)} swipes went back to the shelf")
-    counts, late = [], []
-    for delay in sorted({r["delay_ms"] for r in good}):
+    timed = [r for r in rounds if r["popped"] and r["touch_ms"] is not None]
+    good = [r for r in timed if abs(r["touch_ms"] - r["delay_ms"]) <= TOLERANCE]
+    if len(good) * 2 < len(rounds):
+        pairs = ", ".join(f"{r['delay_ms']}->{r['touch_ms']}" for r in timed[:8])
+        raise Unclear(
+            f"only {len(good)} of {len(rounds)} taps came at the right time "
+            f"(ms asked->measured: {pairs or 'none'})"
+        )
+    counts = []
+    for delay in sorted({r["delay_ms"] for r in rounds}):
         same = [r for r in good if r["delay_ms"] == delay]
-        lost = [r for r in same if not r["opened"]]
-        counts.append(f"{delay} ms: {len(lost)}/{len(same)}")
-        if delay >= EXPECTED * 1000:
-            late += lost
-    unseen = sum(1 for r in good if not r["opened"] and r["touch_ms"] is None)
-    lost = sum(1 for r in good if not r["opened"])
+        lost = sum(1 for r in same if not r["opened"])
+        counts.append(f"{delay} ms: {lost}/{len(same)}" if same else f"{delay} ms: not reached")
+    lost = [r for r in good if not r["opened"]]
+    # The shell holds touches until the page is ready, and hears of that a moment
+    # later. Without any `ready` a person decides: the shelf has been there a while.
+    late = [
+        r for r in lost
+        if r["touch_ms"] >= (EXPECTED if r["ready_ms"] is None else r["ready_ms"] + CROSSING)
+    ]  # fmt: skip
     ready = sorted(r["ready_ms"] for r in good if r["ready_ms"] is not None)
     remark = (
-        f"lost {lost} of {len(good)} taps, by delay after the swipe: {', '.join(counts)}; "
-        f"{unseen} never reached the page; ready after "
-        + (f"{ready[0]}-{ready[-1]} ms" if ready else "no message")
+        f"lost {len(lost)} of {len(good)} taps, {len(late)} of them after the shelf was "
+        f"ready; by delay after the swipe: {', '.join(counts)}; "
+        f"{sum(1 for r in lost if r['seen'])} lost ones reached the page; "
+        + (f"ready after {ready[0]}-{ready[-1]} ms" if ready else "never ready")
+        + f"; {len(rounds) - len(good)} rounds off time and not counted"
     )
     expect(not late, remark)
     return remark

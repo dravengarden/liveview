@@ -2,8 +2,11 @@
 // presses on the simulator for the gate, which asks for them over loopback.
 //
 // One command per connection, one line, answered with "ok" or "error: ...":
-//   g t,x,y,t,x,y,...   one finger: down at the first point, up at the last;
-//                       more strokes follow after `;`, all on one clock
+//   g t,x,y,t,x,y,...   one finger: down at the first point, up at the last.
+//                       More strokes may follow after `;`. Each is an event of its
+//                       own, sent at its first time or when the one before it is
+//                       finished: several in one event do not keep their distance.
+//                       Answers "ok sent,finished ..." in ms since 1970.
 //   k text              type into the focused field
 //   h                   press Home
 //   q                   end the test
@@ -52,13 +55,13 @@ static const uint16_t kPort = 4171;
   self.continueAfterFailure = YES;
 }
 
-- (NSString *)perform:(NSArray *)paths {
+- (NSString *)perform:(id)path {
   Class recordClass = NSClassFromString(@"XCSynthesizedEventRecord");
   id record = [(id<GateEventRecord>)[recordClass alloc]
               initWithName:@"gate"
       interfaceOrientation:UIInterfaceOrientationPortrait];
   if (!record) return @"error: no event record";
-  for (id path in paths) [(id<GateEventRecord>)record addPointerEventPath:path];
+  [(id<GateEventRecord>)record addPointerEventPath:path];
   id<GateSynthesizer> synthesizer =
       [XCUIDevice.sharedDevice valueForKey:@"eventSynthesizer"];
   __block BOOL finished = NO;
@@ -86,12 +89,12 @@ static const uint16_t kPort = 4171;
   Class pathClass = NSClassFromString(@"XCPointerEventPath");
   CGPoint first = CGPointMake(values[1].doubleValue, values[2].doubleValue);
   id path = [(id<GatePointerPath>)[pathClass alloc] initForTouchAtPoint:first
-                                                                 offset:values[0].doubleValue];
+                                                                 offset:0];
   if (!path) return nil;
   CGPoint last = first;
-  double time = values[0].doubleValue;
+  double begin = values[0].doubleValue, time = 0;
   for (NSUInteger i = 3; i < values.count; i += 3) {
-    time = values[i].doubleValue;
+    time = values[i].doubleValue - begin;
     CGPoint point =
         CGPointMake(values[i + 1].doubleValue, values[i + 2].doubleValue);
     if (!CGPointEqualToPoint(point, last))
@@ -103,13 +106,20 @@ static const uint16_t kPort = 4171;
 }
 
 - (NSString *)gesture:(NSString *)list {
-  NSMutableArray *paths = [NSMutableArray array];
+  NSMutableString *times = [NSMutableString stringWithString:@"ok"];
+  NSDate *begun = NSDate.date;
   for (NSString *stroke in [list componentsSeparatedByString:@";"]) {
     id path = [self stroke:stroke];
     if (!path) return @"error: bad gesture or no pointer path";
-    [paths addObject:path];
+    double wait = stroke.doubleValue + begun.timeIntervalSinceNow;
+    if (wait > 0) [NSThread sleepForTimeInterval:wait];
+    double sent = NSDate.date.timeIntervalSince1970 * 1000;
+    NSString *answer = [self perform:path];
+    if (![answer isEqualToString:@"ok"]) return answer;
+    [times appendFormat:@" %.0f,%.0f", sent,
+                        NSDate.date.timeIntervalSince1970 * 1000];
   }
-  return [self perform:paths];
+  return times;
 }
 
 - (NSString *)type:(NSString *)text {
@@ -119,7 +129,7 @@ static const uint16_t kPort = 4171;
                              atOffset:0
                           typingSpeed:60
                          shouldRedact:NO];
-  return [self perform:@[ path ]];
+  return [self perform:path];
 }
 
 - (NSString *)answer:(NSString *)line {

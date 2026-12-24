@@ -335,75 +335,59 @@ class LostTap(unittest.TestCase):
             self.assertIn(story, checks.tap_story(events, 4))
 
 
-def tap(delay, opened=True, popped=True, touch=None):
+def tap(delay, opened=True, popped=True, touch=None, seen=True, ready=40):
     return {"delay_ms": delay, "opened": opened, "popped": popped, "events": [],
-            "touch_ms": delay if opened else touch, "ready_ms": 40}  # fmt: skip
-
-
-HELPER = """#!{python}
-import signal, sys, time
-if sys.argv[1] == "hold":
-    signal.signal(signal.SIGTERM, lambda *_: (print("restored", flush=True), sys.exit()))
-    print("ready changed", flush=True)
-    time.sleep(60)
-print("restored")
-"""
-
-
-class SoundOutput(Fixture):
-    def test_the_output_is_held_and_given_back(self):
-        os.makedirs(self.out)
-        helper = os.path.join(self.out, "helper")
-        with open(helper, "w", encoding="utf-8") as out:
-            out.write(HELPER.format(python=sys.executable))
-        os.chmod(helper, 0o755)
-        report = gate.Report(self.out, "perf")
-        self.addCleanup(report.close)
-        holder = gate.Gate(
-            types.SimpleNamespace(suite="perf", cache=self.cache, out=self.out),
-            report, None, Children(),
-        )  # fmt: skip
-        holder.built = {"sound helper": helper}
-        holder.hold_sound()
-        process = holder.sound
-        self.assertEqual(report.data["notes"], ["sound output: ready changed"])
-        holder.release_sound()
-        self.assertEqual((process.poll(), holder.sound), (0, None))
-        with open(os.path.join(self.out, "audio-output.log"), encoding="utf-8") as log:
-            self.assertEqual(log.read().split("\n")[1], "restored")
-        os.unlink(helper)
-        holder.built = {"sound helper": None}  # it could not be built
-        holder.hold_sound()
-        self.assertIsNone(holder.sound)
+            "touch_ms": delay if touch is None else touch, "ready_ms": ready,
+            "seen": seen}  # fmt: skip
 
 
 class TapWindow(unittest.TestCase):
-    def test_the_events_are_told_from_the_swipe_on(self):
-        now = checks.tap_result([
-            [1000, "touchstart", "3,400"], [1200, "native", "pop"],
-            [1240, "native", "ready"], [1450, "touchstart", "90,200"], [1500, "click", ""],
-        ])  # fmt: skip
-        self.assertEqual((now["ready_ms"], now["touch_ms"]), (40, 250))
-        self.assertTrue(now["popped"] and now["clicked"])
-        self.assertFalse(checks.tap_result([[1, "touchstart", ""]])["popped"])
+    # Clock of the page; the last number is when the finger did it.
+    SWIPE = [
+        [1000, "touchstart", "3,400", 995], [1200, "touchend", "300,400", 1190],
+        [1201, "native", "pop"], [1240, "native", "ready"],
+    ]  # fmt: skip
 
-    def test_early_losses_are_counted_and_late_ones_fail(self):
-        early = [tap(50, opened=False), tap(100), tap(200), tap(400)]
-        self.assertIn("lost 1 of 4 taps", checks.tap_verdict(early))
-        self.assertIn("50 ms: 1/1", checks.tap_verdict(early))
-        with self.assertRaisesRegex(AssertionError, "200 ms: 1/1"):
-            checks.tap_verdict([tap(50), tap(200, opened=False)])
+    def test_a_tap_counts_from_the_lift_and_by_the_finger(self):
+        events = [*self.SWIPE, [1500, "touchstart", "90,200", 1440], [1560, "click", "", 1550]]
+        now = checks.tap_result(events, 1420, 25)
+        self.assertEqual((now["ready_ms"], now["touch_ms"]), (50, 250))
+        self.assertTrue(now["popped"] and now["seen"] and now["clicked"])
 
-    def test_failed_swipes_decide_nothing(self):
+    def test_a_tap_that_the_page_never_saw_is_placed_by_when_it_was_sent(self):
+        now = checks.tap_result(self.SWIPE, 1420, 25)
+        self.assertEqual((now["seen"], now["touch_ms"]), (False, 255))
+        self.assertIsNone(checks.tap_result(self.SWIPE, 1420, None)["touch_ms"])
+        self.assertFalse(checks.tap_result(self.SWIPE[:2], 1420, 25)["popped"])
+        self.assertEqual(checks.touch_lag(self.SWIPE, 980), 15)
+
+    def test_only_a_loss_after_ready_fails(self):
+        early = [tap(100, opened=False, ready=280), tap(200), tap(300), tap(400)]
+        self.assertIn("lost 1 of 4 taps, 0 of them", checks.tap_verdict(early))
+        with self.assertRaisesRegex(AssertionError, "100 ms: 1/1"):
+            checks.tap_verdict([tap(100, opened=False), tap(200)])
+
+    def test_without_ready_a_person_decides(self):
+        self.assertIn("never ready", checks.tap_verdict([tap(100, opened=False, ready=None)]))
+        with self.assertRaises(AssertionError):
+            checks.tap_verdict([tap(200, opened=False, ready=None)])
+
+    def test_a_round_off_time_decides_nothing(self):
+        off = tap(250, opened=False, touch=18)
+        self.assertIn("250 ms: not reached", checks.tap_verdict([off, tap(100), tap(200)]))
+        with self.assertRaisesRegex(checks.Unclear, "250->18"):
+            checks.tap_verdict([off, off, tap(100)])
         with self.assertRaises(checks.Unclear):
-            checks.tap_verdict([tap(50), tap(200, opened=False, popped=False)])
+            checks.tap_verdict([tap(200, opened=False, popped=False)])
 
-    def test_strokes_keep_one_clock(self):
-        phone = device.Device("iphone", "", Children(), "")
-        with mock.patch.object(phone, "touch") as sent:
-            phone.gesture([(0, 3, 9), (0.2, 90, 9)], [(0.25, 5, 6), (0.3, 5, 6)])
-        sent.assert_called_once_with(
-            "g 0.000,3.0,9.0,0.200,90.0,9.0;0.250,5.0,6.0,0.300,5.0,6.0"
+    def test_strokes_are_sent_together_and_their_times_come_back(self):
+        phone = device.Device("iphone", self.id(), Children(), "")
+        with mock.patch.object(device, "ask", return_value=b"ok 1000,1240 1490,1560\n") as ask:
+            times = phone.gesture([(0, 3, 9), (0.2, 90, 9)], [(0.25, 5, 6), (0.3, 5, 6)])
+        self.assertEqual(times, [(1000, 1240), (1490, 1560)])
+        self.assertEqual(
+            ask.call_args[0][1],
+            b"g 0.000,3.0,9.0,0.200,90.0,9.0;0.250,5.0,6.0,0.300,5.0,6.0\n",
         )
 
 
@@ -482,19 +466,26 @@ class Silence(Fixture):
                 )
             self.assertEqual(bool(host), blamed)
 
+    def test_an_open_question_in_the_log_of_tccd_is_such_a_cause_too(self):
+        asked = ("16:42 Df tccd[4] AUTHREQ_PROMPTING: msgID=217.97, "
+                 "service=kTCCServiceMicrophone, subject=x")  # fmt: skip
+        other = "16:43 Df tccd[4] AUTHREQ_RESULT: msgID=217.98, authValue=1"
+        answer = "16:43 Df tccd[4] AUTHREQ_RESULT: msgID=217.97, authValue=0"
+        self.assertTrue(hang.unanswered(f"{asked}\n{other}"))
+        self.assertFalse(hang.unanswered(f"{asked}\n{answer}"))
+        self.assertFalse(hang.unanswered(asked.replace("Microphone", "Camera")))
+        os.makedirs(self.out)
+        with mock.patch.object(hang, "output", return_value=asked), \
+                mock.patch.object(hang, "coreaudiod", return_value="[timed out]"):  # fmt: skip
+            _, host = hang.report(
+                os.path.join(self.out, "h"), "u", None, lambda path: True, lambda: 99
+            )
+        self.assertEqual(host, hang.NO_ANSWER)
+
     def test_playback_cases_without_sound_are_skipped_and_others_still_judged(self):
         results = runs(perf.skipped("why"), perf.skipped("why"), case="psheet")
         self.assertEqual(perf.compare(results)[1], [])
         self.assertTrue(perf.compare(runs(perf.broken("x"), run_of()))[1])
-
-    def test_an_output_with_inputs_is_recognized(self):
-        text = (
-            "Audio:\n\n    Devices:\n\n        Card:\n\n"
-            "          Default Output Device: Yes\n          {}Output Channels: 2\n\n"
-            "        Microphone:\n\n          Input Channels: 1\n"
-        )
-        self.assertTrue(gate.duplex(text.format("Input Channels: 2\n          ")))
-        self.assertFalse(gate.duplex(text.format("")))
 
 
 class State(Fixture):

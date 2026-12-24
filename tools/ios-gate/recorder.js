@@ -72,14 +72,16 @@
     const first = !gate.events;
     gate.events = [];
     if (!first) return gate.native;
-    const note = (kind, detail) => {
-      if (gate.events.length < 500) gate.events.push([Date.now(), kind, detail]);
+    const note = (...entry) => {
+      if (gate.events.length < 500) gate.events.push([Date.now(), ...entry]);
     };
     for (const kind of ["touchstart", "touchend", "touchcancel", "pointerdown",
       "pointerup", "pointercancel", "mouseover", "mousemove", "mousedown", "mouseup", "click"]) {
       addEventListener(kind, (event) => {
         const at = event.changedTouches?.[0] || event;
-        note(kind, `${Math.round(at.clientX)},${Math.round(at.clientY)} ${name(event.target)}`);
+        note(kind, `${Math.round(at.clientX)},${Math.round(at.clientY)} ${name(event.target)}`,
+          // When the finger did it; a busy page hears of it later.
+          Math.round(performance.timeOrigin + event.timeStamp));
       }, { capture: true, passive: true });
     }
     for (const kind of ["hashchange", "popstate"])
