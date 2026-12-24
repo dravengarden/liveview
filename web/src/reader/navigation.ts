@@ -8,6 +8,7 @@ import { memoryStore, type ReadableStore } from "@/_store/store.domain.ts";
 import { logEvent } from "@/apm";
 import { nativeNavPop, nativeNavPush, nativeNavReady } from "@/native-nav";
 import { findFirstFile, hasFilePath } from "@/readerTree.domain";
+import { REPLICA_FRESH_GRACE_MS } from "@/replica/schema.domain.ts";
 import type { Book } from "@/types/content.domain";
 import type { BookPrefs } from "./book-prefs.ts";
 import type { ReaderCatalog } from "./catalog.ts";
@@ -58,6 +59,10 @@ export function createReaderNavigation(
   // it, and each async continuation checks it, so only the newest navigation
   // may change the reader.
   let epoch = 0;
+  // The epoch of the latest restore. While it is the current one, the reader
+  // still shows the page that is being left.
+  let restoring = -1;
+  const leaving = (): boolean => restoring === epoch;
   const bookOf = (path: string): Book | undefined =>
     catalog.books.get().find((b) => b.slug === bookSlugOf(path));
 
@@ -73,18 +78,29 @@ export function createReaderNavigation(
     void chapter.load({ path, lang, rendition }, () => claimed === epoch);
   };
 
-  // The audio rendition renders in the player off the location, so it needs no
-  // /api/file fetch — just the path and the hash.
+  // Show a page. Its path, language and rendition change together: between two
+  // changes the new rendition would show the old chapter.
+  const show = (path: string, lang: string, rendition: string): void => {
+    location.set({ path, lang, rendition });
+    // The audio rendition renders in the player off the location, so it needs no
+    // /api/file fetch. The text read before is dropped: the next text page would
+    // show it until its own has loaded.
+    if (rendition === "audio") {
+      epoch += 1;
+      chapter.reset();
+    } else loadBody(path, lang, rendition);
+  };
+
   const openFile: ReaderNavigation["openFile"] = (path, lang, rendition, source) => {
+    // Playback advancing on the page being left must not undo Back.
+    if (source === "engine" && leaving()) return;
     const replace = historyMode(source, location.get().path === null) === "replace";
     logEvent("open_chapter", { book: bookSlugOf(path), chapter: path, lang, rendition });
     // The hash is the source of truth across a reload; see hashTokens for why
     // the language is always pinned and only a default rendition is omitted.
     const tokens = hashTokens(lang, rendition, bookOf(path));
     writeHash(path, tokens.lang, tokens.rendition, replace);
-    location.set({ path, lang, rendition });
-    if (rendition === "audio") epoch += 1;
-    else loadBody(path, lang, rendition);
+    show(path, lang, rendition);
   };
 
   const openChapter: ReaderNavigation["openChapter"] = (path, source) => {
@@ -192,29 +208,34 @@ export function createReaderNavigation(
     // Any later navigation (another back/forward, opening a chapter, returning
     // to the shelf) claims the epoch; this restore then stops after its awaits
     // instead of applying a stale tree or chapter over the newer view.
+    // Until then the page being left stays as it is.
     const claimed = ++epoch;
+    restoring = claimed;
     const book = bookOf(path);
     const rendition = hashEntryRendition(book, hashRendition);
     const lang = hashEntryLang(book, rendition, hashLang, uiLanguage());
-    move({ lang, rendition });
     if (replaceHash) {
       // Normalise the hash without a history entry (see hashTokens).
       const tokens = hashTokens(lang, rendition, book);
       writeHash(path, tokens.lang, tokens.rendition, true);
     }
     const slug = bookSlugOf(path);
-    try {
-      // Cache-first (offline-safe), same as enterBook.
-      catalog.putSpine(slug, rendition, await catalog.loadSpine(slug, rendition));
-    } catch (e) {
-      console.error("Failed to fetch rendition tree:", e);
-    }
+    // Contents, and the book's progress so that the article restores its scroll.
+    // Neither is needed to show the chapter: a server that is slow to answer gets
+    // the usual grace, and what comes later is still taken in.
+    const contents = catalog.loadSpine(slug, rendition)
+      .then((spine) => catalog.putSpine(slug, rendition, spine))
+      .catch((e: unknown) => console.error("Failed to fetch rendition tree:", e));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.all([contents, progress.loadBook(slug, path)]),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, REPLICA_FRESH_GRACE_MS);
+      }),
+    ]);
+    clearTimeout(timer);
     if (claimed !== epoch) return;
-    // Load the book's progress first so the doc restores its scroll.
-    if (slug) await progress.loadBook(slug, path);
-    if (claimed !== epoch) return;
-    move({ path });
-    if (rendition !== "audio") loadBody(path, lang, rendition);
+    show(path, lang, rendition);
   };
 
   // Resume the last reading location saved on this device. Fault-tolerant: the
@@ -296,6 +317,7 @@ export function createReaderNavigation(
       else enterBook(slug, kind, "rendition");
     },
     followAudioChapter: (path) => {
+      if (leaving()) return; // as in openFile
       const { lang, rendition } = location.get();
       move({ path });
       chapter.clearUntranslated();

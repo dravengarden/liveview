@@ -222,6 +222,107 @@ test("listening moves the page without loading text, and says when there is no a
     assert.deepEqual(requests, []);
   }));
 
+/** Every distinct page that a frame could show from now on: a text page with the
+ *  body it has, an audio page by its path. */
+function pagesOf({ navigation }: World): string[] {
+  const pages: string[] = [];
+  const look = (): void => {
+    const { path, lang, rendition } = navigation.location.get();
+    const body = rendition === "audio" ? "" : ` ${navigation.chapter.get().content ?? "loading"}`;
+    const page = `${path} ${lang} ${rendition}${body}`;
+    if (pages.at(-1) !== page) pages.push(page);
+  };
+  navigation.location.subscribe(look);
+  navigation.chapter.subscribe(look);
+  look();
+  return pages;
+}
+/** Read a text chapter, then listen to another book. */
+async function listenAfterReading(world: World): Promise<void> {
+  world.books.set([book, talk, { ...book, slug: "third" }]);
+  world.navigation.openFile("third/two.md", "en", "text", "shelf");
+  await shows(world, "third/two.md");
+  world.navigation.openAudiobook("talk", "talk/two.md", "shelf");
+  await until(() => world.navigation.location.get().rendition === "audio", "the audiobook");
+}
+const NEXT_BOOK = ["talk/two.md zh audio", "book/two.md en text loading",
+  "book/two.md en text <p>book/two.md</p>"];
+
+test("a text chapter opened from an audiobook never shows the text read before it", () =>
+  withReader(async (world) => {
+    await listenAfterReading(world);
+    const pages = pagesOf(world);
+    world.navigation.openFile("book/two.md", "en", "text", "playing");
+    await shows(world, "book/two.md");
+    assert.deepEqual(pages, NEXT_BOOK);
+  }));
+
+test("Back from an audiobook keeps its page until the text chapter's own can show", () => {
+  const order: string[] = [];
+  return withReader(async (world) => {
+    await listenAfterReading(world);
+    const pages = pagesOf(world);
+    order.length = 0;
+    world.navigation.location.subscribe(() => order.push("shown"));
+    window.history.replaceState(null, "", "#book%2Ftwo.md&lang=en");
+    window.dispatchEvent(new Event("popstate"));
+    // The narration reaches its next chapter in the meantime.
+    world.navigation.followAudioChapter("talk/README.md");
+    await shows(world, "book/two.md");
+    assert.deepEqual(pages, NEXT_BOOK);
+    assert.equal(window.location.hash, "#book%2Ftwo.md&lang=en");
+    // The article restores its position when it appears.
+    assert.deepEqual(order, ["position of book/two.md", "shown"]);
+  }, {
+    deps: {
+      progress: {
+        loadBook: async (_, path) => {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          if (path) order.push(`position of ${path}`);
+          return [];
+        },
+      },
+    },
+  });
+});
+
+test("a server that does not answer for the position or the contents delays Back only briefly", () => {
+  const never = new Promise<never>(() => undefined);
+  return withReader(async (world) => {
+    world.books.set([book]);
+    window.history.replaceState(null, "", "#book%2Ftwo.md&lang=en");
+    window.dispatchEvent(new Event("popstate"));
+    const begun = Date.now();
+    await shows(world, "book/two.md");
+    assert.ok(Date.now() - begun < 2000);
+  }, {
+    deps: {
+      progress: { loadBook: () => never },
+      catalog: {
+        books: memoryStore<Book[]>([book]),
+        recent: memoryStore<readonly ProgressEntry[]>([]),
+        loadSpine: () => never,
+        putSpine: () => undefined,
+      },
+    },
+  });
+});
+
+test("Back to an audiobook changes page and rendition together", () =>
+  withReader(async (world) => {
+    world.books.set([book, talk]);
+    world.navigation.openFile("book/two.md", "en", "text", "shelf");
+    await shows(world, "book/two.md");
+    const pages = pagesOf(world);
+    window.history.replaceState(null, "", "#talk%2Ftwo.md&lang=en&rendition=audio");
+    window.dispatchEvent(new Event("popstate"));
+    // Reading aloud moves on in the meantime.
+    world.navigation.openFile("book/README.md", "en", "text", "engine");
+    await until(() => world.navigation.location.get().rendition === "audio", "the audiobook");
+    await settle();
+    assert.deepEqual(pages, ["book/two.md en text <p>book/two.md</p>", "talk/two.md en audio"]);
+  }));
+
 test("a live push replaces only the chapter and edition on screen", () =>
   withReader(async ({ navigation, books }) => {
     books.set([book]);

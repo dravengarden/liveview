@@ -143,9 +143,10 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
           // following off, after which a normal open restores again. Not an input
           // of this effect, so toggling follow never yanks a reader back.
           if (narrated && deps.readAlong.following.get()) return undefined;
-          const ratio = deps.savedScroll(path) ?? 0;
           restoring = true;
           const apply = (): void => {
+            // Read each time: the server's row may come just after the chapter.
+            const ratio = deps.savedScroll(path) ?? 0;
             const max = el.scrollHeight - el.clientHeight;
             el.scrollTop = max > 0 ? ratio * max : 0;
             showProgress(ratio);

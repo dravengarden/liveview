@@ -48,6 +48,13 @@ Only the most recent navigation may apply an asynchronous chapter result. A genu
 - Verified-by: `test:web/src/reader/chapter.test.ts::offline or transient failures never redirect`
 - Verified-by: `test:web/src/reader/chapter.test.ts::a superseded request reports stale at every await`
 
+The page on screen and its text belong together. A deep link, Back or Forward leaves the current page unchanged until the next one can show, then changes path, language and rendition at once; narration that advances meanwhile does not undo it. Opening an audiobook drops the text read before it, so a text chapter opened from there shows the loading placeholder until its own text has arrived, never another chapter's. Between two text chapters the previous one stays until the next has loaded. Contents and server progress may delay the page only for the grace of [stale metadata](../domains/connectivity.md).
+
+- Verified-by: `test:web/src/reader/navigation.test.ts::a text chapter opened from an audiobook never shows the text read before it`
+- Verified-by: `test:web/src/reader/navigation.test.ts::Back from an audiobook keeps its page until the text chapter's own can show`
+- Verified-by: `test:web/src/reader/navigation.test.ts::Back to an audiobook changes page and rendition together`
+- Verified-by: `test:web/src/reader/navigation.test.ts::a server that does not answer for the position or the contents delays Back only briefly`
+
 ### req-rn0006: Offline recovery
 
 When a chapter failed because it was unavailable offline, retry the current location when connectivity returns; no manual retry is required.
