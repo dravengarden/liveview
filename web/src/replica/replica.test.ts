@@ -872,8 +872,13 @@ test("a slow server never holds a url-keyed read that has a local copy", async (
   );
   try {
     const started = Date.now();
-    const res = await replicaContentFetch("/api/library", { fresh: true });
+    const late: Response[] = [];
+    const res = await replicaContentFetch("/api/library", {
+      fresh: true,
+      onLate: (response) => void late.push(response),
+    });
     assert.ok(Date.now() - started < 5_000);
+    assert.equal(late.length, 0);
     assert.equal(res.headers.get(STALE_HEADER), "1");
     assert.deepEqual(await res.json(), { revision: 1 });
     assert.equal(takeStaleRead(), true);
@@ -885,6 +890,8 @@ test("a slow server never holds a url-keyed read that has a local copy", async (
       cacheFirst: true,
     });
     assert.deepEqual(await next.json(), { revision: 2 });
+    assert.equal(late.length, 1);
+    assert.deepEqual(await late[0]!.json(), { revision: 2 });
     assert.equal(serverReachability(), "reachable");
   } finally {
     fetchMock.restore();

@@ -564,6 +564,7 @@ const screen = ({ path = OPEN, rendition, chapter = { content: CHAPTER }, conten
       loadBook: () => Promise.resolve([]),
       loadRecent: () => Promise.resolve([]),
       savedScroll: inert,
+      watchPosition: () => inert,
       save: inert,
       start: () => inert,
     }),

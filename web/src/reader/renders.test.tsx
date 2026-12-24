@@ -142,6 +142,7 @@ test("clock ticks and scrolling move the narration without rendering the article
       Article,
       createArticleHost({
         savedScroll: () => 0,
+        watchPosition: () => () => undefined,
         saveScroll: (_path, ratio) => void saved.push(ratio),
         openChapter: () => undefined,
         readAlong: { attach: () => () => undefined, following },

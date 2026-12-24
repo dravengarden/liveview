@@ -43,6 +43,9 @@ export interface ReplicaContentFetchOpts {
   offline?: boolean;
   /** Override the overall fetch budget. Instant 0 when offline. */
   connectMs?: number;
+  /** The server's answer to a read that was served from the local copy because
+   *  the grace had passed. Not called when the request fails. */
+  onLate?: (response: Response) => void;
 }
 
 export interface ReplicaAudioResource {
@@ -411,6 +414,12 @@ async function resolveKeyed(
   if (waited?.response?.ok) return waited.response;
   // A 4xx with a local copy (e.g. a proxy rejecting during an outage) or no
   // timely answer: the last-known state is the better answer.
+  const onLate = opts?.onLate;
+  if (waited === null && onLate) {
+    void network.then((response) => {
+      if (response?.ok) onLate(response);
+    });
+  }
   return staleResponse(local);
 }
 

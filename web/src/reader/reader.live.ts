@@ -65,6 +65,7 @@ const Reader = Layer.unwrap(Effect.sync(() => {
   });
   const article = createArticleHost({
     savedScroll: progress.savedScroll,
+    watchPosition: progress.watchPosition,
     saveScroll: progress.save,
     openChapter: (path) => navigation.openChapter(path, "link"),
     readAlong,

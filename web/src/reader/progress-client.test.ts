@@ -57,7 +57,7 @@ test("a chapter without a position from this device is restored from the server'
     // What an update from a bundle that kept no positions finds: the local copy
     // of the rows is older than the server's.
     const reads: unknown[] = [];
-    const progress = createReadingProgress((_url, options) => {
+    const progress = createReadingProgress((_url, { onLate: _late, ...options } = {}) => {
       reads.push(options);
       const scroll = options?.cacheFirst ? 0.1 : 0.6;
       return rowsOf([{ path, scroll, updated_at: scroll * 1000 }])();
@@ -70,4 +70,38 @@ test("a chapter without a position from this device is restored from the server'
     assert.deepEqual(reads, [{ fresh: true }, { cacheFirst: true }]);
     assert.equal(progress.savedScroll(path), 0.8);
     await settle();
+  }));
+
+test("the server's row still arrives after the local copy had to answer", () =>
+  withDocument(async () => {
+    const { createReadingProgress } = await import("./progress.ts");
+    const path = "book/01.md";
+    const late: ((response: Response) => void)[] = [];
+    const progress = createReadingProgress((_url, options) => {
+      if (options?.onLate) late.push(options.onLate);
+      return rowsOf([{ path, scroll: 0.1, updated_at: 1_000 }])();
+    });
+    let arrived = 0;
+    const stop = progress.watchPosition(path, () => void arrived++);
+    await progress.loadBook("book", path);
+    assert.deepEqual([progress.savedScroll(path), arrived], [0.1, 1]);
+
+    const answer = (scroll: number, updated_at: number): Promise<void> => {
+      late[0]!(Response.json([{ path, scroll, updated_at }]));
+      return settle();
+    };
+    await answer(0.6, 2_000);
+    assert.deepEqual([progress.savedScroll(path), arrived], [0.6, 2]);
+    // The same row again changes nothing.
+    await answer(0.6, 2_000);
+    assert.equal(arrived, 2);
+
+    // Read here since: an older row is ignored, and a newer one is known from
+    // then on but no longer announced.
+    progress.save(path, 0.7);
+    await answer(0.8, 3_000);
+    assert.equal(progress.savedScroll(path), 0.7);
+    await answer(0.9, Date.now() + 60_000);
+    assert.deepEqual([progress.savedScroll(path), arrived], [0.9, 2]);
+    stop();
   }));

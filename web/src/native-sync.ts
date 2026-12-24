@@ -37,11 +37,17 @@ export function offlineDownloadsAvailable(): boolean {
  *  url-keyed lists). `fresh` is accepted for API compatibility. */
 export async function contentFetch(
   url: string,
-  opts?: { fresh?: boolean; cacheFirst?: boolean; connectMs?: number },
+  opts?: {
+    fresh?: boolean;
+    cacheFirst?: boolean;
+    connectMs?: number;
+    onLate?: (response: Response) => void;
+  },
 ): Promise<Response> {
   return replicaContentFetch(url, {
     cacheFirst: opts?.cacheFirst ?? (pwaOfflineAvailable() && opts?.fresh !== true),
     ...(opts?.connectMs !== undefined ? { connectMs: opts.connectMs } : {}),
+    ...(opts?.onLate ? { onLate: opts.onLate } : {}),
     // Browser online hints can be false while this origin is reachable.
     // Only native reachability is authoritative enough to suppress reads.
     offline: nativeReportsOffline(),

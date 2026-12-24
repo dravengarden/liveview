@@ -10,6 +10,7 @@ test("a position that arrives just after the chapter is still restored", () =>
     const saved: number[] = [];
     const host = createArticleHost({
       savedScroll: () => known,
+      watchPosition: () => () => undefined,
       saveScroll: (_path, ratio) => void saved.push(ratio),
       openChapter: () => undefined,
       readAlong: { attach: () => () => undefined, following: memoryStore(false) },

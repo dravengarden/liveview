@@ -82,10 +82,25 @@ Narration units carry the one-based source block line. The renderer emits `data-
 
 An older server scroll row must not overwrite a newer local position. That holds across a relaunch: the device keeps its latest positions, and a chapter it has no position for waits briefly for the server's row instead of trusting the local copy.
 
+Showing a chapter is not reading it: only a scroll away from where the page was put is a position, on this device and on the server. Leaving a chapter, restoring its position, or scrolling the previous text while the next one loads writes none.
+
+The server's row may come long after the chapter has opened. For a chapter without a position of this device it is still restored, however late within the request's limit, while the reader has not moved in it. Once the reader has moved, no arriving row moves the page. Which position is kept follows the one rule between devices, the same here and on the server: the row with the latest write time wins. When the request fails, the reader's first scroll is saved as usual.
+
 - Verified-by: `test:web/src/scrollCache.test.ts::server rows never regress a newer local scroll position`
 - Verified-by: `test:web/src/scrollCache.test.ts::a stale local copy never regresses a row the server just delivered`
 - Verified-by: `test:web/src/reader/progress-client.test.ts::a relaunch reopens a chapter where this device left it, not where older rows say`
 - Verified-by: `test:web/src/reader/progress-client.test.ts::a chapter without a position from this device is restored from the server's row`
+- Verified-by: `test:web/src/reader/progress-client.test.ts::the server's row still arrives after the local copy had to answer`
+- Verified-by: `test:web/src/reader/late-position.test.ts::opening a chapter writes no position while the server's comes late`
+- Verified-by: `test:web/src/reader/late-position.test.ts::a position that comes late is restored when the reader has not moved`
+- Verified-by: `test:web/src/reader/late-position.test.ts::a position that comes late replaces the one of an older local copy`
+- Verified-by: `test:web/src/reader/late-position.test.ts::a position that comes late does not move a reader who has read on`
+- Verified-by: `test:web/src/reader/late-position.test.ts::a position that comes between a gesture and its scroll does not undo it`
+- Verified-by: `test:web/src/reader/late-position.test.ts::a tap that scrolls nothing only delays the position`
+- Verified-by: `test:web/src/reader/late-position.test.ts::a request that fails late leaves the first scroll to be saved`
+- Verified-by: `test:web/src/reader/late-position.test.ts::a newer position from another device wins without moving the reader`
+- Verified-by: `test:web/src/reader/late-position.test.ts::scrolling the previous text is not a position in the next chapter`
+- Verified-by: `test:web/src/reader/late-position.test.ts::this device's own position is restored at once and stays`
 
 ### req-rn0010: Contents selection and reveal
 

@@ -16,6 +16,9 @@ export type ArticleHost = Context.Service.Shape<typeof Article>;
 
 export interface ArticleDeps {
   readonly savedScroll: (path: string) => number | undefined;
+  /** Told when a position from another device arrives for a chapter that has none
+   *  of this device. */
+  readonly watchPosition: (path: string, onArrive: () => void) => () => void;
   readonly saveScroll: (path: string, ratio: number) => void;
   readonly openChapter: (path: string) => void;
   readonly readAlong: Pick<ReadAlong, "attach" | "following">;
@@ -23,6 +26,11 @@ export interface ArticleDeps {
 
 const NO_EMBEDS: readonly Embed[] = [];
 const NO_FIGURES: readonly Figure[] = [];
+/** What a person scrolls with. */
+const GESTURES = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+/** The browser scrolls apart from this thread: a gesture may be on its way to the
+ *  scroll offset for this long, and setting the offset meanwhile would undo it. */
+const GESTURE_LANDS_MS = 150;
 
 export function createArticleHost(deps: ArticleDeps): ArticleHost {
   const embeds = memoryStore(NO_EMBEDS);
@@ -39,9 +47,21 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
   // Bumped when the diagrams are drawn or the column changes width: they are
   // measured and collected again then.
   let drawing = 0;
-  // Suppresses saving while we programmatically restore the position, so
-  // restoring doesn't immediately overwrite the saved value with itself.
+  // The chapter whose text is on the page. The path changes first: until the next
+  // text has loaded, scrolling moves the previous chapter's.
+  let shown: { readonly path: string; readonly html: string } | null = null;
+  // Showing a chapter is not reading it. Only a scroll away from where the page
+  // was put is a position; `placed` is that place, or the last one saved.
+  let placed = 0;
+  let moved = false;
+  let unsaved = false;
+  // While the position is being restored the content still settles, so only a
+  // gesture tells the reader's scroll from the layout's.
   let restoring = false;
+  let gestureAt = -Infinity;
+  let restoredAt = -Infinity;
+  const gestureUnderWay = (): boolean => Date.now() - gestureAt < GESTURE_LANDS_MS;
+  let stopRestoring = (): void => undefined;
 
   const update = (el: HTMLElement, { html, fences, path, narrated }: ArticleInput): void => {
     const redraw = (): void => {
@@ -49,13 +69,65 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
       if (scroller.current === el && input) update(el, input);
     };
 
+    // Not the negative offset of a rubber band.
+    const offset = (): number => Math.max(0, el.scrollTop);
+    // Runs on scroll events, but reads the layout only until the reader has moved.
+    const noteScroll = (): void => {
+      if (unsaved || scroller.current !== el || shown?.path !== path) return;
+      if ((restoring && gestureAt <= restoredAt) || Math.abs(offset() - placed) <= 1) return;
+      moved = true;
+      unsaved = true;
+      stopRestoring();
+    };
+
+    // Put the page at the saved position. Content height settles asynchronously
+    // (syntax highlight, KaTeX, mermaid, images), so re-apply a few times.
+    const restore = (): void => {
+      stopRestoring();
+      restoring = true;
+      restoredAt = Date.now();
+      unsaved = false;
+      const apply = (): void => {
+        // Read each time: the server's row may come just after the chapter.
+        const ratio = deps.savedScroll(path) ?? 0;
+        const max = el.scrollHeight - el.clientHeight;
+        el.scrollTop = max > 0 ? ratio * max : 0;
+        placed = offset();
+        showProgress(ratio);
+      };
+      // Unless the reader scrolls first.
+      const timers: ReturnType<typeof setTimeout>[] = [];
+      const later = (run: () => void, ms: number): void => {
+        timers.push(setTimeout(() => {
+          noteScroll();
+          if (!restoring) return;
+          if (gestureUnderWay()) later(run, GESTURE_LANDS_MS);
+          else run();
+        }, ms));
+      };
+      later(apply, 250);
+      later(apply, 600);
+      later(() => {
+        placed = offset();
+        stopRestoring();
+      }, 700);
+      stopRestoring = () => {
+        for (const timer of timers) clearTimeout(timer);
+        restoring = false;
+      };
+      apply();
+    };
+
     // Persist scroll position (as a 0..1 ratio, robust to reflow) once scrolling
     // has settled. The visual progress bar snaps to that saved value at the same
     // time, so it also does no work on display frames.
     const savePosition = (): void => {
-      if (restoring || scroller.current !== el) return;
+      noteScroll();
+      if (!unsaved || scroller.current !== el || shown?.path !== path) return;
       const max = el.scrollHeight - el.clientHeight;
       if (max <= 0) return;
+      placed = offset();
+      unsaved = false;
       const ratio = Math.min(1, Math.max(0, el.scrollTop / max));
       showProgress(ratio);
       deps.saveScroll(path, ratio);
@@ -121,8 +193,10 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
           const [event, listener] = settles
             ? ["scrollend", savePosition] as const
             : ["scroll", fallbackScroll] as const;
+          el.addEventListener("scroll", noteScroll, { passive: true });
           el.addEventListener(event, listener, { passive: true });
           return () => {
+            el.removeEventListener("scroll", noteScroll);
             el.removeEventListener(event, listener);
             clearTimeout(timer);
             savePosition();
@@ -130,11 +204,48 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
         },
       },
       {
-        // Restore the saved position when a document opens. Content height
-        // settles asynchronously (syntax highlight, KaTeX, mermaid, images), so
-        // re-apply a few times.
+        on: [],
+        run: () => {
+          const onGesture = (): void => {
+            gestureAt = Date.now();
+          };
+          for (const type of GESTURES) window.addEventListener(type, onGesture, { passive: true });
+          return () => {
+            for (const type of GESTURES) window.removeEventListener(type, onGesture);
+          };
+        },
+      },
+      {
+        // The server may answer long after the chapter has opened. Its position
+        // still counts while the reader has not moved, and never moves one who has.
+        on: [path],
+        run: () => {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const arrive = (): void => {
+            clearTimeout(timer);
+            noteScroll();
+            if (moved || shown?.path !== path) return;
+            if (input?.narrated && deps.readAlong.following.get()) return;
+            if (gestureUnderWay()) timer = setTimeout(arrive, GESTURE_LANDS_MS);
+            else restore();
+          };
+          const stop = deps.watchPosition(path, arrive);
+          return () => {
+            stop();
+            clearTimeout(timer);
+          };
+        },
+      },
+      {
+        // Restore the saved position when a document opens.
         on: [html, path],
         run: () => {
+          if (shown?.path !== path && shown?.html !== html) {
+            moved = false;
+            unsaved = false;
+            placed = offset();
+          }
+          if (shown?.path === path || shown?.html !== html) shown = { path, html };
           // Read-along owns the scroll while it's narrating THIS chapter and
           // following: don't fight it by restoring a saved mid-chapter ratio.
           // When playback carries the view into a NEW chapter, the follow centres
@@ -142,23 +253,8 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
           // the top instead of a stale saved position. A manual scroll flips
           // following off, after which a normal open restores again. Not an input
           // of this effect, so toggling follow never yanks a reader back.
-          if (narrated && deps.readAlong.following.get()) return undefined;
-          restoring = true;
-          const apply = (): void => {
-            // Read each time: the server's row may come just after the chapter.
-            const ratio = deps.savedScroll(path) ?? 0;
-            const max = el.scrollHeight - el.clientHeight;
-            el.scrollTop = max > 0 ? ratio * max : 0;
-            showProgress(ratio);
-          };
-          apply();
-          const again = [setTimeout(apply, 250), setTimeout(apply, 600)];
-          const done = setTimeout(() => {
-            restoring = false;
-          }, 700);
-          return () => {
-            for (const timer of [...again, done]) clearTimeout(timer);
-          };
+          if (!narrated || !deps.readAlong.following.get()) restore();
+          return () => stopRestoring();
         },
       },
       {
@@ -195,8 +291,8 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
         // clear it before the effects' cleanup would save it.
         scroller.current = null;
         input = null;
-        restoring = false;
         effects.dispose();
+        shown = null;
         effects = createReactions();
         embeds.set(NO_EMBEDS);
         figures.set(NO_FIGURES);

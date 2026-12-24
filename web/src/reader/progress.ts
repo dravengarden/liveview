@@ -55,6 +55,8 @@ export function createReadingProgress(
   const newestAt = new Map<string, number>();
   let positions = readPositions();
   seedScrollCache(ratios, newestAt, positions);
+  const isOwn = (path: string): boolean => positions.some((r) => r.path === path);
+  const watchers = new Set<{ readonly path: string; readonly onArrive: () => void }>();
   // One mirrored store per open doc path, created on first write.
   const stores = new Map<string, MirroredStore<number>>();
 
@@ -72,16 +74,34 @@ export function createReadingProgress(
     return store;
   };
 
+  const adopt = async (res: Response): Promise<ProgressEntry[]> => {
+    try {
+      if (!res.ok) return [];
+      const rows = (await res.json()) as ProgressEntry[];
+      const watched = [...watchers].map((w) => ({ ...w, before: ratios.get(w.path) }));
+      seedScrollCache(ratios, newestAt, rows);
+      for (const { path, before, onArrive } of watched) {
+        if (ratios.get(path) !== before && !isOwn(path)) onArrive();
+      }
+      return rows; // backend orders newest-first
+    } catch {
+      return [];
+    }
+  };
+
   const load = async (
     url: string,
     options: { cacheFirst: true } | { fresh: true },
   ): Promise<ProgressEntry[]> => {
     try {
-      const res = await read(url, options);
-      if (!res.ok) return [];
-      const rows = (await res.json()) as ProgressEntry[];
-      seedScrollCache(ratios, newestAt, rows);
-      return rows; // backend orders newest-first
+      // A server slower than the grace leaves us with the local copy; its rows
+      // still count when they come.
+      return await adopt(
+        await read(
+          url,
+          "fresh" in options ? { ...options, onLate: (res) => void adopt(res) } : options,
+        ),
+      );
     } catch {
       return [];
     }
@@ -97,13 +117,20 @@ export function createReadingProgress(
     loadBook: (slug, restoring) =>
       load(
         `/api/progress?book=${encodeURIComponent(slug)}`,
-        restoring === undefined || positions.some((r) => r.path === restoring)
+        restoring === undefined || isOwn(restoring)
           ? { cacheFirst: true }
           : { fresh: true },
       ),
     // fresh: live history online, last-known offline.
     loadRecent: () => load("/api/progress/recent", { fresh: true }),
     savedScroll: (path) => ratios.get(path),
+    watchPosition: (path, onArrive) => {
+      const watcher = { path, onArrive };
+      watchers.add(watcher);
+      return () => {
+        watchers.delete(watcher);
+      };
+    },
     save: (path, scroll) => {
       const row: ProgressEntry = { path, scroll, updated_at: Date.now() };
       ratios.set(path, scroll);

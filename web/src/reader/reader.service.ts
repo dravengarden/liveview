@@ -160,6 +160,9 @@ export class ReadingPositions extends Context.Service<ReadingPositions, {
   readonly loadRecent: () => Promise<ProgressEntry[]>;
   /** Cached scroll ratio for a doc path, or undefined if none. */
   readonly savedScroll: (path: string) => number | undefined;
+  /** Told when the server's row changes the position of a chapter that this
+   *  device has no position of its own for. */
+  readonly watchPosition: (path: string, onArrive: () => void) => () => void;
   /** Record a doc's scroll ratio; persists to the backend, debounced per path. */
   readonly save: (path: string, scroll: number) => void;
   /** Flush pending writes whenever the page may be going away. */
