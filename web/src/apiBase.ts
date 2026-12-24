@@ -12,6 +12,7 @@
 // thin host AND keeps IndexedDB/localStorage. See memory
 // tauri-remote-ipc-needs-plugin.
 
+import { ORIGINS_LIMIT_MS, withLimit } from "./boot.ts";
 import { HOST_ORIGIN } from "./native-host.ts";
 import { noteServerStatus, noteServerUnreachable } from "./serverReachability.ts";
 
@@ -56,14 +57,16 @@ function normalizeOrigins(value: unknown): string[] {
  * independently and must not replace a device's working endpoints with whatever
  * defaults happened to be present in the server build. Older shells lack this
  * bridge, so compile-time origins remain a backward-compatible fallback. */
-async function nativeOrigins(): Promise<string[]> {
-  if (!BUNDLED) return [];
+export async function nativeOrigins(limitMs = ORIGINS_LIMIT_MS): Promise<string[]> {
   try {
-    const response = await fetch(`${HOST_ORIGIN}/origins`, {
-      cache: "no-store",
-    });
-    if (!response.ok) return [];
-    return normalizeOrigins(await response.json());
+    // The first render waits for this answer, so it has a limit.
+    return await withLimit(async (signal) => {
+      const response = await fetch(`${HOST_ORIGIN}/origins`, {
+        cache: "no-store",
+        signal,
+      });
+      return response.ok ? normalizeOrigins(await response.json()) : [];
+    }, limitMs, "The native host");
   } catch {
     return [];
   }

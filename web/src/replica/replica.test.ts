@@ -39,7 +39,7 @@ import {
   disableReplica,
   loadPolicy,
   onPersistFullSizeArtworkChange,
-  resetReplicaUsable,
+  enableReplica,
   setPersistFullSizeArtwork,
 } from "./policy.ts";
 import {
@@ -96,7 +96,7 @@ async function setup(quotaBytes?: number): Promise<MemoryIdbHandle> {
   installLocalStorage();
   storage.clear();
   setPersistFullSizeArtwork(true);
-  resetReplicaUsable();
+  enableReplica();
   setNativeAudioCacheProbe(() => false);
   setReplicaOfflineProbe(() => false);
   setReplicaRemote("https://example.test");
@@ -1617,7 +1617,7 @@ test("reads degrade to the network when the replica is disabled or IDB breaks", 
   } finally {
     net.restore();
   }
-  resetReplicaUsable();
+  enableReplica();
 
   // IndexedDB itself unavailable: init rejects (main.tsx catches it) and reads
   // still settle instead of rejecting.

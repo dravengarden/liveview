@@ -23,12 +23,14 @@ import {
   REMOTE,
   selectRemote,
 } from "./apiBase";
+import { markBoot, startReplica } from "./boot.ts";
 import { startConnectivity } from "./connectivity";
 import { startSyncQueue } from "./syncQueue";
 import { startApm } from "./apm";
 import { startOtaUpdater } from "./otaUpdater";
 import {
   disableReplica,
+  enableReplica,
   initReplica,
   requestPersistentStorage,
   setReplicaRemote,
@@ -40,7 +42,9 @@ import "./styles/index.css";
 // Choose the native endpoint before any subsystem captures/uses REMOTE. With a
 // remembered winner this returns at once and re-probes in the background, so an
 // offline cold launch never waits on the probe; the first launch still waits.
+markBoot("start");
 await selectRemote();
+markBoot("remote");
 
 // When bundled into the native shell (local origin), point relative /api/* fetches
 // at the remote server so the app works; reader CONTENT still resolves offline via
@@ -66,9 +70,10 @@ startOtaUpdater();
 
 // IDB replica is the content store. Await so the first contentFetch can hit
 // the hydrated path index instead of a cold miss. An IndexedDB failure (private
-// mode, quota, a corrupt store) must not blank the app: log it and continue
-// with the replica disabled, so reads fall back to the network.
-try {
+// mode, quota, a corrupt store) or one that never answers must not leave the
+// app on its splash: startReplica then goes on with the replica disabled, so
+// reads fall back to the network.
+await startReplica(async () => {
   // Browser replicas must use their own origin, not a native compile-time
   // endpoint (whose default is loopback on the user's device).
   const replicaOrigin = BUNDLED ? REMOTE : globalThis.location.origin;
@@ -81,10 +86,7 @@ try {
   // Installed apps hold an offline library worth protecting from eviction. A
   // plain browser tab does not ask (Firefox would show a permission prompt).
   if (BUNDLED || installedPwa()) void requestPersistentStorage();
-} catch (error) {
-  console.error("Replica init failed; continuing network-only:", error);
-  disableReplica();
-}
+}, { enable: enableReplica, disable: disableReplica });
 
 // Global haptic delegation: ONE listener set buzzes every MUI control (button /
 // toggle / card / chip / Select), custom `cursor:pointer` clickable, text input,
@@ -133,6 +135,7 @@ createRoot(rootElement).render(
 // recovery script in index.html) so a future stale-cache failure can self-heal
 // again rather than being suppressed for the rest of the session.
 try {
+  markBoot("render");
   (globalThis as typeof globalThis & { __LV_BOOTED__?: boolean }).__LV_BOOTED__ = true;
   sessionStorage.removeItem("lv-boot-heal");
 } catch {

@@ -52,6 +52,7 @@ export { replicaWorkerInitMessage } from "./worker.ts";
 export { runReplicaSpike, SPIKE_EVAL_JS } from "./spike.ts";
 export {
   disableReplica,
+  enableReplica,
   loadPolicy,
   persistBodyForKind,
   persistPolicy,

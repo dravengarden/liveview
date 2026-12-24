@@ -64,4 +64,12 @@ A manifest refresh failure retains the applied root; a local-body miss while off
 - Verified-by: `test:web/src/replica/replica.test.ts::replica resolve returns 504 offline and does not hang`
 - Verified-by: `test:web/src/replica/replica.test.ts::reads degrade to the network when the replica is disabled or IDB breaks`
 
+### req-cn0010: The start has an end
+
+Before React renders, a person sees only the static splash. Every wait before the first render MUST have a limit: 2 seconds for the native host's origins, 8 seconds for the replica. After that the reader renders with the configured origins or without the replica, and uses a replica that becomes ready later. The start leaves performance marks `lv-boot:start`, `remote`, `replica` or `without-replica`, and `render`, so a start that hangs can be told apart from one that never ran.
+
+- Verified-by: `test:web/src/boot.test.ts::a replica that never answers does not keep the reader on its splash`
+- Verified-by: `test:web/src/boot.test.ts::a replica that is ready late is used from then on`
+- Verified-by: `test:web/src/apiBase.test.ts::a native host that never answers does not hold the start`
+
 The [replica](../architecture/content-replica.md) owns content resolution. The outbound settings/progress queue is separate from the replica's fetch/evict worklist.

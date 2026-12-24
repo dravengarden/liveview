@@ -88,8 +88,8 @@ export function replicaUsable(): boolean {
   return !replicaDisabled;
 }
 
-/** Test seam: re-enable after {@link disableReplica}. */
-export function resetReplicaUsable(): void {
+/** Undo {@link disableReplica}, e.g. when a slow replica is ready after all. */
+export function enableReplica(): void {
   replicaDisabled = false;
 }
 
