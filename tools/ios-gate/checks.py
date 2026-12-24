@@ -28,12 +28,13 @@ TAPS = 7  # per delay
 LATENCY = -410  # ms from the time between two strokes to that between their touches
 EXPECTED = 200  # ms after the swipe a tap has to work if the page never says ready
 TOLERANCE = 40  # ms between the wanted and the measured delay of a tap
-STARTS = 3  # cold starts that count, of each version in each of its two turns
-START_SLOWER = 300  # ms the median start may take longer than the old one; a proposal
+STARTS = 10  # cold starts of each version that count
+START_SLOWER = 300  # ms the median start may take longer than the old one
 SLOW_START = 1000  # ms over the old median from which a single start is named
 AUDIO_QUIET = 5  # seconds without a new narration file before nothing is on its way
 KEYBOARDS = 20  # taps on the search field
 PAUSES = (0.3, 1.0)  # seconds, in turn, from the closed keyboard to the next tap
+NEVER = "the tap never arrived"
 CROSSING = 30  # ms for `ready` to get from the page to the shell
 
 
@@ -103,19 +104,23 @@ def first_paint(page, _):
 
 
 def cold_start(page, _):
-    """Time to the shelf, old and new in turn. It informs; no limit is agreed yet."""
+    """Time to the shelf, old and new in turn, so that no burst meets only one of them."""
     page.shelf()
     seen = {"old": [], "new": []}
     try:
-        for side in ("old", "new", "new", "old"):
-            page.swap(side)
-            for turn in range(STARTS + 1):
-                page.launch()
-                page.wait("__gate.boot.some((f) => f.app && f.shelf)", 15, "the shelf")
-                time.sleep(0.5)
-                # The first start after a change of version loads its files anew.
-                record = dict(page.js(start.BOOT), counted=turn > 0)
+        # The very first start of a version after other checks may load its files anew.
+        for turn in range(STARTS + 1):
+            for side in seen:
+                page.swap(side)
+                record = {"counted": turn > 0}
                 seen[side].append(record)
+                asked, mac = time.time(), page.follow_mac()
+                page.launch()
+                try:
+                    page.wait("__gate.boot.some((f) => f.app && f.shelf)", 15, "the shelf")
+                    time.sleep(0.5)
+                finally:
+                    record.update(page.js(start.BOOT), asked=round(asked * 1000), mac=mac())
     finally:
         page.save("cold-start", seen)
         page.swap("new")
@@ -124,24 +129,50 @@ def cold_start(page, _):
 
 
 def cold_story(seen):
+    """Judge the medians; name every slow start with what the Mac did meanwhile."""
     times = {
         side: sorted(start.shelf_at(r) for r in records if r["counted"])
         for side, records in seen.items()
     }
     old, new = (statistics.median(times[side]) for side in ("old", "new"))
-    limit = old + START_SLOWER
+    limit, late = old + START_SLOWER, old + SLOW_START
+    counts = ", ".join(
+        f"{side} {sum(t > late for t in times[side])} of {len(times[side])}"
+        for side in ("new", "old")
+    )
     said = [
-        f"shelf after {new:.0f} ms new, {old:.0f} ms old (medians)",
-        f"proposed limit {limit:.0f} ms {'EXCEEDED' if new > limit else 'kept'}",
+        f"shelf after {new:.0f} ms new, {old:.0f} ms old (medians); limit {limit:.0f} ms",
+        f"slow starts, over {late:.0f} ms: {counts}",
         f"new {times['new']}", f"old {times['old']}",
     ]  # fmt: skip
-    slow = [
-        f"{side} {start.shelf_at(r)} ms: {start.slowest(r)}"
-        for side, records in seen.items()
-        for r in records
-        if start.shelf_at(r) > old + SLOW_START
-    ]
-    return "; ".join(said + slow)
+    every = [(side, r) for side, records in seen.items() for r in records]
+    slow = sorted(
+        ((side, r) for side, r in every if start.shelf_at(r) > late), key=lambda one: one[1]["at"]
+    )
+    for side, r in slow:
+        said.append(
+            f"{side} {start.shelf_at(r)} ms at "
+            f"{time.strftime('%H:%M:%S', time.localtime(r['at'] / 1000))}"
+            f"{'' if r['counted'] else ' (not counted)'}: {start.slowest(r)}; "
+            f"{r['at'] - r['asked']} ms from asking for the app to its page; {spent(r['mac'])}"
+        )
+    usual = [r["mac"]["idle"] for _, r in every if start.shelf_at(r) <= late]
+    usual = [idle for idle in usual if idle is not None]
+    if slow and usual:
+        said.append(f"during the other starts the Mac was {statistics.median(usual):.0f} % idle")
+    remark = "; ".join(said)
+    expect(new <= limit, f"the new version starts too slowly: {remark}")
+    return remark
+
+
+def spent(mac):
+    """What the Mac did during a start, in words."""
+    busy = ", ".join(f"{name} {seconds} s" for name, seconds in mac["busiest"][:4])
+    idle = "unknown" if mac["idle"] is None else f"{mac['idle']:.0f} %"
+    return (
+        f"the Mac in these {mac['seconds']} s: {idle} idle, load {mac['load']}, "
+        f"clock {mac['late_s']} s late, disk {mac['disk_mb']} MB, CPU time: {busy or 'unknown'}"
+    )
 
 
 HOVERED = "return document.querySelector('[data-lv-book]:hover')?.dataset.lvBook ?? null"
@@ -478,7 +509,7 @@ def focus_story(events):
     """What took the focus away, from what the page recorded after a tap."""
     kinds = [kind for _, kind, *_ in events]
     if "focusin" not in kinds:
-        return "never focused" if "touchstart" in kinds else "the tap never arrived"
+        return "never focused" if "touchstart" in kinds else NEVER
     first = kinds.index("focusin")
     if "focusout" not in kinds[first:]:
         return "removed from the page" if "removed" in kinds[first:] else None
@@ -498,7 +529,11 @@ def focus_story(events):
 
 
 def keyboard(page, _):
-    """The search opens the keyboard, keeps the focus and stays visible, every time."""
+    """The search opens the keyboard, keeps the focus and stays visible, every time.
+
+    A tap right after the keyboard has closed may never reach the page, with the old
+    bundle too. Such a tap is reported; everything else that goes wrong fails.
+    """
     page.shelf()
     page.js(FOCUS)
     # Not innerHeight at that time: in WKWebView it shrinks with the keyboard.
@@ -525,20 +560,24 @@ def keyboard(page, _):
         story = focus_story(events)
         if not view["field"]:
             story = story or "the focus is gone without an event"
+        early = story == NEVER and turn > 0 and pause == PAUSES[0]
         if story and turn:
             story = f"{story} ({pause} s after the keyboard had closed)"
         rounds.append(
             {"shown": shown, "view": view, "lost": story, "events": events,
-             "pause": pause if turn else None, "tapped": tapped}
+             "pause": pause if turn else None, "tapped": tapped, "early": early}
         )  # fmt: skip
         page.save(f"keyboard-{page.side}", {"full": full, "rounds": rounds})
         if not shown and not story:
             raise Unclear(f"no software keyboard: {full} px before, now {view}")
-    lost = [now["lost"] for now in rounds if now["lost"]]
+    lost = [now["lost"] for now in rounds if now["lost"] and not now["early"]]
+    early = sum(now["early"] for now in rounds)
+    soon = sum(now["pause"] == PAUSES[0] for now in rounds)
+    held = f"{early} of {soon} taps {PAUSES[0]} s after the keyboard had closed never arrived"
     expect(
         not lost,
         f"the search did not open or closed again after {len(lost)} of {len(rounds)} taps: "
-        + "; ".join(sorted(set(lost))),
+        + "; ".join(sorted(set(lost))) + f"; not counted: {held}",
     )
     top, bottom = view["field"]
     expect(
@@ -553,7 +592,7 @@ def keyboard(page, _):
     page.wait(f"visualViewport.height > {full - 20}", 6, "the page stays short")
     page.launch()
     return (
-        f"kept the focus after {len(rounds)} of {len(rounds)} taps; "
+        f"kept the focus after {len(rounds) - early} of {len(rounds)} taps; {held}; "
         f"the keyboard takes {full - view['height']:.0f} of {full:.0f} px, "
         f"the field ends {view['top'] + view['height'] - bottom:.0f} px above it"
     )

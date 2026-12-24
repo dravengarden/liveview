@@ -20,6 +20,8 @@ const files = performance.getEntriesByType('resource');
 const entry = files.find((r) => /\\/index-[^/]+\\.js/.test(r.name));
 const page = performance.getEntriesByType('navigation')[0];
 return {
+  // The Mac's clock when the page began, in ms since 1970.
+  at: Math.round(performance.timeOrigin),
   frames: __gate.boot, pace: __gate.pace,
   stages: performance.getEntriesByType('mark').filter((m) => m.name.startsWith('lv-boot:'))
     .map((m) => [m.name.slice(8), Math.round(m.startTime)]),

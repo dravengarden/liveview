@@ -310,6 +310,22 @@ class Hang(Fixture):
         )  # fmt: skip
         self.assertEqual(hang.main_thread("nothing"), [])
 
+    def test_the_network_process_is_sampled_too(self):
+        os.makedirs(self.out)
+        listing = "\n".join(
+            f"{pid} lume {state} 00:38 /x/CoreSimulator/com.apple.WebKit.{kind} {{}}"
+            for pid, state, kind in ((7, "Ss", "WebContent"), (8, "Us", "Networking"))
+        ) + "\n9 lume Ss 00:38 /Applications/Safari/com.apple.WebKit.Networking"
+        seen = []
+        with mock.patch.object(hang, "output", return_value=listing), \
+                mock.patch.object(hang, "sampled", side_effect=lambda who, *_: seen.append(who) or ""):  # fmt: skip
+            found, *_ = hang.report(
+                os.path.join(self.out, "hang"), "udid", None, lambda _: True, lambda: 44.0
+            )
+        self.assertEqual(seen, ["7", "8"])
+        self.assertIn("WebKit's Networking process 8 waits in the kernel", found)
+        self.assertTrue(os.path.exists(os.path.join(self.out, "hang-network1-sample.log")))
+
     def test_a_silent_app_is_a_finding_and_not_a_harness_error(self):
         os.makedirs(self.out)
         phone = device.Device("iphone", self.cache, Children(), self.out)
@@ -510,13 +526,18 @@ class FirstPaint(unittest.TestCase):
             self.check(splash, {"splash": False, "app": False}, app)
 
 
-def cold(shelf, stages=(), counted=True):
+BUSY = {"seconds": 5.2, "idle": 12.0, "load": 113.4, "late_s": 0.0, "program_s": 0.15,
+        "disk_mb": 40.0, "busiest": [["mds_stores", 3.1], ["WebContent", 0.9]]}  # fmt: skip
+
+
+def cold(shelf, stages=(), counted=True, at=0, mac=None):
     frame = {"splash": False, "shelf": False}
     return {
         "frames": [dict(frame, t=30, app=False), dict(frame, t=shelf - 80, app=True),
                    dict(frame, t=shelf, app=True, shelf=True)],
         "stages": list(stages), "pace": {"frames": 9, "longest": 40, "at": 60},
-        "page": 10, "entry": 50, "counted": counted,
+        "page": 10, "entry": 50, "counted": counted, "at": 1798091900000 + at,
+        "asked": 1798091899000 + at, "mac": mac or dict(BUSY, idle=70.0),
     }  # fmt: skip
 
 
@@ -528,23 +549,82 @@ class ColdStart(unittest.TestCase):
         self.assertIn("without a frame 40 ms at 60 ms", said)
         self.assertIn("until the reader's first frame", start.slowest(cold(500)))
 
-    def test_the_medians_are_compared_and_a_single_slow_start_is_named(self):
-        old = [cold(t) for t in (480, 500, 520)]
-        kept = checks.cold_story({"old": old, "new": [cold(700), cold(4551), cold(690)]})
-        self.assertIn("proposed limit 800 ms kept", kept)
-        self.assertIn("new 4551 ms: longest step", kept)
-        # The first start after a change of version does not count.
-        first = [cold(9000, counted=False)]
-        slow = checks.cold_story({"old": old, "new": first + [cold(900) for _ in range(3)]})
-        self.assertIn("900 ms new, 500 ms old (medians); proposed limit 800 ms EXCEEDED", slow)
+    OLD = [cold(t) for t in (480, 500, 520)]
 
-    def test_both_versions_run_in_turn_and_the_new_one_stays(self):
-        page = mock.Mock(js=lambda _: cold(500))
+    def test_a_slow_median_fails(self):
+        # The start before the counted ones changes no median.
+        new = [cold(9000, counted=False)] + [cold(801) for _ in range(3)]
+        with self.assertRaisesRegex(AssertionError, "801 ms new, 500 ms old .*limit 800 ms"):
+            checks.cold_story({"old": self.OLD, "new": new})
+        checks.cold_story({"old": self.OLD, "new": [cold(800) for _ in range(3)]})
+
+    def test_slow_starts_are_counted_for_each_version_and_explained(self):
+        new = [cold(3000, counted=False, at=1), cold(700), cold(4551, at=9000, mac=BUSY), cold(690)]
+        said = checks.cold_story({"old": self.OLD + [cold(1573, at=4000)], "new": new})
+        self.assertIn("slow starts, over 1510 ms: new 1 of 3, old 1 of 4", said)
+        # In the order in which they happened, whichever version it was.
+        order = [said.index(f"{one} ms at ") for one in ("new 3000", "old 1573", "new 4551")]
+        self.assertEqual(order, sorted(order))
+        self.assertRegex(said, r"new 3000 ms at \d\d:\d\d:\d\d \(not counted\)")
+        self.assertRegex(said, r"new 4551 ms at \d\d:\d\d:\d\d: longest step")
+        self.assertIn("1000 ms from asking for the app to its page; the Mac in these 5.2 s: "
+                      "12 % idle, load 113.4, clock 0.0 s late, disk 40.0 MB, "
+                      "CPU time: mds_stores 3.1 s, WebContent 0.9 s", said)  # fmt: skip
+        self.assertIn("during the other starts the Mac was 70 % idle", said)
+
+    def start(self, **page):
+        page = mock.Mock(js=lambda _: cold(500), follow_mac=lambda: lambda: BUSY, **page)
         with mock.patch.object(checks.time, "sleep"):
-            checks.cold_start(page, None)
+            try:
+                checks.cold_start(page, None)
+            except checks.Missing:
+                pass
+        return page, page.save.call_args[0][1]
+
+    def test_the_versions_alternate_with_every_start_and_the_new_one_stays(self):
+        page, seen = self.start()
         sides = [call[0][0] for call in page.swap.call_args_list]
-        self.assertEqual(sides, ["old", "new", "new", "old", "new"])
-        self.assertEqual(page.launch.call_count, 4 * (checks.STARTS + 1) + 1)
+        self.assertEqual(sides, ["old", "new"] * (checks.STARTS + 1) + ["new"])
+        self.assertEqual(page.launch.call_count, len(sides))
+        self.assertEqual([r["mac"] for r in seen["new"]], [BUSY] * (checks.STARTS + 1))
+
+    def test_a_start_that_never_shows_the_shelf_is_kept_as_evidence(self):
+        _, seen = self.start(wait=mock.Mock(side_effect=checks.Missing("the shelf")))
+        self.assertEqual((len(seen["old"]), seen["old"][0]["mac"]), (1, BUSY))
+
+
+class Usage(unittest.TestCase):
+    """What the Mac did between two looks."""
+
+    def look(self, ps, disk, ticks):
+        disks = f"              disk0               disk4\n    KB/t xfrs   MB     KB/t xfrs   MB\n{disk}"
+        with mock.patch.object(mac, "ask", side_effect=lambda c, **_: ps if "/ps" in c[0] else disks), \
+                mock.patch.object(mac, "ticks", return_value=ticks):  # fmt: skip
+            return mac.usage()
+
+    def test_the_busiest_programs_the_disk_and_the_idle_time(self):
+        before = self.look(
+            "    1 1:02.50 /sbin/launchd\n   70 0:10.00 /usr/libexec/logd\n   90 9:00.00 /bin/gone",
+            "   20.1 1000 19.50   4.0 10 1.00", (2**32 - 100, 50),
+        )  # fmt: skip
+        after = self.look(
+            "    1 1:02.50 /sbin/launchd\n   70 0:13.50 /usr/libexec/logd\n"
+            "   90 0:01.00 /A B/New One\n   95 1:00:02.00 /x/WebContent",
+            "   20.1 1400 27.50   4.0 12 1.50", (300, 90),
+        )  # fmt: skip
+        found = mac.spent(before, after)
+        self.assertEqual(
+            found["busiest"], [("WebContent", 3602.0), ("logd", 3.5), ("New One", 1.0)]
+        )
+        self.assertEqual((found["idle"], found["disk_mb"]), (10.0, 8.5))
+
+    def test_a_mac_that_does_not_say_is_no_error(self):
+        silent = self.look("[no answer in 8 s]", "[no answer in 8 s]", None)
+        found = mac.spent(silent, silent)
+        self.assertEqual((found["idle"], found["disk_mb"], found["busiest"]), (None, None, []))
+        watch = mock.Mock(worst=lambda _: (0.0, 0.1))
+        with mock.patch.object(mac, "ask", return_value="[nothing]"):
+            self.assertIn("CPU time: ", checks.spent(mac.follow(watch)()))
 
 
 class Focus(unittest.TestCase):
@@ -567,8 +647,8 @@ class Focus(unittest.TestCase):
         self.assertEqual(checks.focus_story([]), "the tap never arrived")
         self.assertEqual(checks.focus_story(self.TAP[:1]), "never focused")
 
-    def search(self, lose=(), shown=True):
-        """Tap the search with a page that loses the focus in some rounds."""
+    def search(self, lose=(), shown=True, never=()):
+        """Tap the search with a page that loses the focus or the tap in some rounds."""
         turn = [-1]
         view = {"height": 546, "top": 0, "inner": 546, "scroll": 0}
         gone = [[1100, "blur()", "input", ""], [1101, "focusout", "input", "546/546/0/0"]]
@@ -576,15 +656,17 @@ class Focus(unittest.TestCase):
         def js(body):
             if "events = []" in body:
                 turn[0] += 1
-            lost = turn[0] in lose
+            lost = turn[0] in lose or turn[0] in never
             if body == checks.KEYBOARD:
                 return dict(view, field=None if lost else [470, 510])
             if body == "return __gateFocus.events":
+                if turn[0] in never:
+                    return []
                 return self.TAP + gone if lost else self.TAP
             return "memory" if "value" in body else 874
 
         def wait(condition, *_):
-            if "<" in condition and not shown:
+            if "<" in condition and (not shown or turn[0] in never):
                 raise checks.Missing(condition)
 
         page = mock.Mock(js=js, wait=wait, side="new")
@@ -600,6 +682,22 @@ class Focus(unittest.TestCase):
             self.search(lose=range(20), shown=False)
         with self.assertRaises(checks.Unclear):
             self.search(shown=False)
+
+    def test_only_a_tap_right_after_the_keyboard_may_never_arrive(self):
+        # Even turns come 0.3 s after the keyboard had closed, odd ones 1.0 s after.
+        said = self.search(never=(4, 8))
+        self.assertIn("kept the focus after 18 of 20 taps; 2 of 9 taps 0.3 s after", said)
+        self.assertIn("0 of 9 taps 0.3 s after", self.search())
+        with self.assertRaisesRegex(AssertionError, "after 1 of 20 taps: the tap never arrived .1.0 s"
+                                    ".*not counted: 1 of 9"):  # fmt: skip
+            self.search(never=(4, 5))
+        # There was no keyboard before the first tap.
+        with self.assertRaisesRegex(AssertionError, "after 1 of 20 taps: the tap never arrived;"):
+            self.search(never=(0,))
+        # The reader's own blur() fails after either pause.
+        for turn in (4, 5):
+            with self.assertRaisesRegex(AssertionError, "after 1 of 20 taps: the reader called blur"):
+                self.search(lose=(turn,), never=(8,))
 
 
 class Silence(Fixture):

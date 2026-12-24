@@ -42,7 +42,7 @@ FIRST_SESSION = 460  # the same for a new one, which prepares itself for minutes
 CHECK = 75  # least time worth starting one function check for
 LONG_CHECKS = {
     "tap_window": 230, "offline": 200, "offline_audio": 200, "cold_resume": 110,
-    "background_audio": 90, "cold_start": 170, "keyboard": 160,
+    "background_audio": 90, "cold_start": 230, "keyboard": 160,
 }  # fmt: skip
 SILENCE = 3600  # seconds to believe that this Mac cannot play sound
 UPDATE = 360
@@ -452,6 +452,7 @@ class Gate:
         self.page = Page(self.device)
         self.page.first_book = self.first_book
         self.page.swap = self.swap
+        self.page.follow_mac = lambda: mac.follow(self.watch, self.clock.left)
         self.synced = False
         marker = os.path.join(states, f"installed-{kind}")
         wanted = f"{self.device.udid} {self.app_key}"

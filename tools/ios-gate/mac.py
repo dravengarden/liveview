@@ -8,6 +8,7 @@ explains it: display, power, load, memory and the busiest processes.
 Everything here observes. The one thing it changes is that `caffeinate` keeps a
 display awake that is asleep or may fall asleep during the call.
 """
+import ctypes
 import json
 import os
 import re
@@ -110,6 +111,78 @@ def activity(left=lambda: 3600.0):
     said = ask(["/usr/bin/top", "-l", "2", "-s", "1", "-n", "0"], 15, left)
     idle = re.findall(r"CPU usage:.*?([\d.]+)% idle", said)
     return round(os.getloadavg()[0], 1), float(idle[-1]) if len(idle) > 1 else None
+
+
+def ticks():
+    """(all, idle) time of all cores since boot, in ticks, or None."""
+    try:
+        library = ctypes.CDLL(None)
+        library.mach_host_self.restype = ctypes.c_uint32
+        found, count = (ctypes.c_uint32 * 4)(), ctypes.c_uint32(4)
+        host = ctypes.c_uint32(library.mach_host_self())
+        # 3 is HOST_CPU_LOAD_INFO: user, system, idle, nice.
+        if library.host_statistics(host, 3, found, ctypes.byref(count)):
+            return None
+        return sum(found), found[2]
+    except (AttributeError, OSError):
+        return None
+
+
+def usage(left=lambda: 3600.0):
+    """What the Mac has done since it booted; two of these tell what it did between."""
+    processes = {}
+    for line in ask(["/bin/ps", "-Axo", "pid=,time=,comm="], left=left).splitlines():
+        found = re.match(r"\s*(\d+)\s+(\d+):([\d:.]+)\s+(.+)", line)
+        if found:
+            seconds = float(found.group(2))
+            for part in found.group(3).split(":"):
+                seconds = seconds * 60 + float(part)
+            processes[found.group(1)] = (seconds, os.path.basename(found.group(4)))
+    # For each disk: KB per transfer, transfers, MB.
+    last = ask(["/usr/sbin/iostat", "-Id"], left=left).splitlines()[-1:]
+    numbers = re.findall(r"[\d.]+", last[0]) if last and re.match(r"[\d.\s]+$", last[0]) else []
+    return {
+        "at": time.monotonic(), "ticks": ticks(), "processes": processes,
+        "disk": sum(map(float, numbers[2::3])) if numbers else None,
+    }  # fmt: skip
+
+
+def spent(before, after):
+    """What the Mac did between two records of `usage`.
+
+    A process that ended meanwhile is in none of them; only `idle` includes it.
+    """
+    took = {}
+    for number, (seconds, name) in after["processes"].items():
+        earlier = before["processes"].get(number, (0, name))
+        # A number that was given to another program counts from its start.
+        took[name] = took.get(name, 0) + seconds - (earlier[0] if earlier[1] == name else 0)
+    busiest = sorted(took.items(), key=lambda one: -one[1])[:8]
+    idle = None
+    if before["ticks"] and after["ticks"]:
+        total, free = ((b - a) % 2**32 for a, b in zip(before["ticks"], after["ticks"]))
+        idle = round(100 * free / total, 1) if total else None
+    known = before["disk"] is not None and after["disk"] is not None
+    return {
+        "seconds": round(after["at"] - before["at"], 1), "idle": idle,
+        "disk_mb": round(after["disk"] - before["disk"], 1) if known else None,
+        "busiest": [(name, round(seconds, 1)) for name, seconds in busiest if seconds >= 0.05],
+    }  # fmt: skip
+
+
+def follow(watch, left=lambda: 3600.0):
+    """Start to follow the Mac; the function returned tells what it did since.
+
+    It asks only before and after, so it takes no time from what is measured.
+    """
+    before = usage(left)
+
+    def finish():
+        found = spent(before, usage(left))
+        late, program = watch.worst(before["at"])
+        return dict(found, load=round(os.getloadavg()[0], 1), late_s=late, program_s=program)
+
+    return finish
 
 
 def at_rest(samples):

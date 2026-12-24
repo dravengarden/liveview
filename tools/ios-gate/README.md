@@ -39,8 +39,8 @@ undecided because the Mac stood still; call again with the same cache. `DIR/gate
 Next to it: `perf-table.log`, the raw `*.json`, `*.log`, and up to 16 pictures
 of what failed. `<device>-shelf-return-<bundle>.json` holds the touches, clicks
 and native-shell messages around each tap. When the app stops answering,
-`hang-<device>-<n>-*.log` holds samples of the app and its web process, the
-app's log and the state of the Mac's audio service. `<device>-tap-window-*.json`
+`hang-<device>-<n>-*.log` holds samples of the app, of its web process and
+of WebKit's network process, which answers questions about storage, the app's log and the state of the Mac's audio service. `<device>-tap-window-*.json`
 and `<device>-first-paint-*.json` hold what those checks recorded. When an update
 does not arrive or its reader does not start, `iphone-update.json` (or `-rollback`,
 `-second-update`) says how far it came: what the app asked of the server, the
@@ -102,15 +102,21 @@ which touches the page received.
   held back by the native shell on purpose and only reported.
 - `first_paint` judges what a person sees. Until React's first commit that is the
   static splash; the page under it has no theme yet.
-- `cold_start` starts old and new six times each, in turn, and compares the medians
-  of the time to the shelf. It only informs: a new median more than 300 ms over the
-  old one is reported as `EXCEEDED`, but nothing fails until that limit is agreed.
-  A single start 1 second over the old median is named with its longest step. The
-  steps come from the `lv-boot` marks, which the old bundle does not have. A long
-  time without a frame means a busy page or a slow Mac; a page that only waits for
-  an answer keeps drawing.
+- `cold_start` starts old and new in turn, ten times each after one start that does not
+  count, and fails if the new median to the shelf is more than 300 ms over the old one.
+  Old and new alternate with every start, so a busy moment of the Mac that lasts longer
+  than one start meets both. Starts 1 second over the old median are counted for each
+  version and named, never dropped, but do not fail by themselves. Each is named with
+  its clock time, its longest step and what the Mac did meanwhile: idle time, disk,
+  load and the processes with the most CPU time. `<device>-cold-start.json` has this
+  for every start. The steps come from the `lv-boot` marks, which the old bundle does
+  not have. A long time without a frame means a busy page or a slow Mac; a page that
+  only waits for an answer keeps drawing.
 - `keyboard` taps the search field 20 times, in turn 0.3 and 1.0 seconds after the
-  keyboard has closed, and fails if it loses the focus once.
+  keyboard has closed, and fails if it loses the focus once or if a tap does not arrive.
+  Only a tap after 0.3 seconds that never reaches the page is reported with its count
+  and does not fail: the old bundle has it too, probably because iOS still removes the
+  keyboard. After 1 second it fails.
   `<device>-keyboard-<bundle>.json` holds the touches, focus changes, calls of
   `blur()`, sizes and page changes of each tap, and the remark says what took the
   focus. Sizes are layout height/visual height/offset/scroll position.

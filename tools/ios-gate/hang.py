@@ -69,13 +69,17 @@ def main_thread(sample):
     return path[-6:]
 
 
-def web_processes(listing):
-    """Process ids of the page's renderers in the Simulator."""
-    return [
-        line.split()[0]
+def web_processes(listing, kind="WebContent"):
+    """(process id, state) of WebKit's processes in the Simulator, the newest two.
+
+    WebContent draws the page; Networking also answers its questions about storage.
+    """
+    found = [
+        line.split()
         for line in listing.splitlines()
-        if "com.apple.WebKit.WebContent" in line and "Simulator" in line
-    ][:2]
+        if f"com.apple.WebKit.{kind}" in line and "Simulator" in line
+    ]
+    return [(words[0], words[2]) for words in found][-2:]
 
 
 def report(base, udid, pid, ask, left):
@@ -110,9 +114,12 @@ def report(base, udid, pid, ask, left):
             text = sample("app-sample", pid, "/usr/bin/sudo", "-n")
         path = main_thread(text)
         findings.append("main thread in " + " < ".join(reversed(path)) if path else "no sample")
-    if left() > 40:
-        for number, web in enumerate(web_processes(listing), 1):
-            sample(f"web{number}-sample", web)
+    for name, kind in (("web", "WebContent"), ("network", "Networking")):
+        for number, (process, state) in enumerate(web_processes(listing, kind), 1):
+            if state.startswith("U"):
+                findings.append(f"WebKit's {kind} process {process} waits in the kernel")
+            if left() > 40:
+                sample(f"{name}{number}-sample", process)
     if left() > 45:
         predicate = f'processID == {pid or 0} OR process IN {{"mediaserverd", "audiomxd"}}'
         said = output(
