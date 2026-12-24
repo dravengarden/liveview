@@ -140,11 +140,20 @@ which touches the page received.
 - `touch/` is a UI test that performs touches with exact timing on request; the
   app's loopback bridge (debug configuration) evaluates JavaScript.
 - On a Mac whose sound output also has input channels, the Simulator asks for the
-  microphone, and without a person playback hangs. The gate neither answers nor
-  changes a permission: it skips the playback checks with that reason, and
-  `hang-<device>-<n>-permission.log` holds the evidence. Reading offline and the
-  update story are then judged without playback. Once the owner of the Mac has
-  decided about "SimulatorTrampoline", the next call tries playback again.
+  microphone, and without a person playback hangs. The gate then skips the playback
+  checks with that reason, and `hang-<device>-<n>-permission.log` holds the evidence.
+  Reading offline and the update story are judged without playback. Once the owner
+  of the Mac has decided about "SimulatorTrampoline", the next call tries again.
+- On the sandbox VM, and on no other Mac, `prompt.py` answers that one prompt with
+  "Don't Allow", as the VM's owner decided. After the simulator has booted, a call
+  plays once, waits at most 30 seconds for the prompt, and presses the button that
+  has this title if the prompt's text and tccd's log both name the Simulator and the
+  microphone. It never presses "Allow", answers nothing else, changes no permission
+  database and asks for no access: without Accessibility access a note says so and
+  the checks are skipped as above. Afterwards playback has to move while the page
+  answers, or the checks stay skipped. The notes say what was answered;
+  `microphone-permission.log` and `screenshots/mac-prompt-*.jpg` show it. `probe`
+  reports, without causing a prompt, whether all this is possible.
 - The tests of the app's Swift models run before the app is built.
 - Loopback ports 4160 to 4163, 4170 and 4171 must be free.
 

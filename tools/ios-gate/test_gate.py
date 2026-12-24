@@ -26,6 +26,7 @@ import hang  # noqa: E402
 import mac  # noqa: E402
 import page  # noqa: E402
 import perf  # noqa: E402
+import prompt  # noqa: E402
 import start  # noqa: E402
 from proc import Children, OutOfBudget  # noqa: E402
 
@@ -768,6 +769,198 @@ class Silence(Fixture):
         results = runs(perf.skipped("why"), perf.skipped("why"), case="psheet")
         self.assertEqual(perf.compare(results)[1], [])
         self.assertTrue(perf.compare(runs(perf.broken("x"), run_of()))[1])
+
+
+ASKS = "\u201cSimulatorTrampoline.xpc\u201d would like to access the Microphone."
+PROMPTING = ("16:42 Df tccd[4] AUTHREQ_PROMPTING: msgID=217.97, service=kTCCServiceMicrophone, "
+             "subject=Sub:{com.apple.CoreSimulator.SimulatorTrampoline}Resp:{x}")  # fmt: skip
+RESULT = "16:43 Df tccd[4] AUTHREQ_RESULT: msgID=217.97, authValue=0, authReason=2"
+
+
+def window(text=ASKS, *titles):
+    titles = titles or ("", "Allow", "Don\u2019t Allow")
+    return {"texts": ["", text], "buttons": [[title, f"<{title}>"] for title in titles]}
+
+
+class Prompt(Fixture):
+    """One button of one prompt on one kind of machine; otherwise nothing."""
+
+    def test_only_the_button_that_refuses_the_simulators_microphone_is_chosen(self):
+        self.assertEqual(prompt.choose([window()])[0], "<Don\u2019t Allow>")
+        plain = window(ASKS.replace("\u201c", '"').replace("\u201d", '"'), "Don't Allow", "Allow")
+        self.assertEqual(prompt.choose([window("Update tonight?"), plain])[0], "<Don't Allow>")
+        for windows in (
+            [],
+            [window(ASKS.replace("Microphone", "Camera"))],
+            [window(ASKS.replace("SimulatorTrampoline", "Terminal"))],
+            [window("Before. " + ASKS)],
+            [window(ASKS, "Allow")],
+            [window(ASKS, "Allow", "OK")],
+            [window(ASKS, "Don't Allow", "Don\u2019t Allow")],
+            [window(), window()],
+        ):
+            button, why = prompt.choose(windows)
+            self.assertIsNone(button)
+            self.assertTrue(why)
+
+    def test_only_the_sandboxs_runner_on_a_virtual_machine_is_the_sandbox(self):
+        runner = os.path.join(prompt.CHECKOUT, ".grok-mac", "run.py")
+        good = f"python3 -B {runner} --task liveview-probe --run-id run-0123456789abcdef"
+
+        def where(parent, virtual="1\n"):
+            def run(command, _):
+                return parent if command[0].endswith("ps") else virtual
+            with mock.patch.object(prompt, "run", run):
+                return prompt.elsewhere()
+
+        self.assertIsNone(where(good))
+        for parent, virtual in (
+            (None, "1"), ("-zsh", "1"), (good, "0"), (good, None),
+            (good.replace(runner, "/tmp/.grok-mac/run.py"), "1"),
+            (good.replace("liveview-", "cardea-"), "1"),
+            (good.split(" --run-id")[0], "1"), (good.rsplit(" ", 1)[0], "1"),
+        ):  # fmt: skip
+            self.assertTrue(where(parent, virtual), (parent, virtual))
+        self.assertTrue(prompt.elsewhere())  # and so not where these tests run
+
+    def test_the_log_of_tccd_tells_an_open_question_of_the_simulator(self):
+        self.assertEqual(prompt.is_open(PROMPTING), "217.97")
+        self.assertIsNone(prompt.is_open(f"{PROMPTING}\n{RESULT}"))
+        self.assertIsNone(prompt.is_open(PROMPTING.replace("Microphone", "Camera")))
+        self.assertIsNone(prompt.is_open(PROMPTING.replace("SimulatorTrampoline", "Other")))
+        self.assertEqual(prompt.answer_to(RESULT, "217.97"), 0)
+        self.assertIsNone(prompt.answer_to(RESULT, "217.98"))
+
+    def test_the_age_of_a_process_is_read(self):
+        for age, minutes in (("00:21", 1), ("05:00", 6), ("02:05:00", 126), ("1-00:00:09", 1441)):
+            self.assertEqual(prompt.minutes_of(age), minutes)
+
+    def answer(self, windows, *logs, pressed=None):
+        asked, self.photos = [], []
+
+        def helper(what, _):
+            asked.append(what)
+            return {"windows": windows, "minutes": 3} if what == "look" else (
+                pressed or {"pressed": prompt.REFUSE}
+            )  # fmt: skip
+
+        with mock.patch.object(prompt, "helper", helper), \
+                mock.patch.object(prompt, "questions", side_effect=logs), \
+                mock.patch.object(prompt, "picture", lambda path, _: self.photos.append(path)), \
+                mock.patch.object(prompt.time, "sleep"):  # fmt: skip
+            return prompt.answer(self.out, {}), asked
+
+    def test_nothing_is_pressed_unless_window_and_log_agree(self):
+        self.assertEqual(self.answer([window("Update?")]), (None, ["look"]))
+        record, asked = self.answer([window()], RESULT)
+        self.assertEqual((asked, record["refused"]), (["look"], False))
+
+    def test_a_refusal_counts_once_tccd_confirms_it(self):
+        both = f"{PROMPTING}\n{RESULT}"
+        record, asked = self.answer([window()], PROMPTING, PROMPTING, both)
+        self.assertEqual((asked, record["refused"]), (["look", "deny"], True))
+        self.assertIn("a refusal", record["said"])
+        self.assertEqual(len(self.photos), 2)
+        record, _ = self.answer([window()], *[PROMPTING] * 5)
+        self.assertFalse(record["refused"])
+        self.assertIn("NO ANSWER", record["said"])
+        record, _ = self.answer([window()], PROMPTING, pressed={"problem": "error -25204"})
+        self.assertFalse(record["refused"])
+        self.assertIn("-25204", record["said"])
+
+
+class FirstPlayback(Fixture):
+    """The gate's step around the prompt: what the playback checks do afterwards."""
+
+    def play(self, moves=(), answers=(), away=None, trusted=True, page=True, host=None):
+        """`moves` is per start of the app, `answers` what prompt.answer finds."""
+        self.ran, self.launched = [], 0
+        answers, moves = list(answers), list(moves)
+
+        def launch():
+            self.launched += 1
+
+        def audio_now():
+            state["at"] += 5
+            going = moves[min(self.launched, len(moves)) - 1]
+            return {"playing": True, "position": state["at"] if going else 0} if page else None
+
+        state = {"at": 0}
+
+        def playback_sheet(*_):
+            self.ran.append("sheet")
+            return "fine"
+
+        def open_device(gate_, kind):
+            gate_.device, gate_.page = mock.Mock(kind=kind), mock.Mock()
+            gate_.device.audio_now = audio_now
+            gate_.device.answers.return_value = page
+            gate_.page.launch = launch
+            gate_.try_sound()
+
+        ticks = iter(range(0, 10**6, 5))
+        body = {"functional_plan": staticmethod(lambda: [("iphone", playback_sheet, "new")]),
+                "open_device": open_device, "use": lambda *_: None,
+                "settle": lambda *_: None}  # fmt: skip
+        may = {"accessibility": trusted, "responsible": "/x/agent"}
+        with mock.patch.object(checks, "SOUND", (playback_sheet,)), \
+                mock.patch.object(prompt, "elsewhere", return_value=away), \
+                mock.patch.object(prompt, "access", return_value=may), \
+                mock.patch.object(prompt, "answer",
+                                  side_effect=lambda *_: answers.pop(0) if answers else None) \
+                as asked, \
+                mock.patch.object(hang, "nobody_answers", return_value=host), \
+                mock.patch.object(gate.Clock, "left", lambda _: 500), \
+                mock.patch.object(gate, "time", mock.Mock(
+                    wraps=time, monotonic=lambda: next(ticks), sleep=lambda _: None)):  # fmt: skip
+            code, data = self.call("functional", body)
+        return code, data, "\n".join(data["notes"]), asked.call_count
+
+    REFUSED = {"said": "answered with refusal", "refused": True, "at": "10:00:00"}
+
+    def test_elsewhere_or_without_access_nothing_is_played_or_answered(self):
+        for options, words in (({"away": "this Mac is not a virtual machine"}, "not a virtual"),
+                               ({"trusted": False}, "Accessibility for /x/agent")):  # fmt: skip
+            shutil.rmtree(self.cache, ignore_errors=True)
+            _, _, notes, asked = self.play(**options)
+            self.assertEqual((asked, self.launched, self.ran), (0, 0, ["sheet"]))
+            self.assertIn(words, notes)
+
+    def test_without_a_prompt_the_checks_go_on(self):
+        code, data, notes, _ = self.play([True])
+        self.assertEqual((code, data["tests_passed"], self.ran), (0, 1, ["sheet"]))
+        self.assertIn("no microphone prompt came", notes)
+
+    def test_after_the_answer_playback_is_checked(self):
+        code, data, notes, _ = self.play([True], [None, self.REFUSED])
+        self.assertEqual((code, data["tests_passed"], self.ran), (0, 1, ["sheet"]))
+        self.assertIn("answered with refusal", notes)
+        with open(os.path.join(self.out, "microphone-permission.log"), encoding="utf-8") as log:
+            self.assertIn("answered with refusal", log.read())
+
+    def test_a_second_start_after_the_answer_is_named(self):
+        _, data, notes, _ = self.play([False, True], [None, self.REFUSED])
+        self.assertEqual(data["tests_passed"], 1)
+        self.assertIn("still blocked after the answer", notes)
+
+    def test_an_app_that_still_hangs_keeps_the_checks_skipped(self):
+        _, data, notes, _ = self.play([False], [None, self.REFUSED], page=False)
+        self.assertEqual((data["tests_passed"], data["tests_skipped"], self.ran), (0, 1, []))
+        self.assertIn("although the microphone was refused", notes)
+        # The next call finds no prompt any more, and skips for the same reason.
+        _, data, notes, _ = self.play([False], page=False)
+        self.assertEqual((data["tests_passed"], data["tests_skipped"], self.ran), (0, 1, []))
+        code, data, *_ = self.play([True])
+        self.assertEqual((code, data["tests_passed"], self.ran), (0, 1, ["sheet"]))
+
+    def test_a_question_that_stays_open_keeps_the_checks_skipped(self):
+        _, data, *_ = self.play([False], page=False, host=hang.NO_ANSWER)
+        self.assertEqual((data["tests_passed"], data["tests_skipped"], self.ran), (0, 1, []))
+
+    def test_playback_that_stands_still_is_left_to_the_checks(self):
+        _, _, notes, _ = self.play([False], [None, self.REFUSED])
+        self.assertEqual(self.ran, ["sheet"])
+        self.assertIn("the playback checks decide", notes)
 
 
 class Stalled(Fixture):

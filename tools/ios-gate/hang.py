@@ -15,6 +15,10 @@ NO_ANSWER = (
     "the Mac's audio service waits for a microphone permission that nobody answers "
     "(asked by Apple's SimulatorTrampoline), so this Mac cannot decide it"
 )
+STILL_BLOCKED = (
+    "the app still hangs when it starts to play, although the microphone was refused "
+    "on this Mac, so this Mac cannot decide it"
+)
 TELLING = re.compile(r"AUTHREQ_|Microphone")
 WEB_ASKED = re.compile(r"\[\d+:(\w+)\].*Launching process with config.*WebKit\.WebContent")
 HEAD = 400_000  # bytes kept of one file; the main thread is at the start
@@ -212,6 +216,13 @@ def permission():
         ["/usr/bin/log", "show", "--last", "4m", "--info", "--style", "compact",
          "--predicate", 'process == "tccd"'], 25,
     )  # fmt: skip
+
+
+def nobody_answers():
+    """NO_ANSWER if the Mac's audio service waits for a person now, else None."""
+    listing = output(["/bin/ps", "-axo", "pid=,user=,stat=,etime=,command="], 10)
+    waits = WAITS_FOR_PERMISSION.search(coreaudiod(listing)) or unanswered(permission())
+    return NO_ANSWER if waits else None
 
 
 def unanswered(text):

@@ -28,10 +28,12 @@ import backend as backends  # noqa: E402
 import build  # noqa: E402
 import checks  # noqa: E402
 import device as devices  # noqa: E402
+import hang  # noqa: E402
 import library  # noqa: E402
 import mac  # noqa: E402
 import netlib  # noqa: E402
 import perf  # noqa: E402
+import prompt  # noqa: E402
 from page import Missing, Page  # noqa: E402
 from proc import Children, OutOfBudget  # noqa: E402
 
@@ -45,6 +47,7 @@ LONG_CHECKS = {
     "background_audio": 90, "cold_start": 230, "keyboard": 160,
 }  # fmt: skip
 SILENCE = 3600  # seconds to believe that this Mac cannot play sound
+SOUND_TRY = 75  # seconds the first playback of a call may need, with its prompt
 UPDATE = 360
 SETTLE = 120  # most seconds to wait for a Mac that is busy after a boot
 MAX_SHOTS = 16
@@ -254,11 +257,28 @@ def probe(report, cache):
     for port in (4160, 4161, 4162, 4163, 4170, 4171):
         if backends.listening(port):
             missing.append(f"loopback port {port} is in use")
+    microphone(report)
     for name in missing:
         report.note(f"missing: {name}")
     report.data.update(ok=not missing, complete=True, tests_passed=len(facts))
     report.data["tests_failed"] = len(missing)
     return 0 if not missing else 1
+
+
+def microphone(report):
+    """Whether the gate could answer the Simulator's microphone prompt. Only looks."""
+    away = prompt.elsewhere()
+    report.note(f"microphone prompt: {away or 'this is the sandbox VM'}")
+    may = prompt.access()
+    if "problem" in may:
+        report.note(f"user interface access: unknown, {may['problem']}")
+        return
+    report.note("user interface access: " + ", ".join(f"{k} {v}" for k, v in may.items()))
+    if may["accessibility"]:
+        seen = prompt.helper("look", lambda: 60.0)
+        found = prompt.choose(seen.get("windows", []))[1]
+        report.raw("prompt.json", seen)
+        report.note(f"microphone prompt on the screen: {found or 'yes, with one button to refuse'}")
 
 
 class Gate:
@@ -276,6 +296,8 @@ class Gate:
         self.watch = mac.Watch(quiet=self.suite == "perf")
         self.seen = []  # the Mac at the start and at every failure
         self.reserve = 0  # seconds the work after opening a device needs
+        self.sound_tried = False  # whether this call has played once already
+        self.prompts = []  # the microphone prompts this call found
         with open(os.path.join(HERE, "recorder.js"), encoding="utf-8") as source:
             self.recorder = source.read()
 
@@ -339,6 +361,113 @@ class Gate:
     def try_sound_again(self):
         self.silence.results.clear()
         self.silence.save()
+
+    def sound_is_settled(self):
+        """Whether this call will not try the sound (again) before the checks."""
+        return self.sound_tried or prompt.elsewhere() is not None
+
+    def try_sound(self):
+        """Play once before anything is judged, and refuse the microphone if asked.
+
+        Only on the sandbox VM and only with the access the gate has already.
+        Elsewhere this does nothing, and the checks find out about the sound.
+        """
+        if self.sound_tried:
+            return
+        away = prompt.elsewhere()
+        may = {} if away else prompt.access(self.clock.left)
+        if away or not may.get("accessibility"):
+            self.sound_tried = True
+            why = away or may.get("problem") or (
+                "macOS does not let it control the user interface (Accessibility for "
+                f"{may.get('responsible')})"
+            )  # fmt: skip
+            self.report.step(f"the gate answers no microphone prompt: {why}", done=True)
+            return
+        if self.clock.left() - self.reserve < SOUND_TRY:
+            self.report.step("no time to try the sound before the checks", done=True)
+            return
+        self.sound_tried = True
+        try:
+            self.settle()
+            self.report.step("play once before the checks")
+            played = self.play_once(may)
+        except (Missing, RuntimeError, OSError, ValueError, KeyError, TypeError) as problem:
+            self.report.say(f"the first playback: {type(problem).__name__}: {problem}")
+            self.report.note(f"the first playback could not be tried: {problem}")
+            played = False
+        self.synced = False  # the bundle under test has yet to do it
+        if played:
+            self.try_sound_again()
+            asked = "after that" if self.prompts else "no microphone prompt came, and"
+            self.report.step(f"sound: {asked} playback moves and the page answers", done=True)
+            self.page.stop_playback()
+            return
+        blocked = not (self.device.answers("/audio") and self.device.answers("/eval"))
+        reason = hang.nobody_answers()
+        if not reason and blocked and os.path.exists(self.refusal()):
+            reason = hang.STILL_BLOCKED
+        if reason:
+            self.fell_silent(reason)
+            self.report.step(f"sound: playback checks are skipped: {reason}", done=True)
+        else:
+            self.try_sound_again()
+            self.report.step(
+                "sound: the first playback did not move, and nothing shows that the Mac "
+                "is why, so the playback checks decide", done=True,
+            )  # fmt: skip
+        self.relaunch()
+
+    def refusal(self):
+        """The file that says that the gate refused the microphone on this Mac."""
+        return os.path.join(self.cache, "state", "microphone-refused")
+
+    def refuse(self, may):
+        """Answer a microphone prompt that is on the screen; at most two in a call."""
+        if len(self.prompts) >= 2:
+            return False
+        record = prompt.answer(self.out, may, self.clock.left)
+        if not record:
+            return False
+        self.prompts.append(record)
+        self.report.step(record["said"], done=True)
+        with open(os.path.join(self.out, "microphone-permission.log"), "a",
+                  encoding="utf-8") as out:  # fmt: skip
+            out.write(json.dumps(record, indent=1, ensure_ascii=False) + "\n")
+        if record["refused"]:
+            with open(self.refusal(), "w", encoding="utf-8") as out:
+                out.write(record["at"])
+        return True
+
+    def play_once(self, may):
+        """Whether playback moves while the page still answers."""
+        self.refuse(may)  # one that an earlier call left
+        for attempt in (1, 2):
+            before = len(self.prompts)
+            self.page.launch()
+            self.page.open(checks.SPOKEN, "audio")
+            self.page.press_play()
+            if self.moves(may):
+                return True
+            # Only an answer changes anything, so only then is a second start worth it.
+            if attempt == 2 or len(self.prompts) == before:
+                return False
+            self.report.step("sound: still blocked after the answer; the app starts again",
+                             done=True)  # fmt: skip
+
+    def moves(self, may):
+        end, first = time.monotonic() + 30, None
+        while time.monotonic() < end and self.clock.left() > self.reserve:
+            if self.refuse(may):
+                end, first = time.monotonic() + 20, None
+            state = self.device.audio_now()
+            if state and state.get("playing"):
+                position = state.get("position") or 0.0
+                first = position if first is None else first
+                if position - first >= 1 and self.device.answers("/eval"):
+                    return True
+            time.sleep(0.5)
+        return False
 
     # -- the Mac --------------------------------------------------------------
 
@@ -407,7 +536,8 @@ class Gate:
         Nothing is judged by it: whatever comes after counts, settled or not.
         """
         begun, samples = time.monotonic(), []
-        limit = min(SETTLE, self.clock.left() - self.reserve)
+        ahead = self.reserve + (0 if self.sound_is_settled() else SOUND_TRY)
+        limit = min(SETTLE, self.clock.left() - ahead)
         self.report.step(f"wait for the Mac to settle after booting the {kind} simulator")
         while True:
             samples.append(mac.activity(self.clock.left))
@@ -461,6 +591,7 @@ class Gate:
             self.install()
             with open(marker, "w", encoding="utf-8") as out:
                 out.write(wanted)
+        self.try_sound()
 
     def close_device(self):
         if self.device:
@@ -524,14 +655,20 @@ class Gate:
         for (kind, check, side), name in zip(plan, names):
             if name in self.state.results:
                 continue
-            silent = check in checks.SOUND and self.silent()
-            if silent:
-                self.skip(name, silent)
+            sound = check in checks.SOUND
+            # On the sandbox VM the first playback of a call may still settle it.
+            if sound and self.silent() and self.sound_is_settled():
+                self.skip(name, self.silent())
                 continue
             self.clock.need(LONG_CHECKS.get(check.__name__, CHECK), name)
             fresh = not (self.device and self.device.kind == kind)
             self.reserve = LONG_CHECKS.get(check.__name__, CHECK)
             self.open_device(kind)
+            if sound and self.silent():
+                self.skip(name, self.silent())
+                if fresh:
+                    side_in_use = None
+                continue
             self.clock.need(LONG_CHECKS.get(check.__name__, CHECK) - 20, name)
             if fresh or side_in_use != side:
                 self.use(side)

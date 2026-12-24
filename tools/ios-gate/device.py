@@ -296,13 +296,26 @@ class Device:
                 raise RuntimeError("the app's debug bridge does not answer")
             time.sleep(0.15)
 
-    def answers(self, path):
+    def glance(self, path):
+        """What the bridge says within 3 seconds, or "": no waiting, no evidence."""
         body = b"1" if path == "/eval" else b""
         head = f"POST {path} HTTP/1.1\r\nContent-Length: {len(body)}\r\n\r\n".encode()
         try:
-            return bool(ask(BRIDGE_PORT, head + body, 3))
+            return ask(BRIDGE_PORT, head + body, 3).decode("utf-8", "replace")
         except OSError:
-            return False
+            return ""
+
+    def answers(self, path):
+        return bool(self.glance(path))
+
+    def audio_now(self):
+        """Native playback state like `audio`, or None if the app does not answer."""
+        said = self.glance("/audio").partition("\r\n\r\n")[2]
+        try:
+            state = json.loads(said)
+        except ValueError:
+            return None
+        return state if isinstance(state, dict) else None
 
     def examine(self):
         """Say why the app may be stuck; the details go to hang-*.log."""

@@ -257,17 +257,20 @@ class Page:
     def playing(self):
         return bool((self.device.audio() or {}).get("playing"))
 
+    def press_play(self):
+        # A text chapter offers to be read aloud before it shows a player.
+        aloud = "label:Read this page aloud"
+        self.wait(
+            """[...document.querySelectorAll('[aria-label]')].some((e) =>
+               /^(Play|Read this page aloud)$/.test(e.getAttribute('aria-label')))""",
+            10, "a play control",
+        )  # fmt: skip
+        self.tap(PLAY if self.box(PLAY) else aloud)
+
     def play(self, seconds=20):
         """Start playback in the open chapter and wait until it really runs."""
         if not self.playing():
-            # A text chapter offers to be read aloud before it shows a player.
-            aloud = "label:Read this page aloud"
-            self.wait(
-                """[...document.querySelectorAll('[aria-label]')].some((e) =>
-                   /^(Play|Read this page aloud)$/.test(e.getAttribute('aria-label')))""",
-                10, "a play control",
-            )  # fmt: skip
-            self.tap(PLAY if self.box(PLAY) else aloud)
+            self.press_play()
         begun = time.monotonic()
         while time.monotonic() - begun < seconds:
             if self.playing():
