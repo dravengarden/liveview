@@ -109,7 +109,8 @@ which touches the page received.
   steps come from the `lv-boot` marks, which the old bundle does not have. A long
   time without a frame means a busy page or a slow Mac; a page that only waits for
   an answer keeps drawing.
-- `keyboard` taps the search field ten times and fails if it loses the focus once.
+- `keyboard` taps the search field 20 times, in turn 0.3 and 1.0 seconds after the
+  keyboard has closed, and fails if it loses the focus once.
   `<device>-keyboard-<bundle>.json` holds the touches, focus changes, calls of
   `blur()`, sizes and page changes of each tap, and the remark says what took the
   focus. Sizes are layout height/visual height/offset/scroll position.

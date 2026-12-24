@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -47,6 +48,9 @@ def runs(old, new, case="shelf", count=3):
         for side, value in (("old", old), ("new", new))
         for n in range(1, count + 1)
     }
+
+
+ENGINE = shutil.which("bun") or shutil.which("node")
 
 
 class Fixture(unittest.TestCase):
@@ -1016,6 +1020,77 @@ class Sheet(unittest.TestCase):
                                             "1 pointers go down, 0 up and 1 cancelled"):  # fmt: skip
                     one.dismiss()
             self.assertTrue(os.path.exists(os.path.join(root, "iphone-sheet-stays.json")))
+
+
+class Opening(unittest.TestCase):
+    """`open` returns for the new chapter only, never for the one being left."""
+
+    OLD, NEW = "The old chapter. " * 40, "The new chapter. " * 40
+
+    def open(self, shown, here="#book/01.md"):
+        """Open book/02.md in a real script engine.
+
+        The reader shows each text of `shown` for one look, the last for good.
+        Returns how many looks were needed, or None when `open` gave up.
+        """
+        clock, scripts = [0.0], []
+
+        def js(body):
+            scripts.append(body)
+            return self.run_page(scripts, shown, here) if len(scripts) > 1 else None
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        one = page.Page(mock.Mock(js=js))
+        # Few looks: each one starts the engine again.
+        with mock.patch.object(page.time, "monotonic", side_effect=lambda: clock[0]), \
+                mock.patch.object(page.time, "sleep", side_effect=lambda s: sleep(s * 40)):  # fmt: skip
+            try:
+                one.open("book/02.md")
+            except page.Missing:
+                return None
+        return len(scripts) - 1
+
+    @staticmethod
+    def run_page(scripts, shown, here):
+        """The answer of the last script, after all earlier ones on the same page."""
+        program = """
+        const [scripts, shown, here] = JSON.parse(process.argv.at(-1));
+        globalThis.location = { hash: here };
+        let look = 0;
+        globalThis.document = { querySelector: () => {
+          const text = shown[Math.min(look, shown.length - 1)];
+          return text === null ? null
+            : { textContent: text, getBoundingClientRect: () => ({ width: 400 }) };
+        } };
+        let answer;
+        for (const script of scripts) { answer = new Function(script)(); look++; }
+        console.log(JSON.stringify(answer ?? null));
+        """
+        done = subprocess.run(
+            [ENGINE, "-e", program, json.dumps([scripts, shown, here])],
+            capture_output=True, text=True, timeout=30, check=True,
+        )  # fmt: skip
+        return json.loads(done.stdout)
+
+    def setUp(self):
+        if not ENGINE:
+            self.skipTest("needs bun or node, which the development shell has")
+
+    def test_the_chapter_being_left_does_not_count(self):
+        self.assertEqual(self.open([self.OLD, self.OLD, self.OLD, self.NEW]), 3)
+        self.assertIsNone(self.open([self.OLD]))
+
+    def test_neither_an_empty_reader_nor_a_missing_one_counts(self):
+        self.assertEqual(self.open([self.OLD, None, "Loading", self.NEW]), 3)
+
+    def test_from_the_shelf_the_first_text_counts(self):
+        self.assertEqual(self.open([None, None, self.NEW], here=""), 2)
+
+    def test_a_chapter_that_is_open_already_counts(self):
+        for here in ("#book/02.md", "#book%2F02.md&lang=en"):
+            self.assertEqual(self.open([self.NEW], here=here), 1)
 
 
 class State(Fixture):
