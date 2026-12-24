@@ -44,7 +44,7 @@ FIRST_SESSION = 460  # the same for a new one, which prepares itself for minutes
 CHECK = 75  # least time worth starting one function check for
 LONG_CHECKS = {
     "tap_window": 230, "offline": 200, "offline_audio": 200, "cold_resume": 110,
-    "background_audio": 90, "cold_start": 230, "keyboard": 160,
+    "background_audio": 90, "cold_start": 230, "keyboard": 160, "chapter_switch": 100,
 }  # fmt: skip
 SILENCE = 3600  # seconds to believe that this Mac cannot play sound
 SOUND_TRY = 75  # seconds the first playback of a call may need, with its prompt
@@ -59,7 +59,7 @@ EARLIER = ("earlier", "attempt failed")  # a repeat must not push these out
 MAX_RUNS = 7
 SYNC_RATE = 300_000  # bytes per second of content during a load run
 CONTROLS = (checks.shelf_return, checks.cold_resume)  # the old bundle has these defects
-COMPARED = (checks.first_paint, checks.tap_window, checks.keyboard)  # here it only shows a difference
+COMPARED = (checks.first_paint, checks.tap_window, checks.keyboard, checks.chapter_switch)  # here it only shows a difference
 
 
 class Stopped(BaseException):
@@ -1053,6 +1053,10 @@ class Gate:
             self.report.note(f"earlier attempt undecided: {line}")
         for remark in remarks:
             self.report.note(f"remark: {remark}")
+        self.report.note(
+            f"openclose waits {perf.SHELF_REST} s on the shelf before it taps: perf does not "
+            "judge a quick tap; shelf_return and tap_window of functional do"
+        )
         self.report.note(f"{len(self.state.results)} measured runs; table in perf-table.log")
         self.report.data.update(
             tests_passed=max(0, len(counted) - len(bad)) if complete else len(counted),

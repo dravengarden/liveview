@@ -383,6 +383,78 @@ def shelf_position(page, _):
     return f"shelf stays at {after} px"
 
 
+# What the reader shows in every frame, by the start of its text. Not all of the text is
+# read: an audiobook page and a long chapter are both told apart by their first words.
+TITLES = """
+const seen = globalThis.__gateTitles = [];
+const begun = performance.now();
+const look = () => {
+  if (globalThis.__gateTitles !== seen) return;
+  const reader = document.querySelector('%s');
+  const first = reader && document.createTreeWalker(reader, NodeFilter.SHOW_TEXT,
+    (node) => node.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP).nextNode();
+  const title = first ? first.data.trim().slice(0, 60) : null;
+  if (!seen.length || seen.at(-1)[1] !== title)
+    seen.push([Math.round(performance.now() - begun), title]);
+  requestAnimationFrame(look);
+};
+look();
+return seen[0];
+""" % READER
+
+
+def wrong_chapters(seen, left, wanted):
+    """[(title, ms)] of what was neither the page being left nor the one asked for."""
+    ends = [at for at, _ in seen[1:]] + [seen[-1][0]]
+    return [
+        (title, end - at) for (at, title), end in zip(seen, ends)
+        if title and title not in (left, wanted)
+    ]  # fmt: skip
+
+
+def chapter_switch(page, backend):
+    """From a narrated chapter to a text chapter, after another one was read.
+
+    No frame may show the text of the chapter read before. Once by the address, as
+    Back and Forward do, and once by the button that changes from listening to
+    reading. The first way must also restore the position in the chapter.
+    """
+    other = f"{library.LONG_BOOK[:-1]}5/02-chapter.md"
+    rounds, share = [], None
+
+    def leave(how, wanted, act):
+        page.open(other)
+        page.open(SPOKEN, "audio")
+        left = page.js(TITLES)[1]
+        # Slow answers for reading positions, as over a mobile network.
+        backend.origin.progress_delay = PROGRESS_DELAY
+        try:
+            act()
+            page.wait(f"__gateTitles.at(-1)[1] === {json.dumps(wanted)}", 15, f"{wanted!r} {how}")
+            time.sleep(1.2)
+        finally:
+            backend.origin.progress_delay = 0
+            seen = page.js("const seen = __gateTitles; __gateTitles = null; return seen")
+            wrong = wrong_chapters(seen, left, wanted)
+            rounds.append({"how": how, "left": left, "wanted": wanted, "seen": seen, "wrong": wrong})
+            page.save(f"chapter-switch-{page.side}", rounds)
+
+    page.open(LONG)
+    before = scroll_reader(page, 0.47)
+    address = json.dumps("#" + LONG.replace("/", "%2F"))
+    leave("by the address", "A long chapter", lambda: page.js(f"location.hash = {address}"))
+    share = page.reader_share()
+    book = library.AUDIO_BOOKS[0]
+    leave("by the button", f"Chapter 1 of {book}", lambda: page.tap("label:Read (text)"))
+    wrong = [
+        f"{title!r} for {ms} ms {r['how']}" for r in rounds for title, ms in r["wrong"]
+    ]  # fmt: skip
+    expect(not wrong, f"the text of another chapter was shown: {'; '.join(wrong)}")
+    expect(abs((share or 0) - before) < 0.02, f"position {before:.3f} -> {share}")
+    shown = [r["seen"][-1][0] for r in rounds]
+    return f"right chapter {shown[0]} ms after the address, {shown[1]} ms after the tap; position kept"
+
+
 def cold_resume(page, backend):
     """Three sessions: every cold start opens where the last one ended.
 
@@ -720,6 +792,7 @@ ALL = (
     tap_window,
     shelf_position,
     cold_resume,
+    chapter_switch,
     safe_areas,
     keyboard,
     status_bar,
@@ -863,6 +936,7 @@ class Update:
         self.new = new
         self.record = record  # record(name, function)
         self.silent = silent  # why this Mac cannot play, if it cannot
+        self.switches = []  # what ran before and after each switch
         self.audio = []  # the narration files around each part
 
     def stable(self):
@@ -967,11 +1041,14 @@ class Update:
             self.compare(self.before, "after the cut", position=False)
         finally:
             origin.cut_after = None
+            # The app looks for updates as soon as it reaches the server again. It must
+            # not find the new bundle before `switch` watches.
+            origin.bundle = self.old
             origin.start()
         return f"stays on the old bundle after {len(origin.bundle_files)} files"
 
-    def switch(self, bundle, what):
-        """Update to `bundle` while narration plays, if this Mac can play."""
+    def switch(self, begin, bundle, what):
+        """From `begin` to `bundle` while narration plays, if this Mac can play."""
         page, origin = self.page, self.backend.origin
         sound = not self.silent
         if sound:
@@ -986,10 +1063,19 @@ class Update:
         before = self.stable()
         origin.requests, origin.bundle_files = [], []
         first = page.device.audio() if sound else {}
+        seen = {"part": what, "at": time.strftime("%H:%M:%S"), "before": running_version(page)}
+        self.switches.append(seen)
+        self.page.save("switches", self.switches)
+        expect(
+            seen["before"] == begin.version,
+            f"{what}: {seen['before']} ran before the switch, not {begin.version}",
+        )
         begun = time.monotonic()
         origin.bundle = bundle
         self.nudge()
         spent = self.wait_version(bundle, what.replace(" ", "-"))
+        seen.update(after=running_version(page), seconds=round(spent, 2))
+        self.page.save("switches", self.switches)
         end = page.device.audio() if sound else {}
         elapsed = time.monotonic() - begun
         time.sleep(4)
@@ -1005,7 +1091,7 @@ class Update:
         again = [t for _, _, t in origin.requests if "/api/blob" in t]
         expect(len(again) < 10, f"{what}: {len(again)} blobs were downloaded again")
         return (
-            f"switched in {spent:.1f} s, {'audio went on' if sound else 'without playback'}, "
+            f"{seen['before']} -> {seen['after']} in {spent:.2f} s, {'audio went on' if sound else 'without playback'}, "
             "nothing lost, position "
             f"{before['share']:.3f} -> {after['share']:.3f}"
         )
@@ -1013,9 +1099,11 @@ class Update:
     def run(self):
         self.record("prepare the old app", self.prepare)
         self.record("interrupted download", self.interrupted)
-        self.record("update to the new bundle", lambda: self.switch(self.new, "update"))
-        self.record("back to the old bundle", lambda: self.switch(self.old, "rollback"))
-        self.record("update again", lambda: self.switch(self.new, "second update"))
+        self.record("update to the new bundle", lambda: self.switch(self.old, self.new, "update"))
+        self.record("back to the old bundle", lambda: self.switch(self.new, self.old, "rollback"))
+        self.record(
+            "update again", lambda: self.switch(self.old, self.new, "second update")
+        )
         self.record("cold start after the update", self.cold)
         self.record("playback through the updates", self.played)
 

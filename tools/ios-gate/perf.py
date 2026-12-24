@@ -12,6 +12,9 @@ from page import PAUSE, PLAY, PLAYBACK, READER, Missing
 LONG = f"{library.LONG_BOOK}/01-chapter.md"
 SPOKEN = f"{library.AUDIO_BOOKS[0]}/01-chapter.spoken.md"
 SECONDS = 11.0
+# On the shelf before the next tap. The old bundle never tells the shell that the shelf
+# has painted, so the shell holds back touches for 1.2 s; both bundles wait longer.
+SHELF_REST = 1.5
 FRAMES = 600
 SLOWEST_CASE = 60  # seconds that must be left before a case starts
 
@@ -84,7 +87,7 @@ class Cases:
         time.sleep(0.9)
         self.edge_swipe()
         page.wait("document.querySelector('[aria-label=\"Sort & Filter\"]')")
-        time.sleep(0.9)
+        time.sleep(SHELF_REST)
 
     # Reader
 

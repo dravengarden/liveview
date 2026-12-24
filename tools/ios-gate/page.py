@@ -71,6 +71,27 @@ globalThis.__gatePointers = { stop() {
 """
 
 
+# Whether the reader that was just shown stays, looked at 60 times a second for as long
+# as its opening animation takes. Reads no text: that is slow in a long chapter.
+STAYS = """
+const begun = performance.now();
+let gone = null, back = null;
+return new Promise((done) => {
+  const look = () => {
+    const now = Math.round(performance.now() - begun);
+    const here = !!document.querySelector('%s');
+    if (!here && gone === null) gone = now;
+    if (here && gone !== null && back === null) back = now;
+    if (now < 1200) return setTimeout(look, 16);
+    done(globalThis.__gateOpen === undefined ? 'the page was loaded anew'
+      : gone === null ? null
+      : `it went away after ${gone} ms, ${back === null ? 'for good' : `for ${back - gone} ms`}`);
+  };
+  look();
+});
+""" % READER
+
+
 class Missing(RuntimeError):
     pass
 
@@ -176,6 +197,8 @@ class Page:
         raise Missing("the shelf")
 
     def open(self, path, rendition="text"):
+        """Open a chapter by its address. One that does not stay is a failure, not
+        something to wait for: a person would see it flash."""
         extra = "&lang=en&rendition=audio" if rendition == "audio" else ""
         target = json.dumps("#" + path.replace("/", "%2F") + extra)
         # The chapter that is left stays on screen until the new one is loaded.
@@ -185,6 +208,7 @@ class Page:
             "const here = decodeURIComponent(location.hash).startsWith(target);"
             "globalThis.__gateLeft = !here && reader?.getBoundingClientRect().width"
             " ? reader.textContent.slice(0, 300) : null;"
+            "globalThis.__gateOpen = true;"
             f"location.hash = {target}"
         )
         self.wait(
@@ -193,7 +217,9 @@ class Page:
             "return text.length > 400 && text.slice(0, 300) !== globalThis.__gateLeft; })()",
             20, f"chapter {path}",
         )  # fmt: skip
-        time.sleep(1.2)
+        problem = self.js(STAYS)
+        if problem:
+            raise Missing(f"chapter {path} was shown, but {problem}")
 
     def reader_top(self):
         return self.js(f"return document.querySelector('{READER}')?.scrollTop ?? null")

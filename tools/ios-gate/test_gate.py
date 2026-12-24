@@ -1155,6 +1155,65 @@ class Story(Fixture):
         self.assertEqual(order, ["forget_reader", "install"])
 
 
+class Switches(unittest.TestCase):
+    """An update counts only if the version before it really ran until then."""
+
+    def update(self):
+        old, new = (types.SimpleNamespace(version=f"index-{n}.js") for n in ("old", "new"))
+        reader, backend = mock.Mock(), mock.Mock()
+        reader.device.audio.return_value = {"playing": True, "position": 1.0}
+        return checks.Update(reader, backend, old, new, None, silent="no sound")
+
+    def test_after_the_cut_the_server_offers_the_old_bundle_again(self):
+        update = self.update()
+        origin, offered = update.backend.origin, []
+        origin.listener = None
+        origin.start.side_effect = lambda: offered.append(origin.bundle)
+        for running, passes in ((update.old.version, True), (update.new.version, False)):
+            with mock.patch.object(checks, "running_version", return_value=running), \
+                    mock.patch.object(checks.time, "sleep"), \
+                    mock.patch.object(update, "compare"):  # fmt: skip
+                with contextlib.nullcontext() if passes else self.assertRaises(AssertionError):
+                    update.before = None
+                    update.interrupted()
+        self.assertEqual(offered, [update.old, update.old])
+
+    def switch(self, update, *versions):
+        update.backend.origin.bundle = update.old
+        update.backend.origin.requests = []
+        state = {"share": 0.47}
+        with mock.patch.object(checks, "running_version", side_effect=versions), \
+                mock.patch.object(checks, "scroll_reader"), \
+                mock.patch.object(checks.time, "sleep"), \
+                mock.patch.object(update, "stable", return_value=state), \
+                mock.patch.object(update, "compare", return_value=state), \
+                mock.patch.object(update, "wait_version", return_value=0.31):  # fmt: skip
+            return update.switch(update.old, update.new, "update")
+
+    def test_an_update_that_had_come_before_fails(self):
+        update = self.update()
+        with self.assertRaisesRegex(AssertionError, "index-new.js ran before the switch, not index-old"):
+            self.switch(update, "index-new.js")
+        self.assertIs(update.backend.origin.bundle, update.old)
+        self.assertEqual(update.page.save.call_args[0][1][0]["before"], "index-new.js")
+
+    def test_a_switch_names_both_versions_and_the_time(self):
+        update = self.update()
+        said = self.switch(update, "index-old.js", "index-new.js")
+        self.assertIn("index-old.js -> index-new.js in 0.31 s", said)
+        self.assertIs(update.backend.origin.bundle, update.new)
+        seen = update.page.save.call_args[0][1][0]
+        self.assertEqual((seen["after"], seen["seconds"]), ("index-new.js", 0.31))
+
+
+class WrongChapter(unittest.TestCase):
+    def test_only_the_page_left_and_the_one_asked_for_may_show(self):
+        good = [[0, "Spoken"], [300, None], [340, "Long"]]
+        self.assertEqual(checks.wrong_chapters(good, "Spoken", "Long"), [])
+        bad = [[0, "Spoken"], [20, "Other"], [270, "Long"]]
+        self.assertEqual(checks.wrong_chapters(bad, "Spoken", "Long"), [("Other", 250)])
+
+
 class Narration(unittest.TestCase):
     """A narration file may be looked up, but not lost, cut or altered."""
 
@@ -1318,36 +1377,42 @@ class Opening(unittest.TestCase):
 
     OLD, NEW = "The old chapter. " * 40, "The new chapter. " * 40
 
-    def open(self, shown, here="#book/01.md"):
+    def open(self, shown, here="#book/01.md", anew=False):
         """Open book/02.md in a real script engine.
 
         The reader shows each text of `shown` for one look, the last for good.
-        Returns how many looks were needed, or None when `open` gave up.
+        Returns how many looks it took to be shown, or None when `open` gave up on
+        that. `anew` loads the page again once the chapter is there.
         """
         clock, scripts = [0.0], []
 
         def js(body):
             scripts.append(body)
-            return self.run_page(scripts, shown, here) if len(scripts) > 1 else None
+            return self.run_page(scripts, shown, here, anew) if len(scripts) > 1 else None
 
         def sleep(seconds):
             clock[0] += seconds
 
         one = page.Page(mock.Mock(js=js))
-        # Few looks: each one starts the engine again.
-        with mock.patch.object(page.time, "monotonic", side_effect=lambda: clock[0]), \
-                mock.patch.object(page.time, "sleep", side_effect=lambda s: sleep(s * 40)):  # fmt: skip
+        # Few looks: each one starts the engine again. Only `page` gets this clock:
+        # `subprocess` sleeps, too, while it waits for the engine to end.
+        clockwork = types.SimpleNamespace(
+            monotonic=lambda: clock[0], sleep=lambda seconds: sleep(seconds * 40)
+        )
+        with mock.patch.object(page, "time", clockwork):
             try:
                 one.open("book/02.md")
-            except page.Missing:
+            except page.Missing as problem:
+                if "was shown, but" in str(problem):
+                    raise
                 return None
-        return len(scripts) - 1
+        return len(scripts) - 2  # without the first, and the one that sees it stay
 
     @staticmethod
-    def run_page(scripts, shown, here):
+    def run_page(scripts, shown, here, anew):
         """The answer of the last script, after all earlier ones on the same page."""
         program = """
-        const [scripts, shown, here] = JSON.parse(process.argv.at(-1));
+        const [scripts, shown, here, anew] = JSON.parse(process.argv.at(-1));
         globalThis.location = { hash: here };
         let look = 0;
         globalThis.document = { querySelector: () => {
@@ -1355,12 +1420,18 @@ class Opening(unittest.TestCase):
           return text === null ? null
             : { textContent: text, getBoundingClientRect: () => ({ width: 400 }) };
         } };
-        let answer;
-        for (const script of scripts) { answer = new Function(script)(); look++; }
+        let answer, now = 0;
+        globalThis.performance = { now: () => now };
+        globalThis.setTimeout = (next, ms) => { now += ms; look++; next(); };
+        for (const script of scripts) {
+          if (anew && script.includes('__gateOpen ===')) delete globalThis.__gateOpen;
+          answer = await new Function(script)();
+          look++;
+        }
         console.log(JSON.stringify(answer ?? null));
         """
         done = subprocess.run(
-            [ENGINE, "-e", program, json.dumps([scripts, shown, here])],
+            [ENGINE, "-e", program, json.dumps([scripts, shown, here, anew])],
             capture_output=True, text=True, timeout=30, check=True,
         )  # fmt: skip
         return json.loads(done.stdout)
@@ -1382,6 +1453,17 @@ class Opening(unittest.TestCase):
     def test_a_chapter_that_is_open_already_counts(self):
         for here in ("#book/02.md", "#book%2F02.md&lang=en"):
             self.assertEqual(self.open([self.NEW], here=here), 1)
+
+    def test_a_chapter_that_goes_away_again_fails_and_says_for_how_long(self):
+        with self.assertRaisesRegex(page.Missing, r"02.md was shown, but it went away after "
+                                    r"32 ms, for 48 ms"):  # fmt: skip
+            self.open([self.OLD, self.NEW, self.NEW, self.NEW, None, None, None, self.NEW])
+        with self.assertRaisesRegex(page.Missing, "went away after 0 ms, for good"):
+            self.open([self.OLD, self.NEW, None])
+
+    def test_a_page_that_was_loaded_anew_is_no_opened_chapter(self):
+        with self.assertRaisesRegex(page.Missing, "was shown, but the page was loaded anew"):
+            self.open([self.OLD, self.NEW], anew=True)
 
 
 class State(Fixture):

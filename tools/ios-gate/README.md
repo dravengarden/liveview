@@ -22,7 +22,7 @@ new one, which prepares itself for minutes, 500.
 | Suite | What it does |
 | --- | --- |
 | `probe` | Reports versions and what is missing. Installs nothing. |
-| `functional` | `checks.py`: first paint, cold starts, shelf return and position, tap window, cold resume, safe areas, keyboard, status bar, playback sheet, background audio, offline reading and offline narration; on iPhone and iPad. The old bundle runs five of them, as a control or for comparison, and only informs. |
+| `functional` | `checks.py`: first paint, cold starts, shelf return and position, tap window, cold resume, safe areas, keyboard, change of chapter, status bar, playback sheet, background audio, offline reading and offline narration; on iPhone and iPad. The old bundle runs six of them, as a control or for comparison, and only informs. |
 | `update` | Old app with narration, interrupted download, new bundle, rollback, update again, cold start; content, settings, position and playback must survive. |
 | `perf` | `perf.py`: frame gaps of 15 interactions, old and new in alternating order, idle and while content synchronizes. |
 
@@ -120,6 +120,21 @@ which touches the page received.
   `<device>-keyboard-<bundle>.json` holds the touches, focus changes, calls of
   `blur()`, sizes and page changes of each tap, and the remark says what took the
   focus. Sizes are layout height/visual height/offset/scroll position.
+- `chapter_switch` reads one text chapter, opens an audiobook and goes from there to
+  another text chapter, once by the address, as Back does, and once by the button. It
+  looks at the reader in every frame and fails if the text read before shows again,
+  or if the first way loses the position. Reading positions arrive 1.5 seconds late.
+  `<device>-chapter-switch-<bundle>.json` has what was shown and when. The old bundle
+  has this defect and only informs.
+- Every check opens chapters by their address. A chapter that goes away within 1.2
+  seconds after it was shown, or a page that is loaded anew then, fails the check, for
+  either bundle: a person would see it flash, and nothing loads the page then on purpose.
+- Every switch of `update` first proves that the version it starts from still runs, and
+  names both versions and the time; `iphone-switches.json` has them. After the cut the
+  server offers the old bundle again, or the app would update itself unwatched.
+- `perf` does not judge a quick tap after returning to the shelf: `openclose` waits 1.5
+  seconds with both bundles. The old one never says that the shelf has painted, and the
+  shell then holds back touches for 1.2 seconds. `shelf_return` and `tap_window` judge it.
 - `update` compares each narration file by size and SHA-256 with what was there
   before, and first waits until every file equals the server's and none has come for
   5 seconds. `iphone-narration.json` also keeps the modification time. That is not
