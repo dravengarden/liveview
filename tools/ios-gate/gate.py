@@ -388,6 +388,8 @@ class Gate:
             self.report.step("no time to try the sound before the checks", done=True)
             return
         self.sound_tried = True
+        # A prompt left by an earlier call blocks the app before it can answer or play.
+        self.refuse(may)
         try:
             self.settle()
             self.report.step("play once before the checks")
@@ -441,7 +443,6 @@ class Gate:
 
     def play_once(self, may):
         """Whether playback moves while the page still answers."""
-        self.refuse(may)  # one that an earlier call left
         for attempt in (1, 2):
             before = len(self.prompts)
             self.page.launch()
