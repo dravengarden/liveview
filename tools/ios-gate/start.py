@@ -14,6 +14,20 @@ STAGES = (
     ".map((m) => [m.name.slice(8), Math.round(m.startTime)])"
 )
 
+# A cold start: its frames, its marks, and when its files had arrived.
+BOOT = """
+const files = performance.getEntriesByType('resource');
+const entry = files.find((r) => /\\/index-[^/]+\\.js/.test(r.name));
+const page = performance.getEntriesByType('navigation')[0];
+return {
+  frames: __gate.boot, pace: __gate.pace,
+  stages: performance.getEntriesByType('mark').filter((m) => m.name.startsWith('lv-boot:'))
+    .map((m) => [m.name.slice(8), Math.round(m.startTime)]),
+  page: page ? Math.round(page.responseEnd) : null,
+  entry: entry ? Math.round(entry.responseEnd) : null,
+};
+"""
+
 # Every question has a limit of its own, so one silent service does not hide the
 # others. The transactions change nothing: they only show whether one can run.
 STATE = """
@@ -72,6 +86,30 @@ for (const mode of base ? ['readonly', 'readwrite'] : []) {
 base?.close();
 return out;
 """
+
+
+def shelf_at(record):
+    """When the shelf was first drawn, in ms after navigation, or None."""
+    return next((f["t"] for f in record["frames"] if f["app"] and f["shelf"]), None)
+
+
+def slowest(record):
+    """The longest step of a cold start, in words."""
+    frames = record["frames"]
+    steps = [["the page", record.get("page")], ["the entry script", record.get("entry")]]
+    steps += [[f"mark {name}", at] for name, at in record["stages"]]
+    steps.append(["the reader's first frame", next((f["t"] for f in frames if f["app"]), None)])
+    steps.append(["the shelf", shelf_at(record)])
+    known = sorted((step for step in steps if step[1]), key=lambda step: step[1])
+    if not known:
+        return "nothing was recorded"
+    before = [0] + [at for _, at in known]
+    took, name = max((at - was, name) for (name, at), was in zip(known, before))
+    pace = record["pace"]
+    return (
+        f"longest step {took} ms until {name}; "
+        f"longest time without a frame {pace['longest']} ms at {pace['at']} ms"
+    )
 
 
 def native_state(root):

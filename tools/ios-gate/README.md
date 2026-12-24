@@ -22,7 +22,7 @@ new one, which prepares itself for minutes, 500.
 | Suite | What it does |
 | --- | --- |
 | `probe` | Reports versions and what is missing. Installs nothing. |
-| `functional` | `checks.py`: first paint, shelf return and position, tap window, cold resume, safe areas, keyboard, status bar, playback sheet, background audio, offline reading and offline narration; on iPhone and iPad. The old bundle runs four of them, as a control or for comparison, and only informs. |
+| `functional` | `checks.py`: first paint, cold starts, shelf return and position, tap window, cold resume, safe areas, keyboard, status bar, playback sheet, background audio, offline reading and offline narration; on iPhone and iPad. The old bundle runs five of them, as a control or for comparison, and only informs. |
 | `update` | Old app, interrupted download, new bundle, rollback, update again, cold start; content, settings, position and playback must survive. |
 | `perf` | `perf.py`: frame gaps of 15 interactions, old and new in alternating order, idle and while content synchronizes. |
 
@@ -95,6 +95,17 @@ which touches the page received.
   held back by the native shell on purpose and only reported.
 - `first_paint` judges what a person sees. Until React's first commit that is the
   static splash; the page under it has no theme yet.
+- `cold_start` starts old and new six times each, in turn, and compares the medians
+  of the time to the shelf. It only informs: a new median more than 300 ms over the
+  old one is reported as `EXCEEDED`, but nothing fails until that limit is agreed.
+  A single start 1 second over the old median is named with its longest step. The
+  steps come from the `lv-boot` marks, which the old bundle does not have. A long
+  time without a frame means a busy page or a slow Mac; a page that only waits for
+  an answer keeps drawing.
+- `keyboard` taps the search field ten times and fails if it loses the focus once.
+  `<device>-keyboard-<bundle>.json` holds the touches, focus changes, calls of
+  `blur()`, sizes and page changes of each tap, and the remark says what took the
+  focus. Sizes are layout height/visual height/offset/scroll position.
 - `cold_resume` delays the server's reading positions by 1.5 seconds. Without
   the delay the old bundle passes, too: on loopback the server's rows arrive
   before the reader restores the position.

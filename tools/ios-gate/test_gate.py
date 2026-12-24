@@ -484,7 +484,8 @@ class FirstPaint(unittest.TestCase):
         base = {"shelf": False, "background": dark, "size": "16px"}
 
         def js(body):
-            return ([dict(base, t=n, **f) for n, f in enumerate(frames)]
+            found = [dict(base, t=n, **f) for n, f in enumerate(frames)]
+            return ({"frames": found, "stages": [], "pace": {"longest": 9, "at": 1}}
                     if "boot" in body else "16px" if "fontSize" in body else dark)  # fmt: skip
 
         page = mock.Mock(js=js, side="new")
@@ -501,6 +502,98 @@ class FirstPaint(unittest.TestCase):
             self.check(splash, dict(app, background="rgba(0, 0, 0, 0)"), app)
         with self.assertRaisesRegex(AssertionError, "neither the splash"):
             self.check(splash, {"splash": False, "app": False}, app)
+
+
+def cold(shelf, stages=(), counted=True):
+    frame = {"splash": False, "shelf": False}
+    return {
+        "frames": [dict(frame, t=30, app=False), dict(frame, t=shelf - 80, app=True),
+                   dict(frame, t=shelf, app=True, shelf=True)],
+        "stages": list(stages), "pace": {"frames": 9, "longest": 40, "at": 60},
+        "page": 10, "entry": 50, "counted": counted,
+    }  # fmt: skip
+
+
+class ColdStart(unittest.TestCase):
+    def test_a_slow_start_names_its_stage(self):
+        marks = [["start", 100], ["remote", 2110], ["replica", 2200], ["render", 2210]]
+        said = start.slowest(cold(2400, marks))
+        self.assertIn("longest step 2010 ms until mark remote", said)
+        self.assertIn("without a frame 40 ms at 60 ms", said)
+        self.assertIn("until the reader's first frame", start.slowest(cold(500)))
+
+    def test_the_medians_are_compared_and_a_single_slow_start_is_named(self):
+        old = [cold(t) for t in (480, 500, 520)]
+        kept = checks.cold_story({"old": old, "new": [cold(700), cold(4551), cold(690)]})
+        self.assertIn("proposed limit 800 ms kept", kept)
+        self.assertIn("new 4551 ms: longest step", kept)
+        # The first start after a change of version does not count.
+        first = [cold(9000, counted=False)]
+        slow = checks.cold_story({"old": old, "new": first + [cold(900) for _ in range(3)]})
+        self.assertIn("900 ms new, 500 ms old (medians); proposed limit 800 ms EXCEEDED", slow)
+
+    def test_both_versions_run_in_turn_and_the_new_one_stays(self):
+        page = mock.Mock(js=lambda _: cold(500))
+        with mock.patch.object(checks.time, "sleep"):
+            checks.cold_start(page, None)
+        sides = [call[0][0] for call in page.swap.call_args_list]
+        self.assertEqual(sides, ["old", "new", "new", "old", "new"])
+        self.assertEqual(page.launch.call_count, 4 * (checks.STARTS + 1) + 1)
+
+
+class Focus(unittest.TestCase):
+    """What took the focus from the search field."""
+
+    TAP = [[1000, "touchstart", "input", "874/874/0/0"], [1050, "focusin", "input", "874/874/0/0"]]
+
+    def test_the_events_name_what_took_it(self):
+        out = [1500, "focusout", "input", "546/546/0/0"]
+        for later, said in (
+            ([], None),
+            ([out], "WebKit or iOS took the focus after 450 ms at 874/874/0/0 > 546/546/0/0"),
+            ([[1400, "sizes", "874/546/0/0"], [1499, "blur()", "input; apply"], out],
+             "the reader called blur() after 450 ms at 874/874/0/0 > 874/546/0/0 > 546/546/0/0"),
+            ([out, [1501, "removed", "the search field"]], "removed from the page"),
+            ([[1400, "touchstart", "button", ""], out], "another touch"),
+        ):  # fmt: skip
+            story = checks.focus_story(self.TAP + later)
+            self.assertTrue(story is None if said is None else story.startswith(said), story)
+        self.assertEqual(checks.focus_story([]), "the tap never arrived")
+        self.assertEqual(checks.focus_story(self.TAP[:1]), "never focused")
+
+    def search(self, lose=(), shown=True):
+        """Tap the search with a page that loses the focus in some rounds."""
+        turn = [-1]
+        view = {"height": 546, "top": 0, "inner": 546, "scroll": 0}
+        gone = [[1100, "blur()", "input", ""], [1101, "focusout", "input", "546/546/0/0"]]
+
+        def js(body):
+            if "events = []" in body:
+                turn[0] += 1
+            lost = turn[0] in lose
+            if body == checks.KEYBOARD:
+                return dict(view, field=None if lost else [470, 510])
+            if body == "return __gateFocus.events":
+                return self.TAP + gone if lost else self.TAP
+            return "memory" if "value" in body else 874
+
+        def wait(condition, *_):
+            if "<" in condition and not shown:
+                raise checks.Missing(condition)
+
+        page = mock.Mock(js=js, wait=wait, side="new")
+        with mock.patch.object(checks.time, "sleep"):
+            return checks.keyboard(page, None)
+
+    def test_every_loss_counts(self):
+        self.assertIn("kept the focus after 10 of 10 taps", self.search())
+        with self.assertRaisesRegex(AssertionError, "after 2 of 10 taps: the reader called blur"):
+            self.search(lose=(3, 7))
+        # Lost before the gate saw a keyboard: still a loss, not a missing keyboard.
+        with self.assertRaisesRegex(AssertionError, "10 of 10"):
+            self.search(lose=range(10), shown=False)
+        with self.assertRaises(checks.Unclear):
+            self.search(shown=False)
 
 
 class Silence(Fixture):

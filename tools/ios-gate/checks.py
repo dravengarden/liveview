@@ -5,6 +5,7 @@ AssertionError when the reader is wrong, or raises Unclear when the Simulator
 cannot decide.
 """
 import json
+import statistics
 import time
 
 import library
@@ -25,6 +26,10 @@ TAPS = 7  # per delay
 LATENCY = -410  # ms from the time between two strokes to that between their touches
 EXPECTED = 200  # ms after the swipe a tap has to work if the page never says ready
 TOLERANCE = 40  # ms between the wanted and the measured delay of a tap
+STARTS = 3  # cold starts that count, of each version in each of its two turns
+START_SLOWER = 300  # ms the median start may take longer than the old one; a proposal
+SLOW_START = 1000  # ms over the old median from which a single start is named
+KEYBOARDS = 10  # taps on the search field
 CROSSING = 30  # ms for `ready` to get from the page to the shell
 
 
@@ -68,7 +73,7 @@ def first_paint(page, _):
     try:
         page.launch()
         time.sleep(1.5)
-        recorded = page.js("return __gate.boot")
+        record = page.js(start.BOOT)
         now = page.js("return getComputedStyle(document.body).backgroundColor")
     finally:
         page.shelf()
@@ -78,7 +83,8 @@ def first_paint(page, _):
         time.sleep(0.6)
         page.dismiss()
     expect(now == settled, f"background {settled} became {now} after a cold start")
-    page.save(f"first-paint-{page.side}", recorded)
+    page.save(f"first-paint-{page.side}", record)
+    recorded = record["frames"]
     frames = [f for f in recorded if f["app"]]
     expect(frames, "no frame of the app was recorded")
     seen = [i for i, f in enumerate(recorded) if f["splash"]]
@@ -86,8 +92,52 @@ def first_paint(page, _):
     expect(not bare, f"a frame had neither the splash nor the reader: {bare[:1]}")
     wrong = [f for f in frames if f["background"] != settled or f["size"] != size]
     expect(not wrong, f"an early frame had {wrong[0] if wrong else ''}, not {settled} {size}")
-    shelf = next((f["t"] for f in frames if f["shelf"]), None)
-    return f"shelf {shelf} ms after navigation, dark from the first app frame"
+    return (
+        f"shelf {start.shelf_at(record)} ms after navigation, dark from the first app "
+        f"frame; {start.slowest(record)}"
+    )
+
+
+def cold_start(page, _):
+    """Time to the shelf, old and new in turn. It informs; no limit is agreed yet."""
+    page.shelf()
+    seen = {"old": [], "new": []}
+    try:
+        for side in ("old", "new", "new", "old"):
+            page.swap(side)
+            for turn in range(STARTS + 1):
+                page.launch()
+                page.wait("__gate.boot.some((f) => f.app && f.shelf)", 15, "the shelf")
+                time.sleep(0.5)
+                # The first start after a change of version loads its files anew.
+                record = dict(page.js(start.BOOT), counted=turn > 0)
+                seen[side].append(record)
+    finally:
+        page.save("cold-start", seen)
+        page.swap("new")
+        page.launch()
+    return cold_story(seen)
+
+
+def cold_story(seen):
+    times = {
+        side: sorted(start.shelf_at(r) for r in records if r["counted"])
+        for side, records in seen.items()
+    }
+    old, new = (statistics.median(times[side]) for side in ("old", "new"))
+    limit = old + START_SLOWER
+    said = [
+        f"shelf after {new:.0f} ms new, {old:.0f} ms old (medians)",
+        f"proposed limit {limit:.0f} ms {'EXCEEDED' if new > limit else 'kept'}",
+        f"new {times['new']}", f"old {times['old']}",
+    ]  # fmt: skip
+    slow = [
+        f"{side} {start.shelf_at(r)} ms: {start.slowest(r)}"
+        for side, records in seen.items()
+        for r in records
+        if start.shelf_at(r) > old + SLOW_START
+    ]
+    return "; ".join(said + slow)
 
 
 HOVERED = "return document.querySelector('[data-lv-book]:hover')?.dataset.lvBook ?? null"
@@ -374,20 +424,112 @@ return { height: view.height, top: view.offsetTop, inner: innerHeight, scroll: s
   field: field?.tagName === 'INPUT' ? [r.top, r.bottom] : null };"""
 
 
+# Everything that can take the focus: a finger, a change of the page or of its
+# size, the reader's own blur(), or WebKit without any of them.
+FOCUS = """
+if (globalThis.__gateFocus) return true;
+const watch = globalThis.__gateFocus = { events: [], field: null };
+const sizes = () => {
+  const view = visualViewport;
+  return [innerHeight, view.height, view.offsetTop, scrollY].map(Math.round).join('/');
+};
+const name = (node) => node instanceof Element
+  ? `${node.tagName.toLowerCase()} ${node.getAttribute('aria-label') || ''}`.trim() : 'page';
+const note = (...entry) => {
+  if (watch.events.length < 400) watch.events.push([Date.now(), ...entry]);
+};
+for (const kind of ['touchstart', 'touchend', 'touchcancel', 'pointerdown', 'click',
+  'focusin', 'focusout', 'hashchange', 'visibilitychange'])
+  addEventListener(kind, (event) => note(kind, name(event.target), sizes()),
+    { capture: true, passive: true });
+for (const kind of ['resize', 'scroll'])
+  visualViewport.addEventListener(kind, () => note(`visual ${kind}`, sizes()));
+addEventListener('resize', () => note('layout resize', sizes()));
+let before = sizes();
+const frame = () => {
+  const now = sizes();
+  if (now !== before) note('sizes', now);
+  before = now;
+  requestAnimationFrame(frame);
+};
+requestAnimationFrame(frame);
+watch.blur = HTMLElement.prototype.blur;
+HTMLElement.prototype.blur = function () {
+  note('blur()', `${name(this)} at ${sizes()}; ${(new Error().stack || '').split('\\n').slice(1, 4)
+    .map((line) => line.replace(/\\S*\\//g, '').slice(0, 60)).join(' < ')}`);
+  return watch.blur.call(this);
+};
+new MutationObserver((records) => {
+  if (watch.field && !watch.field.isConnected) {
+    note('removed', 'the search field');
+    watch.field = null;
+  }
+  note('changed', `${records.length} records, ${name(records[0].target)}`);
+}).observe(document, { subtree: true, childList: true });
+return true;
+"""
+
+
+def focus_story(events):
+    """What took the focus away, from what the page recorded after a tap."""
+    kinds = [kind for _, kind, *_ in events]
+    if "focusin" not in kinds:
+        return "never focused" if "touchstart" in kinds else "the tap never arrived"
+    first = kinds.index("focusin")
+    if "focusout" not in kinds[first:]:
+        return "removed from the page" if "removed" in kinds[first:] else None
+    lost = kinds.index("focusout", first)
+    # Layout height/visual height/its offset/scroll position, as they changed.
+    sizes = [e[-1] for e in events[: lost + 1]
+             if e[1] in ("focusin", "sizes", "visual resize", "layout resize", "focusout")]  # fmt: skip
+    changes = [now for now, was in zip(sizes, [None, *sizes]) if now != was][-4:]
+    after = f"after {events[lost][0] - events[first][0]} ms at {' > '.join(changes)}"
+    # blur() runs its event handlers before it returns, so it is the last before it.
+    if "blur()" in kinds[first:lost]:
+        return f"the reader called blur() {after}"
+    if "removed" in kinds[first : lost + 2]:
+        return f"removed from the page {after}"
+    touched = [k for k in kinds[first:lost] if k in ("touchstart", "pointerdown")]
+    return f"{'another touch' if touched else 'WebKit or iOS took the focus'} {after}"
+
+
 def keyboard(page, _):
+    """The search opens the keyboard, keeps the focus and stays visible, every time."""
     page.shelf()
+    page.js(FOCUS)
     # Not innerHeight at that time: in WKWebView it shrinks with the keyboard.
     full = page.js("return visualViewport.height")
-    page.tap("label:Search all content")
-    try:
-        page.wait(f"visualViewport.height < {full - 150}", 8)
-    except Missing:
-        seen = page.js(KEYBOARD)
-        raise Unclear(f"no software keyboard: {full} px before, now {seen}") from None
-    time.sleep(0.8)
-    view = page.js(KEYBOARD)
-    page.save("keyboard", {"full": full, **view})
-    expect(view["field"], "the search field lost the focus")
+    rounds = []
+    for turn in range(KEYBOARDS):
+        if turn:
+            page.js("__gateFocus.blur.call(document.activeElement)")
+            page.wait(f"visualViewport.height > {full - 20}", 6, "the page stays short")
+            time.sleep(0.3)
+        page.js(
+            "__gateFocus.events = [];"
+            "__gateFocus.field = document.querySelector('input[aria-label=\"Search all content\"]')"
+        )
+        page.tap("label:Search all content")
+        try:
+            page.wait(f"visualViewport.height < {full - 150}", 8)
+            shown = True
+        except Missing:
+            shown = False
+        time.sleep(0.8)
+        view, events = page.js(KEYBOARD), page.js("return __gateFocus.events")
+        story = focus_story(events)
+        if not view["field"]:
+            story = story or "the focus is gone without an event"
+        rounds.append({"shown": shown, "view": view, "lost": story, "events": events})
+        page.save(f"keyboard-{page.side}", {"full": full, "rounds": rounds})
+        if not shown and not story:
+            raise Unclear(f"no software keyboard: {full} px before, now {view}")
+    lost = [now["lost"] for now in rounds if now["lost"]]
+    expect(
+        not lost,
+        f"the search did not open or closed again after {len(lost)} of {len(rounds)} taps: "
+        + "; ".join(sorted(set(lost))),
+    )
     top, bottom = view["field"]
     expect(
         top >= view["top"] - 1 and bottom <= view["top"] + view["height"] + 1,
@@ -401,6 +543,7 @@ def keyboard(page, _):
     page.wait(f"visualViewport.height > {full - 20}", 6, "the page stays short")
     page.launch()
     return (
+        f"kept the focus after {len(rounds)} of {len(rounds)} taps; "
         f"the keyboard takes {full - view['height']:.0f} of {full:.0f} px, "
         f"the field ends {view['top'] + view['height'] - bottom:.0f} px above it"
     )
@@ -523,6 +666,7 @@ def offline_audio(page, backend):
 
 ALL = (
     first_paint,
+    cold_start,
     shelf_return,
     tap_window,
     shelf_position,

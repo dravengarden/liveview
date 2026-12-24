@@ -1,7 +1,12 @@
 // Runs before the reader in a measured bundle. It keeps the first frames of a
 // launch and, between start() and stop(), the time between animation frames.
 (() => {
-  const gate = { boot: [], begun: performance.now() };
+  const gate = {
+    boot: [],
+    begun: performance.now(),
+    // A start that waits still gets frames; a busy page or a stalled Mac does not.
+    pace: { frames: 0, longest: 0, at: 0 },
+  };
   const state = () => {
     const root = document.documentElement;
     const reader = document.querySelector("[data-lv-scroller=reader]");
@@ -26,7 +31,15 @@
     };
   };
   let last = "";
+  let drawn = performance.now();
   const boot = () => {
+    const tick = performance.now();
+    gate.pace.frames++;
+    if (tick - drawn > gate.pace.longest) {
+      gate.pace.longest = Math.round(tick - drawn);
+      gate.pace.at = Math.round(drawn);
+    }
+    drawn = tick;
     const now = state();
     const { t, ...rest } = now;
     const key = JSON.stringify(rest);

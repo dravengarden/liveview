@@ -42,7 +42,7 @@ FIRST_SESSION = 460  # the same for a new one, which prepares itself for minutes
 CHECK = 75  # least time worth starting one function check for
 LONG_CHECKS = {
     "tap_window": 230, "offline": 200, "offline_audio": 200, "cold_resume": 110,
-    "background_audio": 90,
+    "background_audio": 90, "cold_start": 170, "keyboard": 130,
 }  # fmt: skip
 SILENCE = 3600  # seconds to believe that this Mac cannot play sound
 UPDATE = 330
@@ -55,7 +55,7 @@ EARLIER = ("earlier", "attempt failed")  # a repeat must not push these out
 MAX_RUNS = 7
 SYNC_RATE = 300_000  # bytes per second of content during a load run
 CONTROLS = (checks.shelf_return, checks.cold_resume)  # the old bundle has these defects
-COMPARED = (checks.first_paint, checks.tap_window)  # here it only shows a difference
+COMPARED = (checks.first_paint, checks.tap_window, checks.keyboard)  # here it only shows a difference
 
 
 class Stopped(BaseException):
@@ -410,6 +410,7 @@ class Gate:
         open(used, "w").close()
         self.page = Page(self.device)
         self.page.first_book = self.first_book
+        self.page.swap = self.swap
         self.synced = False
         marker = os.path.join(states, f"installed-{kind}")
         wanted = f"{self.device.udid} {self.app_key}"
@@ -447,6 +448,13 @@ class Gate:
         running = checks.running_version(self.page)
         if running != bundle.version:
             raise RuntimeError(f"the app runs {running} instead of {bundle.version}")
+
+    def swap(self, side):
+        """Change the bundle and nothing else; the next launch runs it."""
+        bundle = self.old if side == "old" else self.new
+        self.device.terminate()
+        self.device.use_bundle(bundle, self.recorder)
+        self.backend.origin.bundle = bundle
 
     def settle(self):
         if not self.synced:
