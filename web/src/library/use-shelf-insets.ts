@@ -27,6 +27,9 @@ export function useToolbarHeight(
   }, [toolbarRef, regionRef]);
 }
 
+/** Less than any on-screen keyboard, more than a bar that comes or goes. */
+const KEYBOARD_MIN_PX = 120;
+
 // Lift the bottom toolbar above the on-screen keyboard. The toolbar is an
 // ABSOLUTE overlay pinned to the shelf bottom, so focusing the search input
 // would otherwise leave the iOS keyboard covering it (input hidden while
@@ -38,7 +41,8 @@ export function useKeyboardInset(
   regionRef: ElementRef<HTMLElement>,
   searchInputRef: ElementRef<HTMLInputElement>,
 ): void {
-  const keyboardSeenRef = useRef(false);
+  // The visible size with the keyboard open; null until it is seen open.
+  const openRef = useRef<{ width: number; height: number } | null>(null);
   useEffect(() => {
     const vv = globalThis.visualViewport;
     const regionEl = regionRef.current;
@@ -62,15 +66,26 @@ export function useKeyboardInset(
       // system sheet). The search would then stay in its focus-owned editing
       // mode — Sort/Filter hidden, a dead keyboard-dismiss button — with no
       // keyboard to type into. Leave that mode once a keyboard we saw open is
-      // gone. Height alone measures the keyboard; offsetTop also moves when
-      // WebKit pans the field into view. Where the layout viewport resizes
-      // with the keyboard this never reads as open, so it never blurs.
-      const keyboardOpen = editing && globalThis.innerHeight - vv.height > 120;
-      if (keyboardOpen) {
-        keyboardSeenRef.current = true;
-      } else if (keyboardSeenRef.current) {
-        keyboardSeenRef.current = false;
-        if (ae === searchInputRef.current) searchInputRef.current?.blur();
+      // gone, which is when the visible height has grown back. The overlap with
+      // the layout viewport only tells that it opened: WKWebView may shrink
+      // innerHeight after the visual viewport, and the overlap is then 0 with
+      // the keyboard still up. Blurring on that closed the search right after
+      // the tap that opened it. offsetTop says nothing either; it also moves
+      // when WebKit pans the field into view.
+      const { width, height } = vv;
+      const open = openRef.current;
+      if (editing && globalThis.innerHeight - height > KEYBOARD_MIN_PX) {
+        openRef.current = {
+          width,
+          height: open?.width === width ? Math.min(open.height, height) : height,
+        };
+      } else if (open) {
+        if (editing && open.width !== width) {
+          openRef.current = { width, height }; // turned with the keyboard open
+        } else if (!editing || height - open.height > KEYBOARD_MIN_PX) {
+          openRef.current = null;
+          if (ae === searchInputRef.current) searchInputRef.current?.blur();
+        }
       }
     };
     apply();

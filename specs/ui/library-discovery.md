@@ -108,6 +108,8 @@ Support change recency (creation fallback), addition, locale-aware name and last
 
 ### req-gd0014: Phone search editing
 
-Keep search in one toolbar row. While focused on a phone, expand the editing field and give it clear and keyboard-dismiss actions; restore shelf actions when it blurs. Defer discovery updates until IME composition commits.
+Keep search in one toolbar row. While focused on a phone, expand the editing field and give it clear and keyboard-dismiss actions; restore shelf actions when it blurs. End editing when an open keyboard is gone, judged by the visible height growing back: the layout viewport may follow the keyboard later, and that alone must not take the focus. Defer discovery updates until IME composition commits.
 
 - Verified-by: `test:web/src/scrollMaterials.test.ts::scrolling shelf surfaces avoid live backdrop filters`
+- Verified-by: `test:web/src/library/library.test.tsx::the search keeps its focus when the layout viewport follows the keyboard`
+- Verified-by: `test:web/src/library/library.test.tsx::the search loses its focus once a keyboard that was open is gone`

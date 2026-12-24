@@ -98,6 +98,9 @@ const catalog = (n: number, extra: object = {}) =>
   Array.from({ length: n }, (_, i) =>
     title(`t${i}`, `Title ${i}`, { author: "Author", ...extra }, ["audio"]));
 
+/** happy-dom has no visual viewport. */
+let viewport: EventTarget & { height: number; width: number; offsetTop: number };
+
 /** The shelf over replaceable data, and how many cards rendered since last asked. */
 async function mountShelf(run: (shelf: {
   readonly registry: Registry;
@@ -123,6 +126,9 @@ async function mountShelf(run: (shelf: {
 
     window.requestAnimationFrame = (run) => window.setTimeout(() => run(0), 0) as unknown as number;
     window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+
+    viewport = Object.assign(new EventTarget(), { height: 874, width: 402, offsetTop: 0 });
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: viewport });
 
     const port = shelfStores();
     const { lookups, layer } = countedEnglish();
@@ -249,6 +255,43 @@ test("opening a sheet or focusing the search renders no shelf card", () =>
     assert.equal(host.querySelector("[data-lv-search-editing]")!.getAttribute("data-lv-search-editing"), "true");
     assert.equal(cardRenders(), 0);
   }, true));
+
+/** Sizes of [layout, visual] viewport while a keyboard comes and goes. */
+async function searchThrough(
+  sizes: readonly (readonly [layout: number, visual: number, width?: number])[],
+): Promise<boolean[]> {
+  const focused: boolean[] = [];
+  await mountShelf(async ({ port, host, act }) => {
+    await act(async () => port.publish({ books: catalog(1), progress: {}, ...IDLE }));
+    const input = host.querySelector<HTMLInputElement>("[data-lv-search-input]");
+    assert.ok(input);
+    await act(async () => input.focus());
+    for (const [layout, visual, width = 402] of sizes) {
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: layout });
+      Object.assign(viewport, { height: visual, width });
+      await act(async () => void viewport.dispatchEvent(new Event("resize")));
+      focused.push(document.activeElement === input);
+    }
+  }, true);
+  return focused;
+}
+
+test("the search keeps its focus when the layout viewport follows the keyboard", async () => {
+  // WKWebView shrinks the visual viewport first and innerHeight later.
+  assert.deepEqual(await searchThrough([[874, 546], [546, 546]]), [true, true]);
+  assert.deepEqual(await searchThrough([[874, 700], [874, 546], [546, 546]]), [true, true, true]);
+  assert.deepEqual(await searchThrough([[546, 546]]), [true]);
+  // Turning the device changes the height, but the keyboard stays.
+  assert.deepEqual(
+    await searchThrough([[402, 200, 874], [200, 200, 874], [546, 546, 402]]),
+    [true, true, true],
+  );
+});
+
+test("the search loses its focus once a keyboard that was open is gone", async () => {
+  assert.deepEqual(await searchThrough([[874, 546], [874, 874]]), [true, false]);
+  assert.deepEqual(await searchThrough([[874, 546], [546, 546], [874, 874]]), [true, true, false]);
+});
 
 test("each folder keeps its own scroll position", () =>
   mountShelf(async ({ port, host, act, settle }) => {
