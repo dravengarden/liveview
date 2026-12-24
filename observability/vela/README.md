@@ -1,4 +1,4 @@
-# LiveView Clio operator guide
+# LiveView Vela operator guide
 
 ## Retiring VictoriaLogs
 
@@ -10,7 +10,7 @@ runtime default or startup connectivity probe. Check deployment configuration
 for overrides before attributing warnings to a retired endpoint.
 
 Use the existing [OTLP/HTTP JSON exporter](../../README.md#otlp-observability)
-with Clio's logs endpoint and preserve the APM token policy. The legacy sink
+with Vela's logs endpoint and preserve the APM token policy. The legacy sink
 posts enriched NDJSON and cannot be pointed at an OTLP receiver. Keeping a
 dead sink alongside OTLP still blocks client export. Keep the legacy option
 only for installations that require synchronous acknowledgement from a working
@@ -37,10 +37,10 @@ VictoriaLogs-compatible receiver.
 
 ## Offline regression check
 
-From the repository root with Bash, jq and Clio 0.3.0 on PATH, run
-`bash observability/clio/check.sh`. This optional check needs no collector,
-credentials, production data or network. It loads eight synthetic records into
-a temporary LogFs stream and removes it on exit. The fixture fixes both event
+From the repository root with Bash, jq and Vela 0.3.0 on PATH, run
+`bash observability/vela/check.sh`. This optional check needs no collector,
+credentials, production data or network. It copies eight synthetic records into
+a temporary format-2 LogFs stream and removes it on exit. The fixture fixes both event
 and receive time for deterministic recomputation. It models the stored form
 of [LiveView OTLP logs](../../src/telemetry.rs). Server static names appear
 in `msg`, client event types in `attributes.event_type`, and both scopes
@@ -57,16 +57,16 @@ epoch milliseconds a minute apart. Use the default service name or update
 all service selectors together for a custom `OTEL_SERVICE_NAME`.
 
 ```bash
-cd observability/clio
-clio capabilities --json
+cd observability/vela
+vela capabilities --json
 scan=(--dir "${STREAM:?}" --service liveview --from "${FROM:?}" --to "${TO:?}"
       --profile constrained --max-wall-ms 5000 --json)
-clio schema "${scan[@]}"
+vela schema "${scan[@]}"
 for plan in plans/*.toml; do
-  clio plan run --file "$plan" "${scan[@]}"
+  vela plan run --file "$plan" "${scan[@]}"
 done
-clio rule check --config rules/forwarding.toml --json
-clio replay --config rules/forwarding.toml --rule liveview-forwarding \
+vela rule check --config rules/forwarding.toml --json
+vela replay --config rules/forwarding.toml --rule liveview-forwarding \
   --dir "$STREAM" --since "$FROM" --until "$TO" --mode recompute --json
 ```
 
