@@ -588,12 +588,12 @@ class Focus(unittest.TestCase):
             return checks.keyboard(page, None)
 
     def test_every_loss_counts(self):
-        self.assertIn("kept the focus after 10 of 10 taps", self.search())
-        with self.assertRaisesRegex(AssertionError, "after 2 of 10 taps: the reader called blur"):
+        self.assertIn("kept the focus after 20 of 20 taps", self.search())
+        with self.assertRaisesRegex(AssertionError, "after 2 of 20 taps: the reader called blur.*1.0 s after"):
             self.search(lose=(3, 7))
         # Lost before the gate saw a keyboard: still a loss, not a missing keyboard.
-        with self.assertRaisesRegex(AssertionError, "10 of 10"):
-            self.search(lose=range(10), shown=False)
+        with self.assertRaisesRegex(AssertionError, "20 of 20"):
+            self.search(lose=range(20), shown=False)
         with self.assertRaises(checks.Unclear):
             self.search(shown=False)
 

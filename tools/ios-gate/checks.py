@@ -32,7 +32,8 @@ STARTS = 3  # cold starts that count, of each version in each of its two turns
 START_SLOWER = 300  # ms the median start may take longer than the old one; a proposal
 SLOW_START = 1000  # ms over the old median from which a single start is named
 AUDIO_QUIET = 5  # seconds without a new narration file before nothing is on its way
-KEYBOARDS = 10  # taps on the search field
+KEYBOARDS = 20  # taps on the search field
+PAUSES = (0.3, 1.0)  # seconds, in turn, from the closed keyboard to the next tap
 CROSSING = 30  # ms for `ready` to get from the page to the shell
 
 
@@ -504,15 +505,16 @@ def keyboard(page, _):
     full = page.js("return visualViewport.height")
     rounds = []
     for turn in range(KEYBOARDS):
+        pause = PAUSES[turn % len(PAUSES)]
         if turn:
             page.js("__gateFocus.blur.call(document.activeElement)")
             page.wait(f"visualViewport.height > {full - 20}", 6, "the page stays short")
-            time.sleep(0.3)
+            time.sleep(pause)
         page.js(
             "__gateFocus.events = [];"
             "__gateFocus.field = document.querySelector('input[aria-label=\"Search all content\"]')"
         )
-        page.tap("label:Search all content")
+        tapped = page.tap("label:Search all content")
         try:
             page.wait(f"visualViewport.height < {full - 150}", 8)
             shown = True
@@ -523,7 +525,12 @@ def keyboard(page, _):
         story = focus_story(events)
         if not view["field"]:
             story = story or "the focus is gone without an event"
-        rounds.append({"shown": shown, "view": view, "lost": story, "events": events})
+        if story and turn:
+            story = f"{story} ({pause} s after the keyboard had closed)"
+        rounds.append(
+            {"shown": shown, "view": view, "lost": story, "events": events,
+             "pause": pause if turn else None, "tapped": tapped}
+        )  # fmt: skip
         page.save(f"keyboard-{page.side}", {"full": full, "rounds": rounds})
         if not shown and not story:
             raise Unclear(f"no software keyboard: {full} px before, now {view}")

@@ -114,8 +114,8 @@ class Page:
         while time.monotonic() < deadline:
             box = self.box(query)
             if box:
-                self.tap_at(box["x"] + box["w"] / 2, box["y"] + box["h"] / 2)
-                return box
+                sent = self.tap_at(box["x"] + box["w"] / 2, box["y"] + box["h"] / 2)
+                return dict(box, sent=sent)
             time.sleep(0.15)
         raise Missing(query)
 
@@ -178,9 +178,20 @@ class Page:
     def open(self, path, rendition="text"):
         extra = "&lang=en&rendition=audio" if rendition == "audio" else ""
         target = json.dumps("#" + path.replace("/", "%2F") + extra)
-        self.js(f"location.hash = {target}")
+        # The chapter that is left stays on screen until the new one is loaded.
+        self.js(
+            f"const target = {json.dumps('#' + path)};"
+            f"const reader = document.querySelector('{READER}');"
+            "const here = decodeURIComponent(location.hash).startsWith(target);"
+            "globalThis.__gateLeft = !here && reader?.getBoundingClientRect().width"
+            " ? reader.querySelector('.markdown-body')?.firstElementChild : null;"
+            f"location.hash = {target}"
+        )
         self.wait(
-            f"(document.querySelector('{READER}')?.textContent || '').length > 400",
+            f"(() => {{ const reader = document.querySelector('{READER}');"
+            "const first = reader?.querySelector('.markdown-body')?.firstElementChild;"
+            "return !!first && first !== globalThis.__gateLeft"
+            " && reader.textContent.length > 400; })()",
             20, f"chapter {path}",
         )  # fmt: skip
         time.sleep(1.2)
