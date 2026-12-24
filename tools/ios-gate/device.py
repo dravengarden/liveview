@@ -46,6 +46,10 @@ class Blocked(RuntimeError):
         self.host = host
 
 
+class NotUp(RuntimeError):
+    """The app was launched, but its debug bridge never opened. The Mac is not blamed."""
+
+
 def simctl(*arguments, seconds=120, check=True):
     result = subprocess.run(
         ["xcrun", "simctl", *map(str, arguments)],
@@ -130,7 +134,9 @@ class Device:
         self.left = left
         self.runner = None
         self.udid = None
-        self.pid = None
+        self.pid = None  # of the app, once this call has launched it
+        self.launched = None  # when and how, for `absence`
+        self.absences = 0
         self.hangs = 0
         self.web_start = None  # hang.web_start, if a report saw it
         self.host = None  # what is wrong with the Mac, once a report found it
@@ -226,6 +232,7 @@ class Device:
         simctl("install", self.udid, app)
 
     def launch(self):
+        self.launched = {"at": time.time(), "said": "", "refused": []}
         for attempt in range(5):
             try:
                 answer = simctl(
@@ -233,10 +240,14 @@ class Device:
                     seconds=self.within(60, "launch the app"),
                 )  # fmt: skip
                 self.pid = answer.rsplit(" ", 1)[-1]  # "bundle: pid"
+                self.launched["said"] = answer
                 return
-            except (RuntimeError, subprocess.TimeoutExpired):
+            except (RuntimeError, subprocess.TimeoutExpired) as problem:
+                self.launched["refused"].append(str(problem)[:300])
                 if attempt == 4:
-                    raise
+                    raise NotUp(
+                        f"the app could not be launched: {problem}; {self.absence()}"
+                    ) from None
                 time.sleep(1.5)
 
     def resume(self):
@@ -273,6 +284,9 @@ class Device:
 
     def request(self, path, body, seconds):
         """Ask the app's debug bridge, waiting while the app starts."""
+        if self.launched is None:
+            # Waiting would only look like an app that does not come up.
+            raise RuntimeError(f"the gate asked {path} before it had started the app")
         data = body.encode()
         payload = (
             f"POST {path} HTTP/1.1\r\nHost: localhost\r\n"
@@ -293,7 +307,7 @@ class Device:
             except (ConnectionError, IndexError):
                 pass
             if time.monotonic() > deadline:
-                raise RuntimeError("the app's debug bridge does not answer")
+                raise NotUp(f"the app's debug bridge never answered; {self.absence()}")
             time.sleep(0.15)
 
     def glance(self, path):
@@ -331,6 +345,33 @@ class Device:
         except Exception as problem:  # evidence is never worth the result
             found = f"no evidence: {problem}"
         return f"{found} ({base}-*.log)"
+
+    def absence(self):
+        """Say why nothing answers after a launch; the details go to not-up-*.log."""
+        self.absences += 1
+        if self.absences > MAX_HANGS:
+            return "see the earlier not-up-*.log"
+        base = f"not-up-{self.kind}-{self.absences}"
+        try:
+            found = hang.absent(
+                os.path.join(self.log_dir, base), self.udid, self.pid, self.launched,
+                BRIDGE_PORT, self.left,
+            )  # fmt: skip
+        except Exception as problem:  # evidence is never worth the result
+            found = f"no evidence: {problem}"
+        return f"{found} ({base}-*.log)"
+
+    def stuck_in_audio(self):
+        """(whether the main thread hangs in the audio libraries, what was seen)."""
+        text = hang.app_sample(self.pid)
+        if "Call graph" not in text:
+            return False, self.absence()
+        with open(os.path.join(self.log_dir, "first-playback-app-sample.log"), "w",
+                  encoding="utf-8") as out:  # fmt: skip
+            out.write(text[: hang.HEAD])
+        return hang.in_audio(text), "main thread in " + " < ".join(
+            reversed(hang.main_thread(text))
+        )
 
     def js(self, body, timeout=30):
         deadline = time.monotonic() + 20

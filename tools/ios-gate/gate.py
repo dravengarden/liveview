@@ -297,6 +297,7 @@ class Gate:
         self.seen = []  # the Mac at the start and at every failure
         self.reserve = 0  # seconds the work after opening a device needs
         self.sound_tried = False  # whether this call has played once already
+        self.pressed_play = False  # whether that came as far as asking the app to play
         self.prompts = []  # the microphone prompts this call found
         with open(os.path.join(HERE, "recorder.js"), encoding="utf-8") as source:
             self.recorder = source.read()
@@ -391,7 +392,7 @@ class Gate:
         # A prompt left by an earlier call blocks the app before it can answer or play.
         self.refuse(may)
         try:
-            self.settle()
+            self.come_up()
             self.report.step("play once before the checks")
             played = self.play_once(may)
         except (Missing, RuntimeError, OSError, ValueError, KeyError, TypeError) as problem:
@@ -405,20 +406,52 @@ class Gate:
             self.report.step(f"sound: {asked} playback moves and the page answers", done=True)
             self.page.stop_playback()
             return
-        blocked = not (self.device.answers("/audio") and self.device.answers("/eval"))
-        reason = hang.nobody_answers()
-        if not reason and blocked and os.path.exists(self.refusal()):
-            reason = hang.STILL_BLOCKED
+        # The Mac is at fault only with proof: an open question, or an app that was asked
+        # to play and hangs in the audio libraries although the question was refused.
+        blocked = self.pressed_play and not (
+            self.device.answers("/audio") and self.device.answers("/eval")
+        )
+        reason, seen = hang.nobody_answers(), "the first playback did not move"
+        if blocked and not reason:
+            in_audio, where = self.device.stuck_in_audio()
+            seen = f"the app does not answer since it was asked to play ({where})"
+            self.report.say(seen)
+            if in_audio and os.path.exists(self.refusal()):
+                reason = hang.STILL_BLOCKED
         if reason:
             self.fell_silent(reason)
             self.report.step(f"sound: playback checks are skipped: {reason}", done=True)
         else:
             self.try_sound_again()
+            if not self.pressed_play:
+                seen = "the app was never asked to play"
             self.report.step(
-                "sound: the first playback did not move, and nothing shows that the Mac "
-                "is why, so the playback checks decide", done=True,
+                f"sound: {seen}, and nothing shows that the Mac is why, so the playback "
+                "checks decide", done=True,
             )  # fmt: skip
         self.relaunch()
+
+    def come_up(self):
+        """Start the app, if this call has not, and wait until its library is there.
+
+        An app that was installed by an earlier call has not run yet. One that does not
+        come up is started once more, and the notes keep what was found the first time.
+        """
+        for attempt in (1, 2):
+            try:
+                if attempt == 2 or not self.device.pid:
+                    self.report.step("start the app")
+                    self.page.launch()
+                self.settle()
+                return
+            except devices.NotUp as problem:
+                self.report.shot(self.device, f"not-up-{attempt}")
+                if attempt == 2 or self.clock.left() - self.reserve < SOUND_TRY:
+                    raise
+                self.report.say(f"the app did not come up: {problem}")
+                self.report.note(
+                    f"THE APP DID NOT COME UP and was started once more: {problem}"
+                )
 
     def refusal(self):
         """The file that says that the gate refused the microphone on this Mac."""
@@ -448,6 +481,7 @@ class Gate:
             self.page.launch()
             self.page.open(checks.SPOKEN, "audio")
             self.page.press_play()
+            self.pressed_play = True
             if self.moves(may):
                 return True
             # Only an answer changes anything, so only then is a second start worth it.
@@ -704,7 +738,7 @@ class Gate:
                 self.relaunch()
                 return "skipped"
             verdict, remark = "failed", str(problem)
-        except (AssertionError, Missing) as problem:
+        except (AssertionError, Missing, devices.NotUp) as problem:
             verdict, remark = "failed", str(problem)
         except (RuntimeError, OSError, ValueError, KeyError, TypeError) as problem:
             verdict, remark = "failed", f"harness: {problem}"

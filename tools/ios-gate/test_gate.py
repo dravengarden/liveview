@@ -330,6 +330,7 @@ class Hang(Fixture):
     def test_a_silent_app_is_a_finding_and_not_a_harness_error(self):
         os.makedirs(self.out)
         phone = device.Device("iphone", self.cache, Children(), self.out)
+        phone.launched = {"at": 0, "said": "app: 7", "refused": []}
         with mock.patch.object(device, "ask", side_effect=device.socket.timeout), \
                 mock.patch.object(hang, "report", return_value=("main thread in x", None, None)):  # fmt: skip
             with self.assertRaisesRegex(device.Blocked, "/audio for 15 s; main thread in x"):
@@ -337,10 +338,69 @@ class Hang(Fixture):
 
     def test_waits_end_with_the_budget(self):
         phone = device.Device("iphone", self.cache, Children(), self.out, lambda: 2.0)
+        phone.launched = {"at": 0, "said": "app: 7", "refused": []}
         with mock.patch.object(device, "ask", side_effect=device.socket.timeout):
             for wait in (phone.audio, lambda: phone.touch("h"), phone.boot):
                 with mock.patch.object(device, "simctl"), self.assertRaises(OutOfBudget):
                     wait()
+
+    def test_the_main_thread_in_the_audio_libraries_is_recognised(self):
+        self.assertTrue(hang.in_audio(SAMPLE))
+        self.assertTrue(hang.in_audio(SAMPLE.replace("AudioSession)", "MediaToolbox)")))
+        self.assertFalse(hang.in_audio(SAMPLE.replace("AudioSession)", "WebKit)")))
+        self.assertFalse(hang.in_audio("[timed out]"))
+
+    def test_a_question_before_the_first_start_is_the_gates_own_mistake(self):
+        phone = device.Device("iphone", self.cache, Children(), self.out)
+        with mock.patch.object(device, "ask") as asked:
+            with self.assertRaisesRegex(RuntimeError, "before it had started the app"):
+                phone.js("return 1")
+        asked.assert_not_called()
+
+    def absent(self, listing, listens="", crash=None):
+        os.makedirs(self.out, exist_ok=True)
+        reports = os.path.join(self.cache, "reports")
+        os.makedirs(reports, exist_ok=True)
+        launched = time.time() - 40
+        for name, age in (("LiveView-old.ips", 3600), ("LiveView-new.ips", 10)):
+            if crash:
+                path = os.path.join(reports, name)
+                with open(path, "w", encoding="utf-8") as out:
+                    out.write(crash)
+                os.utime(path, (time.time() - age,) * 2)
+
+        def output(command, _):
+            return {"ps": listing, "lsof": listens}.get(os.path.basename(command[0]), "")
+
+        phone = device.Device("iphone", self.cache, Children(), self.out)
+        phone.udid = "u"
+        clock = iter(range(0, 10**6, 25))
+        with mock.patch.object(hang, "output", output), mock.patch.object(hang, "CRASHES", reports), \
+                mock.patch.object(hang, "sampled", return_value=SAMPLE), \
+                mock.patch.object(device, "simctl", return_value="app: 7"), \
+                mock.patch.object(device, "ask", side_effect=ConnectionRefusedError), \
+                mock.patch.object(device, "time", mock.Mock(
+                    monotonic=lambda: next(clock), sleep=lambda _: None, time=lambda: launched)):  # fmt: skip
+            phone.launch()
+            with self.assertRaises(device.NotUp) as raised:
+                phone.js("return 1")
+        return str(raised.exception)
+
+    def test_an_app_that_never_opens_its_port_leaves_evidence(self):
+        self.assertIn("process 7 is gone; port 4170 is not open; no crash report",
+                      self.absent("8 lume S 00:38 /other"))  # fmt: skip
+        crash = '{"name":"LiveView"}\n{"exception" : {"type":"EXC_CRASH","signal":"SIGABRT"}}'
+        said = self.absent("8 lume S 00:38 /other", crash=crash)
+        self.assertIn("launched 40 s ago (app: 7); process 7 is gone; port 4170 is not open", said)
+        self.assertIn("CRASHED: LiveView-new.ips EXC_CRASH SIGABRT", said)
+        for name in ("launch", "crash", "app-log"):
+            self.assertTrue(os.path.exists(os.path.join(self.out, f"not-up-iphone-1-{name}.log")))
+
+    def test_an_app_that_lives_without_an_answer_is_sampled(self):
+        said = self.absent("7 lume Ss 00:38 /x/LiveView",
+                           "LiveView 7 lume 8u IPv6 0x1 0t0 TCP *:4170 (LISTEN)")  # fmt: skip
+        self.assertIn("process 7 is alive (Ss); port 4170 is open in LiveView 7", said)
+        self.assertIn("main thread in mach_msg2_trap", said)
 
     def test_a_boot_cut_short_by_the_budget_is_not_a_failure(self):
         left = [50.0, 0.0]
@@ -872,13 +932,21 @@ class Prompt(Fixture):
 class FirstPlayback(Fixture):
     """The gate's step around the prompt: what the playback checks do afterwards."""
 
-    def play(self, moves=(), answers=(), away=None, trusted=True, page=True, host=None):
-        """`moves` is per start of the app, `answers` what prompt.answer finds."""
-        self.ran, self.launched = [], 0
+    def play(self, moves=(), answers=(), away=None, trusted=True, page=True, host=None,
+             up=None, audio=True):  # fmt: skip
+        """`moves` is per start of the app, `answers` what prompt.answer finds.
+
+        `up` tells per start whether the app comes up, if no call has started it yet;
+        `audio` whether an app that hangs does so in the audio libraries.
+        """
+        self.ran, self.launched, self.steps = [], 0, []
         answers, moves = list(answers), list(moves)
 
         def launch():
             self.launched += 1
+            self.steps.append("launch")
+            if up is not None and not up[min(self.launched, len(up)) - 1]:
+                raise device.NotUp("the bridge never answered; process 7 is gone")
 
         def audio_now():
             state["at"] += 5
@@ -895,13 +963,15 @@ class FirstPlayback(Fixture):
             gate_.device, gate_.page = mock.Mock(kind=kind), mock.Mock()
             gate_.device.audio_now = audio_now
             gate_.device.answers.return_value = page
+            gate_.device.pid = "7" if up is None else None
+            gate_.device.stuck_in_audio.return_value = audio, "main thread in x"
             gate_.page.launch = launch
             gate_.try_sound()
 
         ticks = iter(range(0, 10**6, 5))
         body = {"functional_plan": staticmethod(lambda: [("iphone", playback_sheet, "new")]),
                 "open_device": open_device, "use": lambda *_: None,
-                "settle": lambda *_: None}  # fmt: skip
+                "settle": lambda *_: self.steps.append("settle")}  # fmt: skip
         may = {"accessibility": trusted, "responsible": "/x/agent"}
         with mock.patch.object(checks, "SOUND", (playback_sheet,)), \
                 mock.patch.object(prompt, "elsewhere", return_value=away), \
@@ -952,6 +1022,36 @@ class FirstPlayback(Fixture):
         self.assertEqual((data["tests_passed"], data["tests_skipped"], self.ran), (0, 1, []))
         code, data, *_ = self.play([True])
         self.assertEqual((code, data["tests_passed"], self.ran), (0, 1, ["sheet"]))
+
+    def test_an_app_that_no_call_has_started_is_started_first(self):
+        # Installed by an earlier call: nothing answers until somebody starts it.
+        code, data, notes, _ = self.play([True], up=[True])
+        self.assertEqual(self.steps[:2], ["launch", "settle"])
+        self.assertEqual((code, data["tests_passed"], self.ran), (0, 1, ["sheet"]))
+        self.assertNotIn("DID NOT COME UP", notes)
+
+    def test_an_app_that_did_not_come_up_is_started_once_more_and_named(self):
+        code, data, notes, _ = self.play([True], up=[False, True])
+        self.assertEqual((code, data["tests_passed"], self.ran), (0, 1, ["sheet"]))
+        self.assertIn("THE APP DID NOT COME UP and was started once more", notes)
+        self.assertIn("process 7 is gone", notes)
+        self.assertIn("playback moves", notes)
+
+    def test_an_app_that_never_comes_up_is_not_blamed_on_the_microphone(self):
+        self.play([False], [None, self.REFUSED], page=False)  # leaves the refusal behind
+        self.assertTrue(os.path.exists(os.path.join(self.cache, "state", "microphone-refused")))
+        _, data, notes, _ = self.play(up=[False], page=False)
+        self.assertEqual(self.launched, 3)  # twice, and once more for the checks
+        self.assertEqual((data["tests_skipped"], self.ran), (0, ["sheet"]))
+        self.assertNotIn("although the microphone was refused", notes)
+        self.assertIn("could not be tried: the bridge never answered", notes)
+        self.assertIn("never asked to play", notes)
+
+    def test_a_hang_outside_the_audio_libraries_is_not_blamed_on_it_either(self):
+        _, data, notes, _ = self.play([False], [None, self.REFUSED], page=False, audio=False)
+        self.assertEqual((data["tests_skipped"], self.ran), (0, ["sheet"]))
+        self.assertNotIn("although the microphone was refused", notes)
+        self.assertIn("does not answer since it was asked to play (main thread in x)", notes)
 
     def test_a_question_that_stays_open_keeps_the_checks_skipped(self):
         _, data, *_ = self.play([False], page=False, host=hang.NO_ANSWER)

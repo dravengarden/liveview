@@ -12,7 +12,7 @@ import urllib.error
 
 import library
 import start
-from device import Blocked
+from device import Blocked, NotUp
 from page import PLAYBACK, READER, Missing
 
 LONG = f"{library.LONG_BOOK}/01-chapter.md"
@@ -967,7 +967,7 @@ class Update:
             try:
                 if running_version(page) == bundle.version:
                     break
-            except Blocked:
+            except (Blocked, NotUp):
                 raise
             except (RuntimeError, ValueError):
                 pass  # the page is being replaced

@@ -40,7 +40,9 @@ Next to it: `perf-table.log`, the raw `*.json`, `*.log`, and up to 16 pictures
 of what failed. `<device>-shelf-return-<bundle>.json` holds the touches, clicks
 and native-shell messages around each tap. When the app stops answering,
 `hang-<device>-<n>-*.log` holds samples of the app, of its web process and
-of WebKit's network process, which answers questions about storage, the app's log and the state of the Mac's audio service. `<device>-tap-window-*.json`
+of WebKit's network process, which answers questions about storage, the app's log and the state of the Mac's audio service.
+When a launched app never opens its bridge, `not-up-<device>-<n>-*.log` holds the
+launch, the processes, the port, the app's log, and its crash report or a sample. `<device>-tap-window-*.json`
 and `<device>-first-paint-*.json` hold what those checks recorded. When an update
 does not arrive or its reader does not start, `iphone-update.json` (or `-rollback`,
 `-second-update`) says how far it came: what the app asked of the server, the
@@ -166,7 +168,10 @@ which touches the page received.
   microphone. It never presses "Allow", answers nothing else, changes no permission
   database and asks for no access: without Accessibility access a note says so and
   the checks are skipped as above. Afterwards playback has to move while the page
-  answers, or the checks stay skipped. The notes say what was answered;
+  answers. The checks stay skipped only if the app was asked to play and a sample shows
+  it hanging in the audio libraries. An app that does not come up at all is started
+  once more, which the notes say, and never blamed on the microphone.
+  The notes say what was answered;
   `microphone-permission.log` and `screenshots/mac-prompt-*.jpg` show it. `probe`
   reports, without causing a prompt, whether all this is possible.
 - The tests of the app's Swift models run before the app is built.
