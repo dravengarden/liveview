@@ -184,14 +184,13 @@ class Page:
             f"const reader = document.querySelector('{READER}');"
             "const here = decodeURIComponent(location.hash).startsWith(target);"
             "globalThis.__gateLeft = !here && reader?.getBoundingClientRect().width"
-            " ? reader.querySelector('.markdown-body')?.firstElementChild : null;"
+            " ? reader.textContent.slice(0, 300) : null;"
             f"location.hash = {target}"
         )
         self.wait(
             f"(() => {{ const reader = document.querySelector('{READER}');"
-            "const first = reader?.querySelector('.markdown-body')?.firstElementChild;"
-            "return !!first && first !== globalThis.__gateLeft"
-            " && reader.textContent.length > 400; })()",
+            "const text = reader?.textContent || '';"
+            "return text.length > 400 && text.slice(0, 300) !== globalThis.__gateLeft; })()",
             20, f"chapter {path}",
         )  # fmt: skip
         time.sleep(1.2)
