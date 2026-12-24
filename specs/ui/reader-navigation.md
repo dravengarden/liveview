@@ -56,10 +56,14 @@ When a chapter failed because it was unavailable offline, retry the current loca
 
 On native, capture the shelf before entering the reader; on return show the snapshot first and release after two painted frames. Outside the native shell return without the frame wait.
 
+The native shell intercepts touches only from the return until the shelf reports that it has painted, or until 1.2 seconds have passed: before that the snapshot may differ from the live shelf. The fade that follows MUST NOT delay a touch, and nothing left over from an earlier return may change a later one.
+
 - Verified-by: `test:web/src/reader/shelfTransition.test.ts::entering a book captures the shelf before the route commits`
 - Verified-by: `test:web/src/reader/shelfTransition.test.ts::returning shows the snapshot first and releases it after two painted frames`
 - Verified-by: `test:web/src/reader/shelfTransition.test.ts::off the native shell the return commits without waiting for frames`
 - Verified-by: `test:web/src/reader/navigation.test.ts::the native shell learns that the shelf has painted after a return`
+
+The touch rule is verified by the Swift model test `app/src-tauri/tests/snapshot-hold.swift` and, in the real app, by `shelf_return` and `tap_window` of the [iOS Simulator gate](../../tools/ios-gate/README.md).
 
 ### req-rn0008: Source anchors
 

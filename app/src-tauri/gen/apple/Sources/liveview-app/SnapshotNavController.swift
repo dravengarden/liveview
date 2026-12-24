@@ -52,10 +52,11 @@ import WebKit
   /// While a pop is mid-flight: the list snapshot now showing live underneath, to be
   /// removed on `ready`.
   private var pendingListSnap: UIView?
-  private var pendingPop = false
-  /// Bumped per pop so a stale `readyTimeout` from an earlier pop cannot finish a
-  /// later one before its own `ready` arrives.
-  private var popGeneration = 0
+  /// The only thing that decides whether the overlay intercepts touches. Animation
+  /// completions must not: they arrive late, and may belong to an earlier pop.
+  private var hold = SnapshotHold() {
+    didSet { overlay.isUserInteractionEnabled = hold.isHeld }
+  }
 
   /// A clear, full-screen container above the webview that hosts transition layers.
   private let overlay = UIView()
@@ -135,7 +136,7 @@ import WebKit
     // snapshot now, or it would stay stranded above the live webview.
     pendingListSnap?.removeFromSuperview()
     pendingListSnap = nil
-    overlay.isUserInteractionEnabled = true
+    let held = hold.begin()
 
     // Destination shown immediately: the list snapshot from the stack, full screen,
     // BELOW the detail cover. If the stack is empty (deep-linked straight into a
@@ -149,9 +150,6 @@ import WebKit
     }
     detailCover.frame = overlay.bounds
     overlay.addSubview(detailCover)
-    pendingPop = true
-    popGeneration &+= 1
-    let generation = popGeneration
 
     // Slide the detail cover off → reveals the list snapshot beneath (or the live
     // webview if no snapshot). The live list re-renders underneath the overlay.
@@ -162,32 +160,26 @@ import WebKit
     a.startAnimation()
 
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.readyTimeout) { [weak self] in
-      guard let self, self.pendingPop, self.popGeneration == generation else { return }
-      self.finishPop()
+      guard let self, self.hold.expire(held) else { return }
+      self.fadeListSnapshot()
     }
   }
 
   /// Web finished painting the destination list — swap the held snapshot for the now
-  /// painted live webview.
+  /// painted live webview. Touches reach the webview from here on, during the fade too:
+  /// the list looks ready, and a person taps right away.
   private func handleReady() {
-    guard pendingPop else { return }
-    finishPop()
+    guard hold.release() else { return }
+    fadeListSnapshot()
   }
 
-  private func finishPop() {
-    pendingPop = false
+  private func fadeListSnapshot() {
     // Cross-fade the list snapshot out so the swap to the (identical) live webview is
     // invisible even if a pixel differs.
-    guard let snap = pendingListSnap else {
-      overlay.isUserInteractionEnabled = false
-      return
-    }
+    guard let snap = pendingListSnap else { return }
     pendingListSnap = nil
     let a = UIViewPropertyAnimator(duration: 0.12, dampingRatio: 1) { snap.alpha = 0 }
-    a.addCompletion { [weak self] _ in
-      snap.removeFromSuperview()
-      self?.overlay.isUserInteractionEnabled = false
-    }
+    a.addCompletion { _ in snap.removeFromSuperview() }
     a.startAnimation()
   }
 }
