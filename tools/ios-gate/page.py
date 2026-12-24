@@ -1,6 +1,6 @@
 """Finding, touching and reading the reader's page through a device.
 
-A device offers js(body), gesture(points), type(text), launch(), terminate(),
+A device offers js(body), gesture(*strokes), type(text), launch(), terminate(),
 home(), resume(), audio(command) and screenshot(path); see device.py.
 """
 import json
@@ -96,7 +96,9 @@ class Page:
             time.sleep(0.15)
         raise Missing(query)
 
-    def drag(self, x1, y1, x2, y2, seconds=0.25, hold=0.0):
+    @staticmethod
+    def stroke(x1, y1, x2, y2, seconds=0.25, hold=0.0):
+        """The points of one finger that moves in a straight line."""
         steps = max(6, int(seconds * 60))
         points = [
             (seconds * i / steps, x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps)
@@ -104,7 +106,10 @@ class Page:
         ]
         if hold:
             points.append((seconds + hold, x2, y2))
-        self.device.gesture(points)
+        return points
+
+    def drag(self, *line, **options):
+        self.device.gesture(self.stroke(*line, **options))
 
     def flick(self, up=True, reach=0.42):
         x = self.width * (0.45 if self.width < 600 else 0.6)

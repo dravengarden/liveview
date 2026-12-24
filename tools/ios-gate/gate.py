@@ -39,16 +39,21 @@ CLEANUP = 40  # seconds kept free to stop everything and write the result
 SESSION = 240  # least time worth starting a simulator the gate has used before
 FIRST_SESSION = 460  # the same for a new one, which prepares itself for minutes
 CHECK = 75  # least time worth starting one function check for
-LONG_CHECKS = {"offline": 200, "cold_resume": 110, "background_audio": 90}
+LONG_CHECKS = {
+    "tap_window": 230, "offline": 200, "offline_audio": 200, "cold_resume": 110,
+    "background_audio": 90,
+}  # fmt: skip
+SILENCE = 3600  # seconds to believe that this Mac cannot play sound
 UPDATE = 330
-MAX_SHOTS = 16
+MAX_SHOTS = 15  # and one of the Mac's own screen
 MAX_NOTES = 40
 MAX_LOG = 1_000_000
 MAX_OUT = 14 * 1024 * 1024  # the whole output directory
-URGENT = ("FAILED", "missing", "out of budget", "stopped")
+URGENT = ("FAILED", "SKIPPED", "missing", "out of budget", "stopped")
 MAX_RUNS = 7
 SYNC_RATE = 300_000  # bytes per second of content during a load run
-CONTROLS = (checks.shelf_return, checks.cold_resume)
+CONTROLS = (checks.shelf_return, checks.cold_resume)  # the old bundle has these defects
+COMPARED = (checks.first_paint, checks.tap_window)  # here it only shows a difference
 
 
 class Stopped(BaseException):
@@ -230,6 +235,11 @@ def probe(report, cache):
         "audio output: "
         + ("present" if "Output" in sound else "none found; playback may not run")
     )
+    if duplex(sound):
+        report.note(
+            "the default sound output also has input channels; the gate puts an "
+            "output-only device in front of it while it runs"
+        )
     free = shutil.disk_usage(cache).free // 10**9
     report.note(f"free disk: {free} GB")
     if free < 15:
@@ -248,6 +258,15 @@ def probe(report, cache):
     return 0 if not missing else 1
 
 
+def duplex(sound):
+    """Whether system_profiler's default output is a device with inputs, too."""
+    devices_ = re.split(r"\n(?= {8}\S)", sound)
+    return any(
+        "Default Output Device: Yes" in one and re.search(r"Input Channels: [1-9]", one)
+        for one in devices_
+    )
+
+
 class Gate:
     def __init__(self, arguments, report, clock, children):
         self.suite = arguments.suite
@@ -259,6 +278,7 @@ class Gate:
         self.backend = None
         self.device = None
         self.page = None
+        self.sound = None  # the running helper that holds the output-only device
         with open(os.path.join(HERE, "recorder.js"), encoding="utf-8") as source:
             self.recorder = source.read()
 
@@ -278,12 +298,21 @@ class Gate:
         inputs = [
             machine(), self.app_key, builder.web_key("new")[2],
             open(os.path.join(builder.steps, "server"), encoding="utf-8").read(),
-            build.key_of(HERE, sorted(n for n in os.listdir(HERE) if n.endswith((".py", ".js")))),
+            build.key_of(
+                HERE,
+                [
+                    "mac", "touch",
+                    *sorted(n for n in os.listdir(HERE) if n.endswith((".py", ".js"))),
+                ],
+            ),
         ]  # fmt: skip
         key = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()[:20]
         states = os.path.join(self.cache, "state")
         os.makedirs(states, exist_ok=True)
         self.state = State(os.path.join(states, f"{self.suite}.json"), key)
+        self.silence = State(os.path.join(states, "silence.json"), key)
+        if builder.sound_problem:
+            self.report.note(f"no sound helper: {builder.sound_problem}")
         self.report.note(f"old bundle {self.old.version}, new bundle {self.new.version}")
 
     def start_backend(self):
@@ -300,6 +329,53 @@ class Gate:
         books = {book["slug"]: book["label"] for book in self.backend.books()}
         self.first_book = books[library.LONG_BOOK]
 
+    # -- sound ----------------------------------------------------------------
+
+    def hold_sound(self):
+        """Put an output-only device in front of the Mac's default output."""
+        helper = self.built.get("sound helper")
+        if self.sound or not helper:
+            return
+        path = os.path.join(self.out, "audio-output.log")
+        with open(path, "wb") as log:
+            self.sound = self.children.start([helper, "hold"], log)
+        said = ""
+        deadline = time.monotonic() + 20
+        while "ready" not in said and time.monotonic() < deadline:
+            if self.sound.poll() is not None:
+                break
+            time.sleep(0.1)
+            with open(path, encoding="utf-8", errors="replace") as source:
+                said = source.read()
+        self.report.note(f"sound output: {said or 'the helper did not answer'}")
+
+    def release_sound(self):
+        """Give the Mac its own output back, also after a killed helper."""
+        if not self.sound:
+            return
+        self.children.stop(self.sound)
+        self.sound = None
+        said = output_of(self.built["sound helper"], "restore")
+        self.report.say(f"sound output: {said or 'NOT restored'}")
+        if said is None:
+            self.report.note("missing: the Mac's previous sound output was not restored")
+
+    def silent(self):
+        """Why this Mac could not play sound lately, or None."""
+        known = self.silence.results.get("known")
+        if known and 0 <= time.time() - known["at"] < SILENCE:
+            return known["reason"]
+        return None
+
+    def fell_silent(self, reason):
+        self.silence.put("known", {"at": time.time(), "reason": reason})
+
+    def try_sound_again(self):
+        self.silence.results.clear()
+        self.silence.save()
+
+    # -- the device -----------------------------------------------------------
+
     def open_device(self, kind):
         """Boot the gate's simulator of this kind with the app installed."""
         if self.device and self.device.kind == kind:
@@ -311,10 +387,12 @@ class Gate:
             SESSION if os.path.exists(used) else FIRST_SESSION, f"boot the {kind} simulator"
         )
         self.start_backend()
+        self.hold_sound()  # before the boot: the simulator picks its output then
         self.report.step(f"boot the {kind} simulator")
         self.device = devices.Device(
             kind, states, self.children, self.out, self.clock.left
         )
+        self.device.helper = self.built.get("sound helper")
         if self.device.create() and os.path.exists(used):
             os.unlink(used)
         self.device.boot()
@@ -372,9 +450,9 @@ class Gate:
 
     @staticmethod
     def functional_plan():
-        """(device, check, bundle); the old bundle proves the checks can fail."""
+        """(device, check, bundle); the old bundle shows what the checks can tell."""
         plan = [("iphone", c, "new") for c in checks.ALL]
-        plan += [("iphone", c, "old") for c in CONTROLS]
+        plan += [("iphone", c, "old") for c in COMPARED + CONTROLS]
         return plan + [("ipad", c, "new") for c in checks.ALL]
 
     def functional(self):
@@ -384,6 +462,10 @@ class Gate:
         side_in_use = None
         for (kind, check, side), name in zip(plan, names):
             if name in self.state.results:
+                continue
+            silent = check in checks.SOUND and self.silent()
+            if silent:
+                self.skip(name, silent)
                 continue
             self.clock.need(LONG_CHECKS.get(check.__name__, CHECK), name)
             fresh = not (self.device and self.device.kind == kind)
@@ -396,6 +478,13 @@ class Gate:
             self.judge(name, lambda c=check: c(self.page, self.backend))
         self.tally(names)
 
+    def skip(self, name, reason):
+        """The Mac, not the reader, is why this cannot be decided."""
+        self.report.say(f"{name}: skipped: {reason}")
+        self.state.put(
+            name, {"verdict": "skipped", "remark": reason, "seconds": 0, "host": True}
+        )
+
     def judge(self, name, function):
         """Run one check and keep its verdict."""
         self.report.step(name)
@@ -404,7 +493,15 @@ class Gate:
             verdict, remark = "passed", function()
         except checks.Unclear as problem:
             verdict, remark = "skipped", str(problem)
-        except (AssertionError, Missing, devices.Blocked) as problem:
+        except devices.Blocked as problem:
+            if problem.host:
+                self.report.say(str(problem))
+                self.fell_silent(problem.host)
+                self.skip(name, problem.host)
+                self.relaunch()
+                return "skipped"
+            verdict, remark = "failed", str(problem)
+        except (AssertionError, Missing) as problem:
             verdict, remark = "failed", str(problem)
         except (RuntimeError, OSError, ValueError, KeyError, TypeError) as problem:
             verdict, remark = "failed", f"harness: {problem}"
@@ -414,20 +511,29 @@ class Gate:
         if verdict != "passed":
             self.report.shot(self.device, f"{name}-{verdict}")
         self.state.put(name, {"verdict": verdict, "remark": remark, "seconds": seconds})
-        if verdict == "failed" and self.page:
-            try:  # leave a clean page for the next check
-                self.page.launch()
-            except (RuntimeError, Missing) as problem:
-                self.report.say(f"relaunch: {problem}")
+        if verdict == "failed":
+            self.relaunch()
         return verdict
 
+    def relaunch(self):
+        """Leave a clean page for the next check."""
+        if not self.page:
+            return
+        try:
+            self.page.launch()
+        except (RuntimeError, Missing) as problem:
+            self.report.say(f"relaunch: {problem}")
+
     def retry_failed(self, names):
-        """A call after a completed failure repeats what failed, openly."""
+        """A call after a completed one repeats what failed or lacked sound, openly."""
         if not all(name in self.state.results for name in names):
             return
         for name in names:
             result = self.state.results[name]
-            if result["verdict"] == "failed" and "/old/" not in name:
+            if result.get("host"):
+                self.try_sound_again()
+                del self.state.results[name]
+            elif result["verdict"] == "failed" and "/old/" not in name:
                 self.state.data["earlier"].append(f"{name}: {result['remark']}")
                 del self.state.results[name]
         self.state.save()
@@ -435,9 +541,13 @@ class Gate:
     def tally(self, names):
         """Count what is known; the suite is complete when nothing is missing."""
         counts = {"passed": 0, "failed": 0, "skipped": 0}
+        compared = [check.__name__ for check in COMPARED]
         for name in names:
             result = self.state.results.get(name)
             if not result:
+                continue
+            if name.split("/")[-1] in compared and "/old/" in name:
+                self.report.note(f"old bundle, {name} {result['verdict']}: {result['remark']}")
                 continue
             if "/old/" in name:
                 seen = {
@@ -462,10 +572,13 @@ class Gate:
         names = [
             "prepare the old app", "interrupted download", "update to the new bundle",
             "back to the old bundle", "update again", "cold start after the update",
+            "playback through the updates",
         ]  # fmt: skip
         finished = all(name in self.state.results for name in names)
-        failed = any(r["verdict"] == "failed" for r in self.state.results.values())
-        if finished and not failed:
+        again = any(
+            r["verdict"] == "failed" or r.get("host") for r in self.state.results.values()
+        )
+        if finished and not again:
             self.tally(names)
             return
         if finished:
@@ -481,7 +594,9 @@ class Gate:
             os.unlink(marker)  # the next suite starts from a clean app again
 
         def record(name, function):
-            broken = any(r["verdict"] == "failed" for r in self.state.results.values())
+            broken = any(
+                r["verdict"] == "failed" or r.get("host") for r in self.state.results.values()
+            )
             if broken:
                 self.state.put(
                     name,
@@ -491,12 +606,18 @@ class Gate:
             self.clock.need(20, name)
             self.judge(name, function)
 
+        story = checks.Update(
+            self.page, self.backend, self.old, self.new, record, self.silent()
+        )
         try:
-            checks.Update(self.page, self.backend, self.old, self.new, record).run()
+            story.run()
         except OutOfBudget:
             self.state.results.clear()
             self.state.save()
             raise
+        finally:
+            if story.silent and not self.silent():
+                self.fell_silent(story.silent)
         self.report.shot(self.device, "after-the-update")
         self.tally(names)
 
@@ -526,6 +647,10 @@ class Gate:
                 if f"{kind}/{load}/{case}/{side}/{run}" not in results
             ]
 
+        if not missing():
+            for name in [n for n, r in results.items() if r.get("skipped")]:
+                self.try_sound_again()
+                del results[name]
         if not missing():
             # A call after a completed failure adds runs to the failed cases.
             _, failures, _ = perf.compare(results)
@@ -562,7 +687,11 @@ class Gate:
                 name = f"{kind}/{load}/{case}/{side}/{run}"
                 self.clock.need(perf.SLOWEST_CASE, name)
                 self.report.step(name)
-                self.perf_case(name, case, load)
+                silent = case in perf.SOUND and self.silent()
+                if silent:
+                    self.state.put(name, perf.skipped(silent))
+                else:
+                    self.perf_case(name, case, load)
         finally:
             stop.set()
             if publisher:
@@ -575,12 +704,17 @@ class Gate:
             mark = time.time()
             try:
                 result = perf.measure(self.page, case)
+            except devices.Blocked as problem:
+                self.report.say(f"{name}: {problem}")
+                if problem.host:
+                    self.fell_silent(problem.host)
+                    self.state.put(name, perf.skipped(problem.host))
+                    self.relaunch()
+                    return
+                result = perf.broken(problem)
             except (Missing, RuntimeError, OSError, ValueError) as problem:
                 self.report.say(f"{name}: {problem}")
-                result = {
-                    "frames": 0, "loops": 0, "p50": 0, "p95": 0, "p99": 0, "max": 0,
-                    "over50": 0, "late": 0, "gaps": [], "error": f"set-up: {problem}"[:300],
-                }  # fmt: skip
+                result = perf.broken(problem)
             result["lost"] = lost
             result["load_average"] = round(os.getloadavg()[0], 1)
             result["content_requests"] = sum(
@@ -614,6 +748,13 @@ class Gate:
 
     def perf_verdict(self, complete):
         rows, failures, remarks = perf.compare(self.state.results)
+        mute = {
+            tuple(name.split("/")[:3]): r["skipped"]
+            for name, r in self.state.results.items()
+            if r.get("skipped")
+        }
+        for where, reason in mute.items():
+            self.report.note(f"SKIPPED {' '.join(where)}: {reason}")
         self.report.raw("perf.json", {"rows": rows, "runs": self.state.data})
         with open(os.path.join(self.out, "perf-table.log"), "w", encoding="utf-8") as out:
             out.write(perf.table(rows))
@@ -644,6 +785,7 @@ class Gate:
         self.report.data.update(
             tests_passed=max(0, len(counted) - len(bad)) if complete else len(counted),
             tests_failed=len(bad) if complete else 0,
+            tests_skipped=len(mute),
             complete=complete,
             ok=complete and not failures,
         )
@@ -670,6 +812,7 @@ class Gate:
         """Stop everything this call started. Never raises."""
         for action in (
             self.close_device,
+            self.release_sound,
             lambda: self.backend and self.backend.stop(),
             self.children.stop_all,
         ):

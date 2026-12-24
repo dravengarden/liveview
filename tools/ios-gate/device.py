@@ -20,7 +20,11 @@ QUIET = {"stdin": subprocess.DEVNULL}
 
 
 class Blocked(RuntimeError):
-    """The app runs but does not answer."""
+    """The app runs but does not answer; `host` says why, if the Mac is at fault."""
+
+    def __init__(self, message, host=None):
+        super().__init__(message)
+        self.host = host
 
 
 def simctl(*arguments, seconds=120, check=True):
@@ -92,6 +96,8 @@ class Device:
         self.udid = None
         self.pid = None
         self.hangs = 0
+        self.host = None  # what is wrong with the Mac, once a report found it
+        self.helper = None  # mac/gate-audio.c
         self.label = kind
 
     def within(self, seconds, what):
@@ -205,8 +211,15 @@ class Device:
     def home(self):
         self.touch("h")
 
-    def gesture(self, points):
-        self.touch("g " + ",".join(f"{t:.3f},{x:.1f},{y:.1f}" for t, x, y in points))
+    def gesture(self, *strokes):
+        """Strokes of (time, x, y) points on one clock, so gaps are exact."""
+        self.touch(
+            "g "
+            + ";".join(
+                ",".join(f"{t:.3f},{x:.1f},{y:.1f}" for t, x, y in points)
+                for points in strokes
+            )
+        )
 
     def type(self, text):
         self.touch("k " + text)
@@ -232,8 +245,9 @@ class Device:
                     return answer.split(b"\r\n\r\n", 1)[1].decode("utf-8", "replace")
             except socket.timeout:
                 self.within(seconds, path)
+                found = self.examine()
                 raise Blocked(
-                    f"the app did not answer {path} for {seconds} s; {self.examine()}"
+                    f"the app did not answer {path} for {seconds} s; {found}", self.host
                 ) from None
             except (ConnectionError, IndexError):
                 pass
@@ -256,9 +270,9 @@ class Device:
             return "see the earlier hang-*.log"
         base = f"hang-{self.kind}-{self.hangs}"
         try:
-            found = hang.report(
+            found, self.host = hang.report(
                 os.path.join(self.log_dir, base), self.udid, self.pid,
-                self.answers, self.left,
+                self.answers, self.left, self.helper,
             )  # fmt: skip
         except Exception as problem:  # evidence is never worth the result
             found = f"no evidence: {problem}"

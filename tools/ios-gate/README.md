@@ -22,7 +22,7 @@ new one, which prepares itself for minutes, 500.
 | Suite | What it does |
 | --- | --- |
 | `probe` | Reports versions and what is missing. Installs nothing. |
-| `functional` | `checks.py`: first paint, shelf return and position, cold resume, safe areas, keyboard, status bar, playback sheet, background audio, offline; on iPhone and iPad. The old bundle runs two of them as a control and only informs. |
+| `functional` | `checks.py`: first paint, shelf return and position, tap window, cold resume, safe areas, keyboard, status bar, playback sheet, background audio, offline reading and offline narration; on iPhone and iPad. The old bundle runs four of them, as a control or for comparison, and only informs. |
 | `update` | Old app, interrupted download, new bundle, rollback, update again, cold start; content, settings, position and playback must survive. |
 | `perf` | `perf.py`: frame gaps of 15 interactions, old and new in alternating order, idle and while content synchronizes. |
 
@@ -40,7 +40,8 @@ Next to it: `perf-table.log`, the raw `*.json`, `*.log`, and up to 16 pictures
 of what failed. `<device>-shelf-return-<bundle>.json` holds the touches, clicks
 and native-shell messages around each tap. When the app stops answering,
 `hang-<device>-<n>-*.log` holds samples of the app and its web process, the
-app's log and the state of the Mac's audio service. Finished work is kept per suite as long as its inputs (sources,
+app's log and the state of the Mac's audio service. `<device>-tap-window-*.json`
+and `<device>-first-paint-*.json` hold what those checks recorded. Finished work is kept per suite as long as its inputs (sources,
 gate, machine) stay the same. After a complete call that failed, the next one
 repeats what failed and still names the earlier failure in the notes; `perf`
 adds two runs to the failed cases instead of discarding any.
@@ -56,8 +57,15 @@ adds two runs to the failed cases instead of discarding any.
   periodic gaps, or when an interaction gets lost.
 - A worse p99 is only a remark when gaps lose no more time per loop (± 5 ms) and
   the longest is no longer than before: then one gap was split into several.
-- `skipped` means that the Simulator cannot decide, not that it passed.
-
+- `skipped` means that the Simulator or this Mac cannot decide, not that it
+  passed. The next call after a complete one repeats what was skipped because
+  the Mac could not play sound.
+- `tap_window` swipes back and taps after an exact delay, 21 times. It counts the
+  lost taps per delay and fails when one is lost 200 ms or more after the swipe.
+  Shorter losses are reported, not hidden: the native shell covers the page until
+  120 ms after the page said that it is ready.
+- `first_paint` judges what a person sees. Until React's first commit that is the
+  static splash; the page under it has no theme yet.
 - `cold_resume` delays the server's reading positions by 1.5 seconds. Without
   the delay the old bundle passes, too: on loopback the server's rows arrive
   before the reader restores the position.
@@ -73,6 +81,13 @@ adds two runs to the failed cases instead of discarding any.
   content or cut an update.
 - `touch/` is a UI test that performs touches with exact timing on request; the
   app's loopback bridge (debug configuration) evaluates JavaScript.
+- `mac/gate-audio.c` puts an output-only device in front of a default output that
+  also has input channels, and restores the previous default at the end. Through
+  such a device macOS asks for the microphone, and without a person playback
+  hangs. The gate never answers that question and changes no permission. If
+  playback still hangs for this reason, the playback checks are skipped with it,
+  and `hang-<device>-<n>-permission.log` holds the evidence. Reading offline and
+  the update story are then judged without playback.
 - Loopback ports 4160 to 4163, 4170 and 4171 must be free.
 
 `test_gate.py` tests arguments, budget, resuming, signals, output limits and

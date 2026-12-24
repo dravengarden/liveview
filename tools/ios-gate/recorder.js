@@ -7,14 +7,21 @@
     const reader = document.querySelector("[data-lv-scroller=reader]");
     const shown = reader && reader.getBoundingClientRect().width > 0;
     const inView = shown && (reader.textContent || "").length > 200;
+    // __LV_BOOTED__ is set right after render() is called, before React's first
+    // commit. Until that commit the static splash still covers the page.
+    const splash = !!document.getElementById("app-splash");
+    const content = !!document.querySelector("#root *");
     return {
       t: Math.round(performance.now()),
-      app: globalThis.__LV_BOOTED__ === true,
+      booted: globalThis.__LV_BOOTED__ === true,
+      splash,
+      app: content && !splash,
       shelf: !!document.querySelector('[aria-label="Sort & Filter"]'),
       reader: !!inView,
       top: inView ? Math.round(reader.scrollTop) : 0,
       height: inView ? reader.scrollHeight - reader.clientHeight : 0,
-      background: getComputedStyle(document.body).backgroundColor,
+      background: document.body ? getComputedStyle(document.body).backgroundColor : "",
+      behind: getComputedStyle(root).backgroundColor,
       size: getComputedStyle(root).fontSize,
     };
   };

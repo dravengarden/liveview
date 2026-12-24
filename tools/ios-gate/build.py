@@ -141,6 +141,7 @@ class Builder:
         self.out = os.path.join(cache, "out")
         self.src = os.path.join(cache, "src")
         self.new = {}
+        self.sound_problem = ""
         for directory in (self.tools, self.steps, self.out, self.src):
             os.makedirs(directory, exist_ok=True)
 
@@ -453,6 +454,30 @@ class Builder:
         self.finish("touch", key)
         return found()
 
+    # -- the sound helper -----------------------------------------------------
+
+    def sound(self):
+        """Build mac/gate-audio.c; without it the gate runs, but says so."""
+        key = key_of(HERE, ["mac"])
+        output = os.path.join(self.out, "gate-audio")
+        if self.done("sound", key) and os.path.exists(output):
+            return output
+        try:
+            self.run(
+                [
+                    "/usr/bin/xcrun", "--sdk", "macosx", "clang", "-O1", "-Wall",
+                    "-framework", "CoreAudio", "-framework", "CoreFoundation",
+                    "-framework", "CoreGraphics", "-o", output,
+                    os.path.join(HERE, "mac", "gate-audio.c"),
+                ],
+                "sound", env=self.environment(),
+            )  # fmt: skip
+        except RuntimeError as problem:
+            self.sound_problem = str(problem)
+            return None
+        self.finish("sound", key)
+        return output
+
     # -- everything -----------------------------------------------------------
 
     def everything(self, progress):
@@ -465,6 +490,7 @@ class Builder:
             ("server", self.server),
             ("app", self.app),
             ("touch runner", self.touch),
+            ("sound helper", self.sound),
         )
         results = {}
         for name, step in steps:

@@ -9,6 +9,12 @@ import subprocess
 import tempfile
 import time
 
+# coreaudiod waits for tccd's answer to a question about the microphone.
+WAITS_FOR_PERMISSION = re.compile(r"TCCAccessRequest|CheckTCC")
+NO_ANSWER = (
+    "the Mac's audio service waits for a microphone permission that nobody answers "
+    "(coreaudiod: CheckTCC < tccd), so this Mac cannot decide it"
+)
 HEAD = 400_000  # bytes kept of one file; the main thread is at the start
 
 
@@ -70,8 +76,8 @@ def web_processes(listing):
     ][:2]
 
 
-def report(base, udid, pid, ask, left):
-    """Write `<base>-*.log`; return one line that says what was found.
+def report(base, udid, pid, ask, left, helper=None):
+    """Write `<base>-*.log`; return what was found, and the Mac's fault or None.
 
     `ask(path)` tries the bridge briefly and returns whether it answered;
     `left()` is the time the gate may still spend.
@@ -81,6 +87,7 @@ def report(base, udid, pid, ask, left):
     said = ", ".join(f"{path} {'answers' if ok else 'silent'}" for path, ok in answers.items())
     listing = output(["/bin/ps", "-axo", "pid=,user=,stat=,etime=,command="], 10)
     findings = [said]
+    host = None
 
     def write(name, text):
         with open(f"{base}-{name}.log", "w", encoding="utf-8") as out:
@@ -107,9 +114,15 @@ def report(base, udid, pid, ask, left):
              "--info", "--style", "compact", "--predicate", predicate], 30,
         )))  # fmt: skip
     if left() > 45:
-        write("audio-state", audio_state(listing))
+        service = coreaudiod(listing)
+        if WAITS_FOR_PERMISSION.search(service):
+            host = NO_ANSWER
+            findings.append(host)
+        write("audio-state", audio_state(listing, service))
+    if left() > 45:
+        write("permission", permission(helper, os.path.dirname(base)))
     # Does it ever come back? A pause and a dead end are different findings.
-    if not answers["/audio"]:
+    if not answers["/audio"] and not host:
         while left() > 30 and time.monotonic() - begun < 100:
             if ask("/audio"):
                 findings.append(f"answered again after {time.monotonic() - begun:.0f} s more")
@@ -117,14 +130,44 @@ def report(base, udid, pid, ask, left):
             time.sleep(1)
         else:
             findings.append(f"still silent {time.monotonic() - begun:.0f} s later")
-    return "; ".join(findings)
+    return "; ".join(findings), host
 
 
 def tail(text):
     return text[-HEAD:]
 
 
-def audio_state(listing):
+def coreaudiod(listing):
+    """What the Mac's audio service is doing."""
+    found = re.search(r"^\s*(\d+) .*/coreaudiod", listing, re.M)
+    return sampled(found.group(1), 1, "/usr/bin/sudo", "-n") if found else ""
+
+
+def permission(helper, directory):
+    """Whether a permission question is open. It is neither answered nor changed."""
+    parts = {}
+    if helper:
+        parts["devices and windows"] = output([helper, "status"], 10)
+        # Without the right to capture, macOS would only raise another prompt.
+        if "screen capture: allowed" in parts["devices and windows"]:
+            pictures = os.path.join(directory, "screenshots")
+            os.makedirs(pictures, exist_ok=True)
+            picture = os.path.join(pictures, "mac-screen.jpg")
+            output(["/usr/sbin/screencapture", "-x", "-t", "jpg", picture], 10)
+    text = output(
+        ["/usr/bin/log", "show", "--last", "4m", "--info", "--style", "compact",
+         "--predicate", 'process == "tccd" OR (process == "UserNotificationCenter")'], 25,
+    )  # fmt: skip
+    telling = re.compile(
+        r"Microphone|AudioCapture|AUTHREQ|prompt|coreaudiod|Simulator|liveview|timed out", re.I
+    )
+    parts["tccd log"] = "\n".join(
+        line for line in text.splitlines() if telling.search(line)
+    )[-250_000:]
+    return "\n".join(f"== {name}\n{value}" for name, value in parts.items())
+
+
+def audio_state(listing, service):
     """The Mac's own audio service: the Simulator plays through it."""
     parts = {
         "console user": output(["/usr/bin/stat", "-f", "%Su", "/dev/console"], 5),
@@ -132,13 +175,9 @@ def audio_state(listing):
             line for line in listing.splitlines() if re.search(r"audio|SimulatorKit", line, re.I)
         ),
         "devices": output(["/usr/sbin/system_profiler", "SPAudioDataType"], 15),
-        "service": output(["/bin/launchctl", "print", "system/com.apple.audio.coreaudiod"], 5),
+        "launchd": output(["/bin/launchctl", "print", "system/com.apple.audio.coreaudiod"], 5),
     }
-    service = re.search(r"^\s*(\d+) .*/coreaudiod", listing, re.M)
-    if service:
-        parts["coreaudiod sample"] = sampled(
-            service.group(1), 1, "/usr/bin/sudo", "-n"
-        )[:100_000]
+    parts["coreaudiod sample"] = service[:100_000]
     parts["coreaudiod log"] = tail(output(
         ["/usr/bin/log", "show", "--last", "4m", "--style", "compact", "--predicate",
          'process == "coreaudiod"'], 25,

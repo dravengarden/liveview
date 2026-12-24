@@ -213,6 +213,8 @@ ALL = (
     "idle shelf search sheets openclose reader drawer chapter edgeback "
     "transport follow followlong psheet nextch themefont"
 ).split()
+SOUND = ("transport", "follow", "followlong", "psheet", "nextch")
+
 PLANS = (  # device, load, cases, runs
     ("iphone", "quiet", ALL, 3),
     ("ipad", "quiet", "idle shelf reader drawer chapter edgeback followlong psheet".split(), 3),
@@ -279,6 +281,19 @@ def median(values):
     return statistics.median(values) if values else 0
 
 
+def broken(problem):
+    """The result of a run that could not even start."""
+    return {
+        "frames": 0, "loops": 0, "p50": 0, "p95": 0, "p99": 0, "max": 0,
+        "over50": 0, "late": 0, "gaps": [], "error": f"set-up: {problem}"[:300],
+    }  # fmt: skip
+
+
+def skipped(reason):
+    """The result of a run that this Mac cannot make."""
+    return {**broken("no sound"), "skipped": reason}
+
+
 def compare(results):
     """Judge the finished runs. Returns (rows, failures, remarks)."""
     rows, failures, remarks = [], [], []
@@ -311,7 +326,8 @@ def compare(results):
         old, new = row["old"], row["new"]
         where = f"{device} {load} {case}"
         if len(usable["old"]) < 2 or len(usable["new"]) < 2:
-            failures.append(f"{where}: too few complete runs")
+            if not any(r.get("skipped") for runs in sides.values() for r in runs.values()):
+                failures.append(f"{where}: too few complete runs")
             continue
         if len(new["errors"]) > len(old["errors"]):
             failures.append(f"{where}: {new['errors'][0]}")

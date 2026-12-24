@@ -75,6 +75,7 @@ class Fixture(unittest.TestCase):
         def fake_build(self_):
             os.makedirs(os.path.join(self_.cache, "state"), exist_ok=True)
             self_.state = gate.State(os.path.join(self_.cache, "state", "s.json"), "key")
+            self_.silence = gate.State(os.path.join(self_.cache, "state", "q.json"), "key")
 
         with mock.patch.object(gate.platform, "system", return_value="Darwin"), \
                 mock.patch.object(gate.Gate, "build", fake_build), \
@@ -297,7 +298,7 @@ class Hang(Fixture):
         os.makedirs(self.out)
         phone = device.Device("iphone", self.cache, Children(), self.out)
         with mock.patch.object(device, "ask", side_effect=device.socket.timeout), \
-                mock.patch.object(hang, "report", return_value="main thread in x"):  # fmt: skip
+                mock.patch.object(hang, "report", return_value=("main thread in x", None)):  # fmt: skip
             with self.assertRaisesRegex(device.Blocked, "/audio for 15 s; main thread in x"):
                 phone.audio()
 
@@ -332,6 +333,168 @@ class LostTap(unittest.TestCase):
         ):
             events = before + [[5, kind, ""] for kind in later]
             self.assertIn(story, checks.tap_story(events, 4))
+
+
+def tap(delay, opened=True, popped=True, touch=None):
+    return {"delay_ms": delay, "opened": opened, "popped": popped, "events": [],
+            "touch_ms": delay if opened else touch, "ready_ms": 40}  # fmt: skip
+
+
+HELPER = """#!{python}
+import signal, sys, time
+if sys.argv[1] == "hold":
+    signal.signal(signal.SIGTERM, lambda *_: (print("restored", flush=True), sys.exit()))
+    print("ready changed", flush=True)
+    time.sleep(60)
+print("restored")
+"""
+
+
+class SoundOutput(Fixture):
+    def test_the_output_is_held_and_given_back(self):
+        os.makedirs(self.out)
+        helper = os.path.join(self.out, "helper")
+        with open(helper, "w", encoding="utf-8") as out:
+            out.write(HELPER.format(python=sys.executable))
+        os.chmod(helper, 0o755)
+        report = gate.Report(self.out, "perf")
+        self.addCleanup(report.close)
+        holder = gate.Gate(
+            types.SimpleNamespace(suite="perf", cache=self.cache, out=self.out),
+            report, None, Children(),
+        )  # fmt: skip
+        holder.built = {"sound helper": helper}
+        holder.hold_sound()
+        process = holder.sound
+        self.assertEqual(report.data["notes"], ["sound output: ready changed"])
+        holder.release_sound()
+        self.assertEqual((process.poll(), holder.sound), (0, None))
+        with open(os.path.join(self.out, "audio-output.log"), encoding="utf-8") as log:
+            self.assertEqual(log.read().split("\n")[1], "restored")
+        os.unlink(helper)
+        holder.built = {"sound helper": None}  # it could not be built
+        holder.hold_sound()
+        self.assertIsNone(holder.sound)
+
+
+class TapWindow(unittest.TestCase):
+    def test_the_events_are_told_from_the_swipe_on(self):
+        now = checks.tap_result([
+            [1000, "touchstart", "3,400"], [1200, "native", "pop"],
+            [1240, "native", "ready"], [1450, "touchstart", "90,200"], [1500, "click", ""],
+        ])  # fmt: skip
+        self.assertEqual((now["ready_ms"], now["touch_ms"]), (40, 250))
+        self.assertTrue(now["popped"] and now["clicked"])
+        self.assertFalse(checks.tap_result([[1, "touchstart", ""]])["popped"])
+
+    def test_early_losses_are_counted_and_late_ones_fail(self):
+        early = [tap(50, opened=False), tap(100), tap(200), tap(400)]
+        self.assertIn("lost 1 of 4 taps", checks.tap_verdict(early))
+        self.assertIn("50 ms: 1/1", checks.tap_verdict(early))
+        with self.assertRaisesRegex(AssertionError, "200 ms: 1/1"):
+            checks.tap_verdict([tap(50), tap(200, opened=False)])
+
+    def test_failed_swipes_decide_nothing(self):
+        with self.assertRaises(checks.Unclear):
+            checks.tap_verdict([tap(50), tap(200, opened=False, popped=False)])
+
+    def test_strokes_keep_one_clock(self):
+        phone = device.Device("iphone", "", Children(), "")
+        with mock.patch.object(phone, "touch") as sent:
+            phone.gesture([(0, 3, 9), (0.2, 90, 9)], [(0.25, 5, 6), (0.3, 5, 6)])
+        sent.assert_called_once_with(
+            "g 0.000,3.0,9.0,0.200,90.0,9.0;0.250,5.0,6.0,0.300,5.0,6.0"
+        )
+
+
+class FirstPaint(unittest.TestCase):
+    """The page's record of a cold start, without a page."""
+
+    def check(self, *frames):
+        dark = "rgb(1, 1, 1)"
+        base = {"shelf": False, "background": dark, "size": "16px"}
+
+        def js(body):
+            return ([dict(base, t=n, **f) for n, f in enumerate(frames)]
+                    if "boot" in body else "16px" if "fontSize" in body else dark)  # fmt: skip
+
+        page = mock.Mock(js=js, side="new")
+        with mock.patch.object(checks.time, "sleep"):
+            return checks.first_paint(page, None)
+
+    def test_the_covered_page_may_be_bare(self):
+        clear = {"splash": True, "app": False, "background": "rgba(0, 0, 0, 0)"}
+        self.assertIn("dark", self.check(clear, {"splash": False, "app": True}))
+
+    def test_what_a_person_sees_is_judged(self):
+        splash, app = {"splash": True, "app": False}, {"splash": False, "app": True}
+        with self.assertRaisesRegex(AssertionError, "early frame"):
+            self.check(splash, dict(app, background="rgba(0, 0, 0, 0)"), app)
+        with self.assertRaisesRegex(AssertionError, "neither the splash"):
+            self.check(splash, {"splash": False, "app": False}, app)
+
+
+class Silence(Fixture):
+    """A Mac that cannot play is no failure of the reader, and never a pass."""
+
+    def body(self, host):
+        self.tried = []
+
+        def playback_sheet(*_):
+            self.tried.append("sheet")
+            raise device.Blocked("no answer", host)
+
+        def shelf(*_):
+            self.tried.append("shelf")
+            return "fine"
+
+        plan = [("iphone", playback_sheet, "new"), ("iphone", shelf, "new"),
+                ("ipad", playback_sheet, "new")]  # fmt: skip
+        patch = mock.patch.object(checks, "SOUND", (playback_sheet,))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+        return {"functional_plan": staticmethod(lambda: plan), "open_device": lambda *_: None, "use": lambda *_: None,
+                "settle": lambda *_: None}  # fmt: skip
+
+    def test_the_mac_is_blamed_once_and_tried_again_by_the_next_call(self):
+        body = self.body("nobody answers")
+        code, data = self.call("functional", body)
+        self.assertEqual((code, self.tried), (0, ["sheet", "shelf"]))
+        self.assertEqual((data["tests_passed"], data["tests_skipped"]), (1, 2))
+        self.assertTrue(data["notes"][0].startswith("SKIPPED"))
+        self.tried.clear()
+        self.call("functional", body)
+        self.assertEqual(self.tried, ["sheet"])
+
+    def test_a_silent_app_without_that_cause_fails(self):
+        code, data = self.call("functional", self.body(None))
+        self.assertEqual((code, data["tests_failed"]), (1, 2))
+
+    def test_only_coreaudiod_waiting_for_an_answer_is_such_a_cause(self):
+        for sample, blamed in (("+ 1 TCCAccessRequest  (in TCC)", True), ("+ 1 idle", False)):
+            os.makedirs(self.out, exist_ok=True)
+            with mock.patch.object(hang, "output", return_value=""), \
+                    mock.patch.object(hang, "coreaudiod", return_value=sample), \
+                    mock.patch.object(hang.time, "sleep"):  # fmt: skip
+                _, host = hang.report(
+                    os.path.join(self.out, "h"), "u", None, lambda path: True, lambda: 99
+                )
+            self.assertEqual(bool(host), blamed)
+
+    def test_playback_cases_without_sound_are_skipped_and_others_still_judged(self):
+        results = runs(perf.skipped("why"), perf.skipped("why"), case="psheet")
+        self.assertEqual(perf.compare(results)[1], [])
+        self.assertTrue(perf.compare(runs(perf.broken("x"), run_of()))[1])
+
+    def test_an_output_with_inputs_is_recognized(self):
+        text = (
+            "Audio:\n\n    Devices:\n\n        Card:\n\n"
+            "          Default Output Device: Yes\n          {}Output Channels: 2\n\n"
+            "        Microphone:\n\n          Input Channels: 1\n"
+        )
+        self.assertTrue(gate.duplex(text.format("Input Channels: 2\n          ")))
+        self.assertFalse(gate.duplex(text.format("")))
 
 
 class State(Fixture):

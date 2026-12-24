@@ -8,6 +8,7 @@ import json
 import time
 
 import library
+from device import Blocked
 from page import PLAYBACK, READER, Missing
 
 LONG = f"{library.LONG_BOOK}/01-chapter.md"
@@ -15,6 +16,10 @@ SPOKEN = f"{library.AUDIO_BOOKS[0]}/01-chapter.spoken.md"
 
 
 PROGRESS_DELAY = 1.5  # seconds
+SWIPE = 0.22  # seconds
+DELAYS = (0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4)  # from lifting to the next touch
+TAPS = 3  # per delay
+EXPECTED = 0.2  # a tap this long after the swipe has to work
 
 
 class Unclear(Exception):
@@ -41,7 +46,7 @@ def scroll_reader(page, share):
 
 
 def edge_back(page):
-    page.drag(3, page.height * 0.5, page.width * 0.75, page.height * 0.5, 0.22)
+    page.drag(3, page.height * 0.5, page.width * 0.75, page.height * 0.5, SWIPE)
 
 
 def first_paint(page, _):
@@ -57,7 +62,7 @@ def first_paint(page, _):
     try:
         page.launch()
         time.sleep(1.5)
-        frames = [f for f in page.js("return __gate.boot") if f["app"]]
+        recorded = page.js("return __gate.boot")
         now = page.js("return getComputedStyle(document.body).backgroundColor")
     finally:
         page.shelf()
@@ -67,7 +72,12 @@ def first_paint(page, _):
         time.sleep(0.6)
         page.dismiss()
     expect(now == settled, f"background {settled} became {now} after a cold start")
+    page.save(f"first-paint-{page.side}", recorded)
+    frames = [f for f in recorded if f["app"]]
     expect(frames, "no frame of the app was recorded")
+    seen = [i for i, f in enumerate(recorded) if f["splash"]]
+    bare = [f for f in recorded[seen[0] if seen else 0 :] if not f["splash"] and not f["app"]]
+    expect(not bare, f"a frame had neither the splash nor the reader: {bare[:1]}")
     wrong = [f for f in frames if f["background"] != settled or f["size"] != size]
     expect(not wrong, f"an early frame had {wrong[0] if wrong else ''}, not {settled} {size}")
     shelf = next((f["t"] for f in frames if f["shelf"]), None)
@@ -129,6 +139,93 @@ def shelf_return(page, _):
         ),
     )
     return f"book opened {[r['opened_ms'] for r in rounds]} ms after the tap"
+
+
+def tap_window(page, _):
+    """How soon after swiping back the shelf takes a tap.
+
+    Swipe and tap are one synthesized event, so the delay between them is exact.
+    The book is opened by a touch: only then does the shell hold a picture of the
+    shelf over the page, which it fades out when the page is ready.
+    """
+    page.shelf()
+    slug = page.js(
+        """return [...document.querySelectorAll('[data-lv-book]')].find((e) => {
+          const r = e.getBoundingClientRect();
+          return r.width && r.top > 80 && r.bottom < innerHeight - 100 &&
+            !%s.includes(e.dataset.lvBook);
+        })?.dataset.lvBook ?? null"""
+        % json.dumps([library.LONG_BOOK, *library.AUDIO_BOOKS])
+    )
+    expect(slug, "no short book is visible on the shelf")
+    card = f'[data-lv-book="{slug}"]'
+    opened = (
+        f"location.hash && (document.querySelector('{READER}')?.textContent || '').length > 200"
+    )
+    rounds = []
+    # Once without a swipe: opening a book for the first time may reorder the shelf.
+    page.tap(card)
+    page.wait(opened, 10, f"{slug} did not open")
+    for turn in range(TAPS):
+        for delay in DELAYS:
+            page.shelf()
+            box = page.box(card)
+            expect(box, f"{slug} left the visible part of the shelf")
+            x, y = box["x"] + box["w"] / 2, box["y"] + box["h"] / 2
+            page.tap_at(x, y)
+            page.wait(opened, 10, f"{slug} did not open")
+            time.sleep(1.2)
+            if page.js("return __gate.watch()") != "watched":
+                raise Unclear("the messages to the native shell cannot be watched")
+            middle, begin = page.height * 0.5, SWIPE + delay
+            page.device.gesture(
+                page.stroke(3, middle, page.width * 0.75, middle, SWIPE),
+                [(begin, x, y), (begin + 0.05, x, y)],
+            )
+            time.sleep(2.2)
+            now = tap_result(page.js("return __gate.events"))
+            now.update(delay_ms=round(delay * 1000), turn=turn + 1)
+            now["opened"] = bool(page.js(f"return !!({opened})")) and now["popped"]
+            rounds.append(now)
+    page.save(f"tap-window-{page.side}", rounds)
+    return tap_verdict(rounds)
+
+
+def tap_result(events):
+    """What the page saw of a swipe and the tap after it, from its events."""
+    pop = next((when for when, kind, what in events if (kind, what) == ("native", "pop")), None)
+    now = {"popped": pop is not None, "events": events}
+    if pop is not None:
+        later = [(when - pop, kind, what) for when, kind, what in events if when >= pop]
+        now["ready_ms"] = next(
+            (when for when, kind, what in later if (kind, what) == ("native", "ready")), None
+        )
+        now["touch_ms"] = next((when for when, kind, _ in later if kind == "touchstart"), None)
+        now["clicked"] = any(kind == "click" for _, kind, _ in later)
+    return now
+
+
+def tap_verdict(rounds):
+    good = [r for r in rounds if r["popped"]]
+    if len(good) < len(rounds) * 0.8:
+        raise Unclear(f"only {len(good)} of {len(rounds)} swipes went back to the shelf")
+    counts, late = [], []
+    for delay in sorted({r["delay_ms"] for r in good}):
+        same = [r for r in good if r["delay_ms"] == delay]
+        lost = [r for r in same if not r["opened"]]
+        counts.append(f"{delay} ms: {len(lost)}/{len(same)}")
+        if delay >= EXPECTED * 1000:
+            late += lost
+    unseen = sum(1 for r in good if not r["opened"] and r["touch_ms"] is None)
+    lost = sum(1 for r in good if not r["opened"])
+    ready = sorted(r["ready_ms"] for r in good if r["ready_ms"] is not None)
+    remark = (
+        f"lost {lost} of {len(good)} taps, by delay after the swipe: {', '.join(counts)}; "
+        f"{unseen} never reached the page; ready after "
+        + (f"{ready[0]}-{ready[-1]} ms" if ready else "no message")
+    )
+    expect(not late, remark)
+    return remark
 
 
 def shelf_position(page, _):
@@ -325,13 +422,9 @@ def wait_synced(page, backend, seconds=150):
 
 
 def offline(page, backend):
+    """The shelf and downloaded books, without a server and without sound."""
     page.launch()
     wait_synced(page, backend)
-    page.open(SPOKEN, "audio")
-    page.play()
-    time.sleep(6)
-    cached = page.device.audio_files() if hasattr(page.device, "audio_files") else {}
-    page.stop_playback()
     backend.origin.stop()
     try:
         page.launch()
@@ -343,24 +436,40 @@ def offline(page, backend):
         expect(cards > 5, "the shelf is empty without a server")
         for number in (1, 20, 60):
             page.open(f"book-{number:03d}/03-chapter.md")
-        remark = "shelf and 3 books open"
-        if cached:
-            page.open(SPOKEN, "audio")
-            page.play()
-            time.sleep(1.5)
-            page.stop_playback()
-            remark += ", downloaded narration plays"
-        else:
-            remark += "; no narration had been downloaded"
     finally:
         backend.origin.start()
     page.launch()
-    return remark
+    return "shelf and 3 books open"
+
+
+def offline_audio(page, backend):
+    """Downloaded narration plays without a server."""
+    page.launch()
+    wait_synced(page, backend)
+    page.open(SPOKEN, "audio")
+    page.play()
+    time.sleep(6)
+    cached = page.device.audio_files()
+    page.stop_playback()
+    if not cached:
+        raise Unclear("no narration had been downloaded after 6 s of playback")
+    backend.origin.stop()
+    try:
+        page.launch()
+        page.open(SPOKEN, "audio")
+        page.play()
+        time.sleep(1.5)
+        page.stop_playback()
+    finally:
+        backend.origin.start()
+    page.launch()
+    return f"plays from {len(cached)} downloaded files"
 
 
 ALL = (
     first_paint,
     shelf_return,
+    tap_window,
     shelf_position,
     cold_resume,
     safe_areas,
@@ -369,7 +478,9 @@ ALL = (
     playback_sheet,
     background_audio,
     offline,
+    offline_audio,
 )
+SOUND = (playback_sheet, background_audio, offline_audio)  # need the Mac's audio
 
 
 # -- the update suite --------------------------------------------------------
@@ -442,12 +553,13 @@ def intact(before, after, what, position=True):
 class Update:
     """Old app, new bundle, back again: one story, told in order."""
 
-    def __init__(self, page, backend, old, new, record):
+    def __init__(self, page, backend, old, new, record, silent=None):
         self.page = page
         self.backend = backend
         self.old = old
         self.new = new
         self.record = record  # record(name, function)
+        self.silent = silent  # why this Mac cannot play, if it cannot
 
     def nudge(self):
         """What the app does when it returns to the foreground."""
@@ -478,10 +590,17 @@ class Update:
         page.tap("text:Dark")
         time.sleep(0.8)
         page.dismiss()
-        page.open(SPOKEN, "audio")
-        page.play()
-        time.sleep(6)
-        page.stop_playback()
+        if not self.silent:
+            page.open(SPOKEN, "audio")
+            try:
+                page.play()
+                time.sleep(6)
+                page.stop_playback()
+            except Blocked as problem:
+                if not problem.host:
+                    raise
+                self.silent = problem.host
+                page.launch()
         page.open(LONG)
         scroll_reader(page, 0.47)
         self.before = snapshot(page)
@@ -513,38 +632,43 @@ class Update:
         return f"stays on the old bundle after {len(origin.bundle_files)} files"
 
     def switch(self, bundle, what):
-        """Update to `bundle` while narration plays."""
+        """Update to `bundle` while narration plays, if this Mac can play."""
         page, origin = self.page, self.backend.origin
-        # Narrate another book: narration of this chapter would scroll it.
-        page.stop_playback()
-        page.open(SPOKEN, "audio")
-        page.play()
+        sound = not self.silent
+        if sound:
+            # Narrate another book: narration of this chapter would scroll it.
+            page.stop_playback()
+            page.open(SPOKEN, "audio")
+            page.play()
         page.open(LONG)
         scroll_reader(page, 0.47)
-        expect(page.playing(), f"{what}: playback stopped while turning to a chapter")
+        if sound:
+            expect(page.playing(), f"{what}: playback stopped while turning to a chapter")
         before = snapshot(page)
         origin.requests = []
-        start = page.device.audio()
+        start = page.device.audio() if sound else {}
         begun = time.monotonic()
         origin.bundle = bundle
         self.nudge()
         spent = self.wait_version(bundle)
-        end = page.device.audio()
+        end = page.device.audio() if sound else {}
         elapsed = time.monotonic() - begun
         time.sleep(4)
         after = snapshot(page)
         intact(before, after, what, position=bundle is self.new)
-        moved = end["position"] - start["position"]
-        rate = start.get("rate") or 1
-        expect(end["playing"], f"{what}: playback stopped")
-        expect(
-            abs(moved - elapsed * rate) < 1.5,
-            f"{what}: audio moved {moved:.1f} s in {elapsed:.1f} s",
-        )
+        if sound:
+            moved = end["position"] - start["position"]
+            rate = start.get("rate") or 1
+            expect(end["playing"], f"{what}: playback stopped")
+            expect(
+                abs(moved - elapsed * rate) < 1.5,
+                f"{what}: audio moved {moved:.1f} s in {elapsed:.1f} s",
+            )
         again = [t for _, _, t in origin.requests if "/api/blob" in t]
         expect(len(again) < 10, f"{what}: {len(again)} blobs were downloaded again")
         return (
-            f"switched in {spent:.1f} s, audio went on, nothing lost, position "
+            f"switched in {spent:.1f} s, {'audio went on' if sound else 'without playback'}, "
+            "nothing lost, position "
             f"{before['share']:.3f} -> {after['share']:.3f}"
         )
 
@@ -555,10 +679,18 @@ class Update:
         self.record("back to the old bundle", lambda: self.switch(self.old, "rollback"))
         self.record("update again", lambda: self.switch(self.new, "second update"))
         self.record("cold start after the update", self.cold)
+        self.record("playback through the updates", self.played)
+
+    def played(self):
+        """The switches above checked it; this only says whether they could."""
+        if self.silent:
+            raise Unclear(self.silent)
+        return "went on through every switch"
 
     def cold(self):
         page = self.page
-        page.stop_playback()
+        if not self.silent:
+            page.stop_playback()
         time.sleep(2)
         before = snapshot(page)
         page.launch()
