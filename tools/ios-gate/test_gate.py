@@ -21,6 +21,7 @@ import device  # noqa: E402
 import gate  # noqa: E402
 import hang  # noqa: E402
 import perf  # noqa: E402
+import start  # noqa: E402
 from proc import Children, OutOfBudget  # noqa: E402
 
 REQUIRED = {
@@ -380,6 +381,20 @@ class TapWindow(unittest.TestCase):
         with self.assertRaises(checks.Unclear):
             checks.tap_verdict([tap(200, opened=False, popped=False)])
 
+    def test_the_latency_holds_for_early_and_for_waiting_taps(self):
+        # Sent and measured times of run-d13f8d22b1326f3c, asked for 50 and 400 ms.
+        early = {"popped": True, "touch_ms": 214, "swipe": [744, 1361], "tap": [1361, 1630]}
+        waiting = {"popped": True, "touch_ms": 405, "swipe": [754, 1373], "tap": [1561, 1832]}
+        self.assertEqual(checks.latency([early]), -403)
+        self.assertEqual(checks.latency([waiting]), -402)
+        lost = {"popped": False, "touch_ms": None, "swipe": [0, 1], "tap": [2, 3]}
+        self.assertEqual(checks.latency([lost]), checks.LATENCY)
+
+    def test_every_delay_waits_until_the_swipe_is_finished(self):
+        finished = 0.645  # seconds, the slowest swipe of that run
+        for delay in checks.DELAYS:
+            self.assertGreaterEqual(delay - checks.LATENCY / 1000, finished)
+
     def test_strokes_are_sent_together_and_their_times_come_back(self):
         phone = device.Device("iphone", self.id(), Children(), "")
         with mock.patch.object(device, "ask", return_value=b"ok 1000,1240 1490,1560\n") as ask:
@@ -389,6 +404,67 @@ class TapWindow(unittest.TestCase):
             ask.call_args[0][1],
             b"g 0.000,3.0,9.0,0.200,90.0,9.0;0.250,5.0,6.0,0.300,5.0,6.0\n",
         )
+
+
+class UpdateEvidence(unittest.TestCase):
+    PAGE = {
+        "entry": "lvsync://localhost/app/index-new.js", "booted": False, "stages": [],
+        "code": ["loaded", 1], "origins": ["200 []", 3], "open": ["version 2", 1],
+    }  # fmt: skip
+
+    def verdict(self, page=None, native=None, manifest=1, files=(), served=()):
+        server = {"manifest": manifest, "files": list(files), "served": list(served)}
+        native = native or {"current": "index-old.js"}
+        found = {"page": page or self.PAGE, "native": native, "server": server}
+        return start.verdict(found, "index-new.js")
+
+    def test_it_names_the_first_step_that_did_not_happen(self):
+        old = dict(self.PAGE, entry="lvsync://localhost/app/index-old.js")
+        self.assertIn("never asked", self.verdict(old, manifest=0))
+        self.assertIn("not deliver b.js", self.verdict(old, files=["a.js", "b.js"], served=["a.js"]))
+        self.assertIn("activated nothing", self.verdict(old, files=["a.js"], served=["a.js"]))
+        self.assertIn("not replaced", self.verdict(old, native={"current": "index-new.js"}))
+        self.assertIn("does not answer", self.verdict("Blocked: silent"))
+
+    def test_it_names_what_a_loaded_reader_waits_for(self):
+        self.assertIn("without an answer: nothing", self.verdict())
+        stuck = dict(self.PAGE, stages=[["start", 9], ["remote", 12]], open=["NO ANSWER", 3000])
+        said = self.verdict(stuck)
+        self.assertIn("did not start; last stage: remote; without an answer: open", said)
+
+    def test_it_lists_files_that_the_shell_misses(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "roots", "index_new_js"))
+            os.makedirs(os.path.join(root, "files"))
+            for name, text in (
+                ("current", "index-new.js"), ("files/a.js", ""),
+                ("roots/index_new_js/manifest.json", '{"assets": ["a.js", "b.js"]}'),
+            ):  # fmt: skip
+                with open(os.path.join(root, name), "w") as out:
+                    out.write(text)
+            found = start.native_state(root)
+        self.assertEqual((found["missing"], found["index"]), (["b.js"], False))
+
+    def story(self, version, ready=None, stages=()):
+        """An update as `wait_version` sees it, with a page that reports `version`."""
+        page = mock.Mock()
+        page.ready.side_effect = ready
+        page.js.return_value = list(stages)
+        update = checks.Update(page, mock.Mock(), None, None, None)
+        with mock.patch.object(checks, "running_version", side_effect=version), \
+                mock.patch.object(start, "examine", return_value="why"):
+            return update.wait_version(types.SimpleNamespace(version="index-new.js"), "update", 0)
+
+    def test_an_update_says_whether_it_did_not_arrive_or_did_not_start(self):
+        with self.assertRaisesRegex(AssertionError, "still not on index-new.js.*why"):
+            self.story(lambda _: "index-old.js")
+        with self.assertRaisesRegex(AssertionError, "was loaded .* did not start .*why"):
+            self.story(lambda _: "index-new.js", checks.Missing("the reader did not start"))
+        with self.assertRaisesRegex(AssertionError, "without its library: why"):
+            self.story(lambda _: "index-new.js", stages=[["without-replica", 8000]])
+        with self.assertRaises(device.Blocked):
+            self.story(device.Blocked("silent"))
+        self.assertLess(self.story(lambda _: "index-new.js", stages=[["replica", 90]]), 1)
 
 
 class FirstPaint(unittest.TestCase):

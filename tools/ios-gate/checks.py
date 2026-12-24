@@ -8,6 +8,7 @@ import json
 import time
 
 import library
+import start
 from device import Blocked
 from page import PLAYBACK, READER, Missing
 
@@ -17,8 +18,11 @@ SPOKEN = f"{library.AUDIO_BOOKS[0]}/01-chapter.spoken.md"
 
 PROGRESS_DELAY = 1.5  # seconds
 SWIPE = 0.22  # seconds
-DELAYS = (0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4)  # from lifting to the next touch
-TAPS = 3  # per delay
+# From lifting to the next touch. A touch of its own comes 210 to 240 ms after the
+# swipe at the earliest: iOS takes that long to finish the synthetic swipe.
+DELAYS = (0.25, 0.3, 0.4)
+TAPS = 7  # per delay
+LATENCY = -410  # ms from the time between two strokes to that between their touches
 EXPECTED = 200  # ms after the swipe a tap has to work if the page never says ready
 TOLERANCE = 40  # ms between the wanted and the measured delay of a tap
 CROSSING = 30  # ms for `ready` to get from the page to the shell
@@ -149,8 +153,9 @@ def tap_window(page, _):
     """How soon after swiping back the shelf takes a tap.
 
     Each round is judged by when the finger really came down, not by the delay
-    that was asked for; a round that missed its delay does not count. The book is
-    opened by a touch: only then does the shell hold a picture of the shelf.
+    that was asked for; a round that missed its delay does not count. Taps that come
+    sooner than the first delay stay untested. The book is opened by a touch: only
+    then does the shell hold a picture of the shelf.
     """
     page.shelf()
     slug = page.js(
@@ -166,7 +171,7 @@ def tap_window(page, _):
     opened = (
         f"location.hash && (document.querySelector('{READER}')?.textContent || '').length > 200"
     )
-    rounds, offsets = [], []
+    rounds = []
     # Once without a swipe: opening a book for the first time may reorder the shelf.
     page.tap(card)
     page.wait(opened, 10, f"{slug} did not open")
@@ -184,8 +189,7 @@ def tap_window(page, _):
             lag = touch_lag(page.js("return __gate.events"), sent)
             page.js("return __gate.watch()")
             middle = page.height * 0.5
-            offset = sorted(offsets)[len(offsets) // 2] if offsets else 0
-            begin = max(SWIPE, SWIPE + delay - offset / 1000)
+            begin = max(SWIPE, delay - latency(rounds) / 1000)
             swipe, tap = page.device.gesture(
                 page.stroke(3, middle, page.width * 0.75, middle, SWIPE),
                 [(begin, x, y), (begin + 0.05, x, y)],
@@ -195,13 +199,23 @@ def tap_window(page, _):
             now.update(delay_ms=round(delay * 1000), turn=turn + 1, lag_ms=lag)
             now.update(swipe=swipe, tap=tap, begin_ms=round(begin * 1000))
             now["opened"] = bool(page.js(f"return !!({opened})")) and now["popped"]
-            on_time = tap[0] - swipe[0] <= begin * 1000 + 15
-            if now["popped"] and now["touch_ms"] is not None and on_time:
-                # What the device adds to every delay; the next rounds make up for it.
-                offsets.append(now["touch_ms"] - round((begin - SWIPE) * 1000))
             rounds.append(now)
     page.save(f"tap-window-{page.side}", rounds)
     return tap_verdict(rounds)
+
+
+def latency(rounds):
+    """What this device adds to the time between two strokes, from earlier rounds.
+
+    It is measured from when the strokes were sent, so it also holds for a round in
+    which the tap had to wait for the swipe.
+    """
+    known = sorted(
+        r["touch_ms"] - (r["tap"][0] - r["swipe"][0])
+        for r in rounds
+        if r["popped"] and r["touch_ms"] is not None
+    )
+    return known[len(known) // 2] if known else LATENCY
 
 
 def touch_lag(events, sent):
@@ -606,17 +620,39 @@ class Update:
         """What the app does when it returns to the foreground."""
         self.page.js("dispatchEvent(new Event('focus'))")
 
-    def wait_version(self, bundle, seconds=60):
+    def wait_version(self, bundle, name, seconds=60):
+        """Wait until the reader of `bundle` runs; say what is missing if it does not."""
+        page = self.page
         begun = time.monotonic()
-        while time.monotonic() - begun < seconds:
+
+        def failed(what):
+            found = start.examine(page, self.backend.origin, bundle.version, name)
+            return AssertionError(f"{what}: {found}")
+
+        while True:
             try:
-                if running_version(self.page) == bundle.version:
-                    self.page.ready()
-                    return time.monotonic() - begun
+                if running_version(page) == bundle.version:
+                    break
+            except Blocked:
+                raise
             except (RuntimeError, ValueError):
                 pass  # the page is being replaced
+            if time.monotonic() - begun > seconds:
+                raise failed(f"still not on {bundle.version} after {seconds} s")
             time.sleep(0.1)
-        raise AssertionError(f"still not on {bundle.version} after {seconds} s")
+        arrived = time.monotonic() - begun
+        try:
+            page.ready()
+        except Missing:
+            spent = time.monotonic() - begun - arrived
+            raise failed(
+                f"{bundle.version} was loaded after {arrived:.1f} s, but the reader did "
+                f"not start in {spent:.0f} s"
+            ) from None
+        spent = time.monotonic() - begun
+        if "without-replica" in [stage for stage, _ in page.js(start.STAGES)]:
+            raise failed(f"{bundle.version} started without its library")
+        return spent
 
     def prepare(self):
         page, origin = self.page, self.backend.origin
@@ -686,20 +722,20 @@ class Update:
         if sound:
             expect(page.playing(), f"{what}: playback stopped while turning to a chapter")
         before = snapshot(page)
-        origin.requests = []
-        start = page.device.audio() if sound else {}
+        origin.requests, origin.bundle_files = [], []
+        first = page.device.audio() if sound else {}
         begun = time.monotonic()
         origin.bundle = bundle
         self.nudge()
-        spent = self.wait_version(bundle)
+        spent = self.wait_version(bundle, what.replace(" ", "-"))
         end = page.device.audio() if sound else {}
         elapsed = time.monotonic() - begun
         time.sleep(4)
         after = snapshot(page)
         intact(before, after, what, position=bundle is self.new)
         if sound:
-            moved = end["position"] - start["position"]
-            rate = start.get("rate") or 1
+            moved = end["position"] - first["position"]
+            rate = first.get("rate") or 1
             expect(end["playing"], f"{what}: playback stopped")
             expect(
                 abs(moved - elapsed * rate) < 1.5,

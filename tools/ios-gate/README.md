@@ -41,7 +41,11 @@ of what failed. `<device>-shelf-return-<bundle>.json` holds the touches, clicks
 and native-shell messages around each tap. When the app stops answering,
 `hang-<device>-<n>-*.log` holds samples of the app and its web process, the
 app's log and the state of the Mac's audio service. `<device>-tap-window-*.json`
-and `<device>-first-paint-*.json` hold what those checks recorded. Finished work is kept per suite as long as its inputs (sources,
+and `<device>-first-paint-*.json` hold what those checks recorded. When an update
+does not arrive or its reader does not start, `iphone-update.json` (or `-rollback`,
+`-second-update`) says how far it came: what the app asked of the server, the
+versions and files the shell holds, the stages of the page's start, and whether the
+native host and IndexedDB still answer. Finished work is kept per suite as long as its inputs (sources,
 gate, machine) stay the same. After a complete call that failed, the next one
 repeats what failed and still names the earlier failure in the notes; `perf`
 adds two runs to the failed cases instead of discarding any.
@@ -60,7 +64,10 @@ adds two runs to the failed cases instead of discarding any.
 - `skipped` means that the Simulator or this Mac cannot decide, not that it
   passed. The next call after a complete one repeats what was skipped because
   the Mac could not play sound.
-- `tap_window` swipes back and taps after a chosen delay, 21 times. A round counts
+- `tap_window` swipes back and taps 250, 300 or 400 ms later, 21 times. Sooner is
+  not possible: iOS finishes the synthetic swipe only then, so a touch of its own
+  arrives after 210 to 240 ms whatever was asked. It says nothing about a faster
+  person, except that the page's `ready` time is part of the remark. A round counts
   only if the finger came down within 40 ms of that delay; touch events carry the
   time, and a tap that the page never saw is placed by when it was sent. It fails
   when a tap is lost after the page said that it is ready. A tap before that is
