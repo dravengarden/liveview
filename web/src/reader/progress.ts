@@ -64,7 +64,9 @@ export function createReadingProgress(
     let store = stores.get(path);
     if (!store) {
       store = mirroredStore<number>({
-        initial: ratios.get(path) ?? 0,
+        // Equal to no position: the store sends only changes, and the first one
+        // written here is news to the server.
+        initial: Number.NaN,
         remote: progressBackend(path),
         // Reading progress: a few hundred ms of scroll settles before we save.
         push: { debounceMs: SAVE_DEBOUNCE_MS },

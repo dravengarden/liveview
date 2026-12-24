@@ -271,7 +271,7 @@ test("a position that comes late replaces the one of an older local copy", () =>
   })));
 
 test("a position that comes late does not move a reader who has read on", () =>
-  whenSlow((answerMs) => opening({ answerMs }, async ({ advance, scroller, scrollTo, goTo, kept, savedScroll }) => {
+  whenSlow((answerMs) => opening({ answerMs }, async ({ advance, scroller, scrollTo, goTo, kept, sent, savedScroll }) => {
     // At once, while the page still settles.
     await advance(1_300);
     scrollTo(400);
@@ -280,6 +280,7 @@ test("a position that comes late does not move a reader who has read on", () =>
     goTo(ONE);
     await advance(1_000);
     assert.deepEqual(kept(), { [TWO]: 0.1 }, "the newer reading is kept");
+    assert.deepEqual(sent(), { [TWO]: 0.1 });
     assert.equal(savedScroll(TWO), 0.1);
   })));
 
@@ -304,12 +305,13 @@ test("a tap that scrolls nothing only delays the position", () =>
   }));
 
 test("a request that fails late leaves the first scroll to be saved", () =>
-  whenSlow((answerMs) => opening({ answerMs, fails: true }, async ({ advance, scrollTo, scroller, kept }) => {
+  whenSlow((answerMs) => opening({ answerMs, fails: true }, async ({ advance, scrollTo, scroller, kept, sent }) => {
     await advance(answerMs + 1_000);
     assert.deepEqual(kept(), {});
     scrollTo(800);
     await advance(1_000);
     assert.deepEqual(kept(), { [TWO]: 0.2 });
+    assert.deepEqual(sent(), { [TWO]: 0.2 });
     assert.equal(scroller.scrollTop, 800);
   })));
 
