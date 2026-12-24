@@ -17,6 +17,23 @@ TOUCH_PORT = 4171  # touch/GateTouch.m
 MAX_HANGS = 2  # full reports per device and call
 TOUCH_START = 240  # seconds; the first start on a new, busy simulator needs over 100
 QUIET = {"stdin": subprocess.DEVNULL}
+PULSE = """
+const begun = performance.now();
+let frames = 0, timers = 0, going = true;
+const frame = () => { if (going) { frames++; requestAnimationFrame(frame); } };
+requestAnimationFrame(frame);
+const timer = setInterval(() => { timers++; }, 50);
+globalThis.__gatePulse = { stop() {
+  going = false;
+  clearInterval(timer);
+  return {
+    ms: Math.round(performance.now() - begun), frames, timers,
+    visible: document.visibilityState, focus: document.hasFocus(),
+    moving: document.getAnimations?.().length ?? null,
+  };
+} };
+return true;
+"""
 
 
 class Blocked(RuntimeError):
@@ -96,6 +113,7 @@ class Device:
         self.udid = None
         self.pid = None
         self.hangs = 0
+        self.web_start = None  # hang.web_start, if a report saw it
         self.host = None  # what is wrong with the Mac, once a report found it
         self.label = kind
 
@@ -274,7 +292,7 @@ class Device:
             return "see the earlier hang-*.log"
         base = f"hang-{self.kind}-{self.hangs}"
         try:
-            found, self.host = hang.report(
+            found, self.host, self.web_start = hang.report(
                 os.path.join(self.log_dir, base), self.udid, self.pid,
                 self.answers, self.left,
             )  # fmt: skip
@@ -294,6 +312,20 @@ class Device:
             if not gone or time.monotonic() > deadline:
                 raise RuntimeError(f"page: {answer[5:300]} in {body[:120]!r}")
             time.sleep(0.2)
+
+    def pulse(self):
+        """Whether the page gets frames and timers, and whether it is visible.
+
+        Counted by the page, but timed here: a page without timers cannot say so.
+        """
+        if not self.answers("/eval"):
+            return "the page does not answer"
+        try:
+            self.js(PULSE)
+            time.sleep(1)
+            return self.js("return globalThis.__gatePulse.stop()")
+        except (RuntimeError, ValueError, OutOfBudget) as problem:
+            return f"{type(problem).__name__}: {problem}"[:300]
 
     def audio(self, command=None):
         """Native playback state, read without waking JavaScript."""

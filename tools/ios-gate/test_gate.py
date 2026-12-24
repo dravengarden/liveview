@@ -20,6 +20,8 @@ import checks  # noqa: E402
 import device  # noqa: E402
 import gate  # noqa: E402
 import hang  # noqa: E402
+import mac  # noqa: E402
+import page  # noqa: E402
 import perf  # noqa: E402
 import start  # noqa: E402
 from proc import Children, OutOfBudget  # noqa: E402
@@ -286,6 +288,13 @@ Call graph:
 """
 
 
+NAMES = (
+    "prepare the old app", "interrupted download", "update to the new bundle",
+    "back to the old bundle", "update again", "cold start after the update",
+    "playback through the updates",
+)  # fmt: skip
+
+
 class Hang(Fixture):
     def test_the_main_thread_is_named(self):
         self.assertEqual(
@@ -299,7 +308,7 @@ class Hang(Fixture):
         os.makedirs(self.out)
         phone = device.Device("iphone", self.cache, Children(), self.out)
         with mock.patch.object(device, "ask", side_effect=device.socket.timeout), \
-                mock.patch.object(hang, "report", return_value=("main thread in x", None)):  # fmt: skip
+                mock.patch.object(hang, "report", return_value=("main thread in x", None, None)):  # fmt: skip
             with self.assertRaisesRegex(device.Blocked, "/audio for 15 s; main thread in x"):
                 phone.audio()
 
@@ -537,7 +546,7 @@ class Silence(Fixture):
             with mock.patch.object(hang, "output", return_value=""), \
                     mock.patch.object(hang, "coreaudiod", return_value=sample), \
                     mock.patch.object(hang.time, "sleep"):  # fmt: skip
-                _, host = hang.report(
+                _, host, _ = hang.report(
                     os.path.join(self.out, "h"), "u", None, lambda path: True, lambda: 99
                 )
             self.assertEqual(bool(host), blamed)
@@ -553,7 +562,7 @@ class Silence(Fixture):
         os.makedirs(self.out)
         with mock.patch.object(hang, "output", return_value=asked), \
                 mock.patch.object(hang, "coreaudiod", return_value="[timed out]"):  # fmt: skip
-            _, host = hang.report(
+            _, host, _ = hang.report(
                 os.path.join(self.out, "h"), "u", None, lambda path: True, lambda: 99
             )
         self.assertEqual(host, hang.NO_ANSWER)
@@ -562,6 +571,200 @@ class Silence(Fixture):
         results = runs(perf.skipped("why"), perf.skipped("why"), case="psheet")
         self.assertEqual(perf.compare(results)[1], [])
         self.assertTrue(perf.compare(runs(perf.broken("x"), run_of()))[1])
+
+
+class Stalled(Fixture):
+    """A Mac that stands still decides nothing; everything else stays a failure."""
+
+    REQUEST = (
+        "2026-01-01 10:00:0{0}.000 Df LiveView[7:{1}] Launching process with config: "
+        "com.apple.WebKit.WebContent\n"
+        "2026-01-01 10:00:0{0}.100 Df LiveView[7:{1}] Launched process with PID: {2}\n"
+    )
+    WORD = "2026-01-01 10:00:{0} Df LiveView[7:1] (WebKit) WebContent[{1}] hello\n"
+
+    def test_the_start_of_the_web_process_is_timed(self):
+        log = self.REQUEST.format(1, "a1", 50) + self.WORD.format("01.500", 50)
+        start = {"asked": 36001, "launched": 0.1, "spoke": 0.5}
+        self.assertEqual(hang.web_start(log), start)
+        # Another process speaks sooner; the last request decides.
+        log += self.REQUEST.format(2, "b2", 60)
+        self.assertIsNone(hang.web_start(log + self.WORD.format("03.000", 50))["spoke"])
+        self.assertEqual(hang.web_start(log + self.WORD.format("36.000", 60))["spoke"], 34.0)
+        self.assertIsNone(hang.web_start("nothing"))
+
+    def test_a_long_log_keeps_its_start_and_its_end(self):
+        kept = hang.both_ends("a" + "x" * 2 * hang.HEAD + "z")
+        self.assertTrue(kept.startswith("ax") and kept.endswith("xz"))
+        self.assertLess(len(kept), hang.HEAD + 50)
+
+    def test_the_display_may_sleep_only_if_its_timer_runs(self):
+        for timer, asleep, may in ((0, False, False), (10, False, True), (0, True, True)):
+            found = {"power": f" sleep 1\n displaysleep   {timer}\n", "display": {"asleep": asleep}}
+            self.assertEqual(mac.may_sleep(found), may)
+
+    def verdict(self, late=0.0, slow=0.0, asleep=False, pulse=None, start=None, since=5):
+        watch, now = mac.Watch(), time.monotonic()
+        watch.late, watch.slow = [(now, late), (now - 90, 99)], [(now, slow), (now - 90, 99)]
+        if start:
+            start = dict(zip(("asked", "launched", "spoke"), start))
+        found = {"display": {"asleep": asleep}, "load": [500, 500, 500]}
+        return mac.verdict(watch, now - since, found, pulse, start)
+
+    def test_only_proof_blames_the_mac(self):
+        clock = time.localtime()
+        today = clock.tm_hour * 3600 + clock.tm_min * 60 + clock.tm_sec
+        # Load, a slow second and an older stall prove nothing.
+        self.assertIsNone(self.verdict(late=1.0, slow=2.0))
+        self.assertIn("stood still for 4 s", self.verdict(late=4.0))
+        self.assertIn("does nothing", self.verdict(slow=6.0))
+        self.assertIsNone(self.verdict(start=(today - 2, 0.9, 1.0)))
+        self.assertIn("needed 34 s", self.verdict(start=(today - 40, 34.0, 35.0), since=60))
+        self.assertIsNone(self.verdict(start=(today - 300, 34.0, 35.0), since=60))
+        # A late first word may be the app's own main thread.
+        self.assertIsNone(self.verdict(start=(today - 40, 0.3, 34.0), since=60))
+        # A page without frames is only excused if the display sleeps.
+        self.assertIsNone(self.verdict(pulse={"frames": 0, "timers": 0}))
+        self.assertIn("no frames", self.verdict(pulse={"frames": 0}, asleep=True))
+        self.assertIsNone(self.verdict(pulse={"frames": 60}, asleep=True))
+
+    def test_the_watch_sees_a_program_that_starts_slowly(self):
+        watch = mac.Watch(spawn=(sys.executable, "-c", "import time; time.sleep(.4)"))
+        since = time.monotonic()
+        watch.start()
+        self.addCleanup(watch.stop)
+        while not watch.slow and time.monotonic() - since < 20:
+            time.sleep(0.05)
+        self.assertGreaterEqual(watch.worst(since)[1], 0.4)
+        self.assertEqual(watch.worst(time.monotonic()), (0, 0))
+
+    def body(self, broken=()):
+        self.ran = []
+
+        def shelf(*_):
+            self.ran.append("shelf")
+            if "shelf" in broken:
+                raise AssertionError("gone")
+
+        def offline(*_):
+            self.ran.append("offline")
+            if "offline" in broken:
+                raise AssertionError("empty")
+
+        plan = [("iphone", shelf, "new"), ("iphone", offline, "new")]
+        return {"functional_plan": staticmethod(lambda: plan), "open_device": lambda *_: None,
+                "use": lambda *_: None, "settle": lambda *_: None}  # fmt: skip
+
+    def test_an_undecided_check_never_passes_and_is_repeated(self):
+        with mock.patch.object(mac, "verdict", return_value="the Mac stood still"):
+            code, data = self.call("functional", self.body(["shelf"]))
+        self.assertEqual((code, data["ok"], data["complete"]), (2, False, False))
+        self.assertEqual((data["tests_passed"], data["tests_failed"]), (1, 0))
+        self.assertTrue(data["notes"][0].startswith("UNDECIDED iphone/new/shelf: the Mac"))
+        self.assertIn("seen: gone", data["notes"][0])
+        code, data = self.call("functional", self.body())
+        self.assertEqual((code, self.ran), (0, ["shelf"]))
+        self.assertTrue(any(n.startswith("earlier attempt undecided") for n in data["notes"]))
+
+    def test_an_unexplained_failure_stays_one_with_the_state_of_the_mac(self):
+        code, _ = self.call("functional", self.body(["shelf"]))
+        self.assertEqual(code, 1)
+        with open(os.path.join(self.out, "mac.json"), encoding="utf-8") as source:
+            seen = json.load(source)["seen"]
+        self.assertEqual([s["when"] for s in seen], ["start", "iphone/new/shelf"])
+        self.assertIn("load", seen[1])
+
+    def test_a_decided_failure_counts_beside_an_undecided_one(self):
+        with mock.patch.object(mac, "verdict", side_effect=["stood still", None]):
+            code, data = self.call("functional", self.body(["shelf", "offline"]))
+        self.assertEqual((code, data["tests_failed"], data["complete"]), (1, 1, False))
+
+    def test_a_broken_set_up_is_named_by_the_next_call(self):
+        def boot(*_):
+            raise RuntimeError("no boot")
+
+        for reason, code, word in ((None, 1, "failed"), ("stood still", 2, "undecided")):
+            with mock.patch.object(mac, "verdict", return_value=reason):
+                got, data = self.call("functional", dict(self.body(), open_device=boot))
+            self.assertEqual((got, data["ok"], data["complete"]), (code, False, False))
+        code, data = self.call("functional", self.body())
+        self.assertEqual(code, 0)
+        for word in ("failed", "undecided"):
+            self.assertTrue(any(
+                n.startswith(f"earlier attempt {word}") and "no boot" in n for n in data["notes"]
+            ))  # fmt: skip
+
+    def test_a_display_that_sleeps_is_woken_for_the_call_only(self):
+        body = dict(self.body(), look=lambda *_: {"power": "", "display": {"asleep": True}})
+        with mock.patch.object(Children, "start") as start, mock.patch.object(gate.time, "sleep"):
+            _, data = self.call("functional", body)
+        command = start.call_args[0][0]
+        self.assertEqual(command[0], "/usr/bin/caffeinate")
+        self.assertIn("-t", command)
+        self.assertTrue(any("caffeinate" in n for n in data["notes"]))
+
+
+class Story(Fixture):
+    """Every call tells the update story again and remembers how it ended before."""
+
+    def tell(self, *problems, reason=None):
+        def run(story):
+            for number, problem in enumerate(problems):
+                def part(problem=problem):
+                    if problem:
+                        raise problem
+                story.record(NAMES[number], part)
+
+        def open_device(gate_, _):
+            gate_.device, gate_.page = mock.Mock(web_start=None), mock.Mock()
+            gate_.device.pulse.return_value = None
+            gate_.backend = gate_.old = gate_.new = mock.Mock()
+
+        with mock.patch.object(checks.Update, "run", run), \
+                mock.patch.object(gate.Gate, "old", None, create=True), \
+                mock.patch.object(gate.Gate, "new", None, create=True), \
+                mock.patch.object(mac, "verdict", return_value=reason):  # fmt: skip
+            return self.call("update", {"open_device": open_device, "install": lambda _: None})
+
+    def test_it_passes_twice_and_an_earlier_failure_stays_visible(self):
+        good = [None] * len(NAMES)
+        code, data = self.tell(AssertionError("sheet stays"), *good[1:])
+        self.assertEqual((code, data["tests_failed"]), (1, 1))
+        for times in (1, 2):
+            code, data = self.tell(*good)
+            self.assertEqual((code, data["tests_passed"]), (0, len(NAMES)))
+            notes = "\n".join(data["notes"])
+            self.assertIn(f"passed completely {times} of {times + 1} times", notes)
+            self.assertIn("failed at prepare the old app: sheet stays", notes)
+
+    def test_a_stalled_mac_leaves_the_story_undecided(self):
+        good = [None] * len(NAMES)
+        code, data = self.tell(None, AssertionError("late"), *good[2:], reason="stood still")
+        self.assertEqual((code, data["ok"], data["complete"]), (2, False, False))
+        self.assertIn("passed completely 0 of 1 times", "\n".join(data["notes"]))
+        code, data = self.tell(*good)
+        self.assertEqual(code, 0)
+        self.assertIn("undecided at interrupted download", "\n".join(data["notes"]))
+
+
+class Sheet(unittest.TestCase):
+    def test_a_sheet_that_stays_says_what_the_page_heard(self):
+        with tempfile.TemporaryDirectory() as root:
+            phone = mock.Mock(log_dir=root, kind="iphone")
+            phone.gesture.return_value = [[1, 2]]
+            phone.pulse.return_value = {"frames": 0, "timers": 20}
+            heard = {"heard": [[1, "pointerdown", 1, 1], [2, "pointercancel", 1, 9]]}
+            box = {"x": 0, "y": 60, "w": 400, "h": 814, "label": "Settings"}
+            one = page.Page(phone)
+            one.height = 874
+            with mock.patch.object(one, "js", side_effect=lambda b: heard if "?? null" in b else None), \
+                    mock.patch.object(one, "dialog", return_value=box), \
+                    mock.patch.object(one, "box", return_value=None), \
+                    mock.patch.object(page.time, "sleep"):  # fmt: skip
+                with self.assertRaisesRegex(page.Missing, "Settings sheet stays; 6 attempts.*"
+                                            "1 pointers go down, 0 up and 1 cancelled"):  # fmt: skip
+                    one.dismiss()
+            self.assertTrue(os.path.exists(os.path.join(root, "iphone-sheet-stays.json")))
 
 
 class State(Fixture):

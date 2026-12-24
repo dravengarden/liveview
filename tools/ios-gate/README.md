@@ -28,8 +28,8 @@ new one, which prepares itself for minutes, 500.
 
 ## Result
 
-Exit 0: complete and passed. 1: failed. 2: out of budget or stopped by a
-signal; call again with the same cache. `DIR/gate.json` is always valid:
+Exit 0: complete and passed. 1: failed. 2: out of budget, stopped by a signal, or
+undecided because the Mac stood still; call again with the same cache. `DIR/gate.json` is always valid:
 
 ```json
 {"ok": true, "complete": true, "step": "", "tests_passed": 0, "tests_failed": 0,
@@ -49,6 +49,27 @@ native host and IndexedDB still answer. Finished work is kept per suite as long 
 gate, machine) stay the same. After a complete call that failed, the next one
 repeats what failed and still names the earlier failure in the notes; `perf`
 adds two runs to the failed cases instead of discarding any.
+
+`update` tells its whole story in every call, also after it has passed, so call it
+again for another pass. The notes count the complete passes and name every earlier
+story that did not pass; a changed gate or source starts the count again.
+
+## A Mac that stands still
+
+`mac.json` records the Mac at the start of a suite and at every failure: display,
+power, load, memory and the busiest processes, and for a failure also whether the
+page got frames and timers and was visible (`pulse`). A watch beside the suite
+measures how late the gate's own clock is and, except during `perf`, how long a
+program takes to start that does nothing.
+
+A failure becomes `UNDECIDED`, never passed, only with proof from outside the
+reader and within the step that failed: the clock was 3 seconds late, that program
+took 5 seconds, the system took 10 seconds to create WebKit's web process, or the
+display sleeps and the page gets no frames. The next call repeats that part. High
+load alone proves nothing: such a failure stays a failure. When a display sleeps
+or its timer allows it to, `caffeinate` keeps it on until the call ends, and a
+note says so. When a sheet does not go away, `<device>-sheet-stays.json` tells
+which touches the page received.
 
 ## Reading the numbers
 

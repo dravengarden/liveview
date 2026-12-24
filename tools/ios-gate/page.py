@@ -48,6 +48,29 @@ return open[open.length - 1] || null;
 """
 
 
+# What the page hears of the finger that drags a sheet. Only counts movements.
+POINTERS = """
+const heard = [], stop = new AbortController();
+let moves = 0;
+for (const kind of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel',
+  'lostpointercapture', 'touchstart', 'touchend', 'touchcancel'])
+  addEventListener(kind, (e) => {
+    if (kind === 'pointermove') { moves++; return; }
+    if (heard.length < 200)
+      heard.push([Date.now(), kind, Math.round(e.clientX ?? -1), Math.round(e.clientY ?? -1)]);
+  }, { capture: true, passive: true, signal: stop.signal });
+globalThis.__gatePointers = { stop() {
+  stop.abort();
+  const sheet = [...document.querySelectorAll('[role=dialog]')].map((e) => ({
+    label: e.getAttribute('aria-label'), transform: getComputedStyle(e).transform,
+    style: e.getAttribute('style'), moving: 'detentMoving' in e.dataset,
+    visible: getComputedStyle(e).visibility,
+  }));
+  return { heard, moves, sheet, now: Date.now() };
+} };
+"""
+
+
 class Missing(RuntimeError):
     pass
 
@@ -84,7 +107,7 @@ class Page:
         )
 
     def tap_at(self, x, y):
-        self.device.gesture([(0, x, y), (0.05, x, y)])
+        return self.device.gesture([(0, x, y), (0.05, x, y)])
 
     def tap(self, query, seconds=8):
         deadline = time.monotonic() + seconds
@@ -109,7 +132,7 @@ class Page:
         return points
 
     def drag(self, *line, **options):
-        self.device.gesture(self.stroke(*line, **options))
+        return self.device.gesture(self.stroke(*line, **options))
 
     def flick(self, up=True, reach=0.42):
         x = self.width * (0.45 if self.width < 600 else 0.6)
@@ -186,20 +209,38 @@ class Page:
 
     def dismiss(self):
         """Drag the open sheet away, or tap beside a dialog that has no drag."""
+        self.js(POINTERS)
+        tried = []
         for attempt in range(6):
             box = self.dialog()
             if not box:
+                self.js("globalThis.__gatePointers?.stop()")
                 return
+            sent = None
             if attempt and self.box(CLOSE):
                 self.tap(CLOSE)  # a full-height sheet may scroll instead
             elif box["y"] + box["h"] < self.height - 20:
-                self.tap_at(8, self.height * 0.5)
+                sent = self.tap_at(8, self.height * 0.5)
             else:
                 x = box["x"] + box["w"] / 2
                 top = max(box["y"], 0) + (14 if box["y"] > 30 else 78)
-                self.drag(x, top, x, self.height * 0.93, 0.22)
+                sent = self.drag(x, top, x, self.height * 0.93, 0.22)
+            tried.append({"box": box, "sent_finished": sent})
             time.sleep(0.6)
-        raise Missing(f"the {box['label'] or 'open'} sheet stays")
+        raise Missing(f"the {box['label'] or 'open'} sheet stays; {self.stuck(tried)}")
+
+    def stuck(self, tried):
+        """Whether the page heard the fingers that did not move a sheet away."""
+        seen = self.js("return globalThis.__gatePointers?.stop() ?? null")
+        seen = seen or {"heard": [], "problem": "the page was loaded again meanwhile"}
+        pulse = self.device.pulse()
+        self.save("sheet-stays", {"tried": tried, "page": seen, "pulse": pulse})
+        kinds = [kind for _, kind, *_ in seen["heard"]]
+        return (
+            f"{len(tried)} attempts, the page heard {kinds.count('pointerdown')} pointers go "
+            f"down, {kinds.count('pointerup')} up and {kinds.count('pointercancel')} cancelled; "
+            f"in one second: {json.dumps(pulse)}"
+        )
 
     # -- playback -------------------------------------------------------------
 

@@ -4,7 +4,7 @@
     python3 -B tools/ios-gate/gate.py --suite probe|functional|perf|update \\
         --out DIR --cache DIR --budget-s SECONDS
 
-Exit 0: complete and passed. 1: failed. 2: out of budget, call again.
+Exit 0: complete and passed. 1: failed. 2: out of budget or undecided, call again.
 See README.md in this directory.
 """
 import argparse
@@ -29,6 +29,7 @@ import build  # noqa: E402
 import checks  # noqa: E402
 import device as devices  # noqa: E402
 import library  # noqa: E402
+import mac  # noqa: E402
 import netlib  # noqa: E402
 import perf  # noqa: E402
 from page import Missing, Page  # noqa: E402
@@ -49,7 +50,8 @@ MAX_SHOTS = 16
 MAX_NOTES = 40
 MAX_LOG = 1_000_000
 MAX_OUT = 14 * 1024 * 1024  # the whole output directory
-URGENT = ("FAILED", "SKIPPED", "missing", "out of budget", "stopped")
+URGENT = ("FAILED", "UNDECIDED", "SKIPPED", "missing", "out of budget", "stopped")
+EARLIER = ("earlier", "attempt failed")  # a repeat must not push these out
 MAX_RUNS = 7
 SYNC_RATE = 300_000  # bytes per second of content during a load run
 CONTROLS = (checks.shelf_return, checks.cold_resume)  # the old bundle has these defects
@@ -80,6 +82,7 @@ class Report:
         self.out = out
         self.path = os.path.join(out, "gate.json")
         self.shots = 0
+        self.step_begun = time.monotonic()
         shutil.rmtree(os.path.join(out, "screenshots"), ignore_errors=True)
         self.log = open(os.path.join(out, "gate.log"), "a", encoding="utf-8")
         self.data = {
@@ -106,6 +109,7 @@ class Report:
             self.note(text)
         else:
             self.data["step"] = text
+            self.step_begun = time.monotonic()
         self.say(text)
         self.write()
 
@@ -115,7 +119,10 @@ class Report:
         notes = self.data["notes"]
         if text not in notes:
             notes.append(text)
-            notes.sort(key=lambda line: not line.startswith(URGENT))
+            notes.sort(
+                key=lambda line: 0 if line.startswith(URGENT)
+                else 1 if line.startswith(EARLIER) else 2
+            )  # fmt: skip
             del notes[MAX_NOTES:]
 
     def raw(self, name, value):
@@ -264,6 +271,9 @@ class Gate:
         self.backend = None
         self.device = None
         self.page = None
+        self.undecided = False  # whether the Mac kept this call from a verdict
+        self.watch = mac.Watch(quiet=self.suite == "perf")
+        self.seen = []  # the Mac at the start and at every failure
         with open(os.path.join(HERE, "recorder.js"), encoding="utf-8") as source:
             self.recorder = source.read()
 
@@ -327,6 +337,52 @@ class Gate:
     def try_sound_again(self):
         self.silence.results.clear()
         self.silence.save()
+
+    # -- the Mac --------------------------------------------------------------
+
+    def look(self, name, since=None):
+        """Record the state of the Mac and of the page. Returns the record."""
+        found = {"when": name}
+        if since is not None:
+            # The page first: asking the Mac takes a while.
+            found["pulse"] = self.device.pulse() if self.device and self.page else None
+            found["latest_beat"], found["slowest_program"] = self.watch.worst(since)
+            found["web_process"] = self.device and self.device.web_start
+        found.update(mac.facts(self.clock.left))
+        self.seen.append(found)
+        self.report.raw("mac.json", {"seen": self.seen, "load": self.watch.load})
+        return found
+
+    def blame(self, name, since):
+        """Why the Mac is behind a failure, or None. Never raises."""
+        try:
+            found = self.look(name, since)
+            return mac.verdict(
+                self.watch, since, found, found["pulse"], found["web_process"]
+            )
+        except Exception as problem:  # evidence is never worth the result
+            self.report.say(f"no record of the Mac: {type(problem).__name__}: {problem}")
+            return self.watch.stalled(since)
+
+    def keep_awake(self, found):
+        """Keep the display on during this call, if it would not stay on by itself."""
+        if not mac.may_sleep(found):
+            return
+        asleep = found["display"].get("asleep")
+        self.report.note(
+            f"the display {'sleeps' if asleep else 'may fall asleep'}: caffeinate keeps it on"
+        )
+        # -u also wakes a display that sleeps already.
+        self.children.start(
+            [
+                "/usr/bin/caffeinate", "-d", "-i", *(["-u"] if asleep else []),
+                "-t", int(self.clock.left() + CLEANUP),
+            ],
+            subprocess.DEVNULL,
+        )  # fmt: skip
+        if asleep:
+            time.sleep(3)
+            self.look("after caffeinate")
 
     # -- the device -----------------------------------------------------------
 
@@ -407,9 +463,12 @@ class Gate:
         plan += [("iphone", c, "old") for c in COMPARED + CONTROLS]
         return plan + [("ipad", c, "new") for c in checks.ALL]
 
+    def functional_names(self):
+        return [f"{k}/{side}/{c.__name__}" for k, c, side in self.functional_plan()]
+
     def functional(self):
         plan = self.functional_plan()
-        names = [f"{k}/{side}/{c.__name__}" for k, c, side in plan]
+        names = self.functional_names()
         self.retry_failed(names)
         side_in_use = None
         for (kind, check, side), name in zip(plan, names):
@@ -441,6 +500,8 @@ class Gate:
         """Run one check and keep its verdict."""
         self.report.step(name)
         begun = time.monotonic()
+        if self.device:
+            self.device.web_start = None
         try:
             verdict, remark = "passed", function()
         except checks.Unclear as problem:
@@ -448,6 +509,7 @@ class Gate:
         except devices.Blocked as problem:
             if problem.host:
                 self.report.say(str(problem))
+                self.blame(name, begun)
                 self.fell_silent(problem.host)
                 self.skip(name, problem.host)
                 self.relaunch()
@@ -462,10 +524,18 @@ class Gate:
         self.report.say(f"{name}: {verdict} in {seconds} s: {remark}")
         if verdict != "passed":
             self.report.shot(self.device, f"{name}-{verdict}")
-        self.state.put(name, {"verdict": verdict, "remark": remark, "seconds": seconds})
+        result = {"verdict": verdict, "remark": remark, "seconds": seconds}
+        if verdict == "failed":
+            reason = self.blame(name, begun)
+            if reason:
+                self.report.say(f"{name}: undecided: {reason}")
+                result.update(
+                    verdict="skipped", stalled=True, remark=f"{reason}; seen: {remark}"
+                )
+        self.state.put(name, result)
         if verdict == "failed":
             self.relaunch()
-        return verdict
+        return result["verdict"]
 
     def relaunch(self):
         """Leave a clean page for the next check."""
@@ -482,7 +552,12 @@ class Gate:
             return
         for name in names:
             result = self.state.results[name]
-            if result.get("host"):
+            if result.get("stalled"):
+                self.state.data.setdefault("undecided", []).append(
+                    f"{name}: {result['remark']}"
+                )
+                del self.state.results[name]
+            elif result.get("host"):
                 self.try_sound_again()
                 del self.state.results[name]
             elif result["verdict"] == "failed" and "/old/" not in name:
@@ -497,6 +572,11 @@ class Gate:
         for name in names:
             result = self.state.results.get(name)
             if not result:
+                continue
+            if result.get("stalled"):
+                self.undecided = True
+                counts["skipped"] += "/old/" not in name
+                self.report.note(f"UNDECIDED {name}: {result['remark']}")
                 continue
             if name.split("/")[-1] in compared and "/old/" in name:
                 self.report.note(f"old bundle, {name} {result['verdict']}: {result['remark']}")
@@ -513,9 +593,14 @@ class Gate:
             self.report.note(f"{prefix}{name}: {result['remark']}")
         for line in self.state.data["earlier"]:
             self.report.note(f"earlier attempt failed: {line}")
+        for line in self.state.data.get("undecided", []):
+            self.report.note(f"earlier attempt undecided: {line}")
         self.report.raw(f"{self.suite}.json", self.state.data)
         self.report.data.update({f"tests_{k}": v for k, v in counts.items()})
-        self.report.data["complete"] = all(n in self.state.results for n in names)
+        # What the Mac kept from being decided is still to do.
+        self.report.data["complete"] = (
+            all(n in self.state.results for n in names) and not self.undecided
+        )
         self.report.data["ok"] = self.report.data["complete"] and not counts["failed"]
 
     # -- update ---------------------------------------------------------------
@@ -526,17 +611,20 @@ class Gate:
             "back to the old bundle", "update again", "cold start after the update",
             "playback through the updates",
         ]  # fmt: skip
-        finished = all(name in self.state.results for name in names)
-        again = any(
-            r["verdict"] == "failed" or r.get("host") for r in self.state.results.values()
-        )
-        if finished and not again:
-            self.tally(names)
-            return
-        if finished:
-            self.retry_failed(names)
-        # The story only makes sense in one piece, so it is told from the start.
+        # The story only makes sense in one piece, so every call tells it from the
+        # start. How it ended before stays in the state and in the notes.
+        stories = self.state.data.setdefault("stories", [])
+        if self.state.results:  # stopped by a signal
+            stories.append({"at": "?", "end": "stopped"})
+        if any(story["end"] == "passed without playback" for story in stories[-1:]):
+            self.try_sound_again()
         self.state.results.clear()
+        self.state.save()
+        for number, story in enumerate(stories, 1):
+            if not story["end"].startswith("passed"):
+                self.report.note(
+                    f"earlier update story {number} at {story['at']}: {story['end']}"
+                )
         self.clock.need(UPDATE, "the update story")
         self.open_device("iphone")
         self.clock.need(UPDATE - 90, "the update story")
@@ -546,13 +634,16 @@ class Gate:
             os.unlink(marker)  # the next suite starts from a clean app again
 
         def record(name, function):
-            broken = any(
-                r["verdict"] == "failed" or r.get("host") for r in self.state.results.values()
-            )
+            broken = next(
+                (r for r in self.state.results.values()
+                 if r["verdict"] == "failed" or r.get("host") or r.get("stalled")),
+                None,
+            )  # fmt: skip
             if broken:
+                end = "failed" if broken["verdict"] == "failed" else "is undecided"
                 self.state.put(
                     name,
-                    {"verdict": "skipped", "remark": "an earlier part failed", "seconds": 0},
+                    {"verdict": "skipped", "remark": f"an earlier part {end}", "seconds": 0},
                 )
                 return
             self.clock.need(20, name)
@@ -563,15 +654,35 @@ class Gate:
         )
         try:
             story.run()
-        except OutOfBudget:
-            self.state.results.clear()
-            self.state.save()
+        except OutOfBudget as reason:
+            self.end_story(stories, f"out of budget at {reason}")
             raise
         finally:
             if story.silent and not self.silent():
                 self.fell_silent(story.silent)
         self.report.shot(self.device, "after-the-update")
         self.tally(names)
+        self.end_story(stories, self.story_end())
+        passed = sum(1 for one in stories if one["end"] == "passed")
+        self.report.note(f"the update story passed completely {passed} of {len(stories)} times")
+        self.report.raw("update.json", self.state.data)
+
+    def end_story(self, stories, end):
+        stories.append({"at": time.strftime("%Y-%m-%d %H:%M"), "end": end,
+                        "parts": dict(self.state.results)})  # fmt: skip
+        self.state.results.clear()
+        self.state.save()
+
+    def story_end(self):
+        """How the story just told ended, in words."""
+        results = self.state.results
+        for name, result in results.items():
+            if result.get("stalled"):
+                return f"undecided at {name}: {result['remark']}"
+            if result["verdict"] == "failed":
+                return f"failed at {name}: {result['remark']}"
+        whole = all(result["verdict"] == "passed" for result in results.values())
+        return "passed" if whole else "passed without playback"
 
     # -- perf -----------------------------------------------------------------
 
@@ -651,9 +762,12 @@ class Gate:
             self.backend.origin.rate = 0
 
     def perf_case(self, name, case, load):
-        lost = []  # what broke while measuring; a repeat must not hide it
+        # What broke while measuring; a repeat must not hide it, nor may a later call.
+        kept = self.state.data.setdefault("lost", {})
+        lost = kept.setdefault(name, [])
         for attempt in (1, 2):
-            mark = time.time()
+            mark, since = time.time(), time.monotonic()
+            self.device.web_start = None
             try:
                 result = perf.measure(self.page, case)
             except devices.Blocked as problem:
@@ -675,10 +789,20 @@ class Gate:
             if not result.get("error"):
                 break
             self.report.shot(self.device, name)
+            reason = self.blame(name, since)
+            if reason:
+                self.undecided = True
+                self.report.note(f"UNDECIDED {name}: {reason}; seen: {result['error']}")
+                self.state.data.setdefault("undecided", []).append(f"{name}: {reason}")
+                self.state.save()
+                self.relaunch()
+                return
             self.state.data["earlier"].append(f"{name}: {result['error']}")
             if not result["error"].startswith("set-up"):
                 lost.append(result["error"])
+            self.state.save()
             self.page.launch()
+        kept.pop(name, None)
         self.state.put(name, result)
         self.report.say(
             f"{name}: frames {result['frames']} loops {result['loops']} "
@@ -731,6 +855,8 @@ class Gate:
                     self.report.note(f"no sync traffic during {row['device']} {row['case']}")
         for line in self.state.data["earlier"]:
             self.report.note(f"attempt failed: {line}")
+        for line in self.state.data.get("undecided", []):
+            self.report.note(f"earlier attempt undecided: {line}")
         for remark in remarks:
             self.report.note(f"remark: {remark}")
         self.report.note(f"{len(self.state.results)} measured runs; table in perf-table.log")
@@ -748,16 +874,40 @@ class Gate:
         self.build()
         begun = time.monotonic()
         try:
+            self.watch.start()
+            self.keep_awake(self.look("start"))
             {"functional": self.functional, "update": self.update, "perf": self.perf}[
                 self.suite
             ]()
         except (OutOfBudget, Stopped):
             if self.suite == "functional":
-                names = [f"{k}/{s}/{c.__name__}" for k, c, s in self.functional_plan()]
-                self.tally(names)
+                self.tally(self.functional_names())
             raise
+        except Exception as problem:  # outside a check: the set-up broke
+            step = self.report.data["step"]
+            reason = self.blame(step, self.report.step_begun)
+            seen = f"{step}: {type(problem).__name__}: {problem}"
+            if self.suite == "functional":
+                self.tally(self.functional_names())
+            # The next call goes on from here; it must still name this.
+            if not reason:
+                self.state.data["earlier"].append(seen)
+                self.state.save()
+                raise
+            self.state.data.setdefault("undecided", []).append(f"{seen}: {reason}")
+            self.state.save()
+            self.report.say(traceback.format_exc())
+            self.report.note(f"UNDECIDED {step}: {reason}; seen: {problem}")
+            self.undecided = True
         finally:
             self.report.data["test_ms"] = int((time.monotonic() - begun) * 1000)
+            self.watch.stop()
+            self.report.raw("mac.json", {"seen": self.seen, "load": self.watch.load})
+        if self.undecided:
+            # A failure that was decided counts, whatever the Mac did to the rest.
+            self.report.note("undecided parts are repeated by the next call")
+            self.report.data.update(ok=False, complete=False)
+            return 1 if self.report.data["tests_failed"] else 2
         return 0 if self.report.data["ok"] else 1
 
     def stop(self):

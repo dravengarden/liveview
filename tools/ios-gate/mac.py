@@ -1,0 +1,181 @@
+"""Is it the Mac that stands still, or the page?
+
+A watch runs beside every suite. It sleeps a little and looks how late it woke,
+and now and then starts a program that does nothing. Neither involves the
+Simulator or the reader, so when they are late, the Mac is. `facts` adds what
+explains it: display, power, load, memory and the busiest processes.
+
+Everything here observes. The one thing it changes is that `caffeinate` keeps a
+display awake that is asleep or may fall asleep during the call.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+
+BEAT = 0.25  # seconds between two looks at the clock
+SPAWN_EVERY = 10  # seconds between two starts of a program
+LATE = 3.0  # seconds a beat may be late before the Mac counts as stalled
+SLOW_SPAWN = 5.0  # seconds; a program that does nothing takes milliseconds
+SLOW_START = 10.0  # seconds to create WebKit's web process; it takes less than one
+SAMPLES = 400  # lines of load kept in the record
+
+# In a process of its own: CoreGraphics is not made for one without a session.
+DISPLAY = """
+import ctypes, json
+cg = ctypes.CDLL('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+cg.CGMainDisplayID.restype = ctypes.c_uint32
+main = cg.CGMainDisplayID()
+count = ctypes.c_uint32()
+cg.CGGetOnlineDisplayList(0, None, ctypes.byref(count))
+asleep = bool(cg.CGDisplayIsAsleep(ctypes.c_uint32(main))) if main else None
+print(json.dumps({'main': main, 'online': count.value, 'asleep': asleep}))
+"""
+
+
+def ask(command, seconds=8, left=lambda: 3600.0):
+    """What a command printed, or why it did not."""
+    seconds = min(seconds, left() - 5)
+    if seconds < 1:
+        return "[no time left to ask]"
+    try:
+        done = subprocess.run(
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, timeout=seconds,
+        )  # fmt: skip
+        return done.stdout.decode("utf-8", "replace").strip()
+    except subprocess.TimeoutExpired:
+        return f"[no answer in {seconds} s]"
+    except OSError as problem:
+        return f"[{problem}]"
+
+
+def display(left=lambda: 3600.0):
+    said = ask([sys.executable, "-I", "-c", DISPLAY], left=left)
+    try:
+        return json.loads(said)
+    except ValueError:
+        return {"asleep": None, "problem": said[-200:]}
+
+
+def facts(left=lambda: 3600.0):
+    """The state of the Mac now, within the time that is `left()`."""
+
+    def say(*command):
+        return ask(list(command), left=left)
+
+    listing = say("/bin/ps", "-Aro", "pcpu=,pmem=,etime=,stat=,comm=")
+    events = say("/usr/bin/pmset", "-g", "log").splitlines()
+    return {
+        "at": time.strftime("%H:%M:%S"),
+        "display": display(left),
+        "power": say("/usr/bin/pmset", "-g"),
+        "assertions": say("/usr/bin/pmset", "-g", "assertions")[:3000],
+        "power_events": [
+            line for line in events if re.search(r"Display is turned|\bSleep\b|\bWake\b", line)
+        ][-8:],
+        "thermal": say("/usr/bin/pmset", "-g", "therm"),
+        "load": list(os.getloadavg()),
+        "cores": os.cpu_count(),
+        "memory": say("/usr/bin/memory_pressure", "-Q"),
+        "pressure_and_swap": say(
+            "/usr/sbin/sysctl", "kern.memorystatus_vm_pressure_level", "vm.swapusage"
+        ),
+        "pages": say("/usr/bin/vm_stat"),
+        "busiest": listing.splitlines()[:12],
+        "simulator_window": "/Simulator.app/" in listing,
+    }
+
+
+def may_sleep(found):
+    """Whether the display sleeps, or its timer allows it to."""
+    timer = re.search(r"^\s*displaysleep\s+(\d+)", found["power"], re.M)
+    return found["display"].get("asleep") is True or bool(timer and int(timer.group(1)))
+
+
+class Watch:
+    """Notices when the Mac itself stands still."""
+
+    def __init__(self, spawn=("/usr/bin/true",), quiet=False):
+        """`quiet` starts no programs, for a suite that measures frames."""
+        self.spawn = None if quiet else spawn
+        self.late = []  # (monotonic time of waking, seconds too late)
+        self.slow = []  # (monotonic time of the end, seconds it took)
+        self.load = []
+        self.done = threading.Event()
+        self.lock = threading.Lock()
+        self.threads = [threading.Thread(target=self.beat, daemon=True)]
+        self.threads.append(threading.Thread(target=self.sample, daemon=True))
+
+    def start(self):
+        for thread in self.threads:
+            thread.start()
+        return self
+
+    def stop(self):
+        self.done.set()
+
+    def beat(self):
+        # Wall time: the monotonic clock of macOS stands still while it sleeps.
+        before = time.time()
+        while not self.done.wait(BEAT):
+            now = time.time()
+            late = now - before - BEAT
+            if late > 0.5:
+                with self.lock:
+                    self.late.append((time.monotonic(), late))
+            before = now
+
+    def sample(self):
+        while True:
+            begun = time.monotonic()
+            if self.spawn:
+                ask(list(self.spawn), 60)
+                with self.lock:
+                    self.slow.append((time.monotonic(), time.monotonic() - begun))
+            with self.lock:
+                self.load.append((time.strftime("%H:%M:%S"), round(os.getloadavg()[0], 1)))
+                del self.load[:-SAMPLES]
+            if self.done.wait(SPAWN_EVERY):
+                return
+
+    def worst(self, since):
+        """(latest beat, slowest start of a program) after a monotonic time."""
+        with self.lock:
+            return tuple(
+                round(max((s for at, s in seen if at >= since), default=0.0), 2)
+                for seen in (self.late, self.slow)
+            )
+
+    def stalled(self, since):
+        """Proof that the Mac stood still after `since`, in words, or None."""
+        late, slow = self.worst(since)
+        if late >= LATE:
+            return f"this Mac stood still for {late:.0f} s, the gate's own clock included"
+        if slow >= SLOW_SPAWN:
+            return f"this Mac needed {slow:.0f} s to start a program that does nothing"
+        return None
+
+
+def verdict(watch, since, found, pulse, web_start):
+    """Why the Mac, and not the reader, is behind a failure; None without proof.
+
+    High load or slow answers are no proof: they stay in the record, and the
+    failure stays a failure.
+    """
+    proof = watch.stalled(since)
+    if proof:
+        return proof
+    # Not when it first spoke: the app's main thread has a part in that.
+    asked, took = (web_start["asked"], web_start["launched"]) if web_start else (0, 0)
+    now = time.localtime()
+    today = now.tm_hour * 3600 + now.tm_min * 60 + now.tm_sec
+    # Only a start within the step that failed explains it.
+    if took >= SLOW_START and (today - asked) % 86400 <= time.monotonic() - since + 2:
+        return f"this Mac needed {took:.0f} s to create WebKit's web process"
+    if found["display"].get("asleep") and isinstance(pulse, dict) and pulse.get("frames") == 0:
+        return "the Mac's display sleeps and the page gets no frames"
+    return None
