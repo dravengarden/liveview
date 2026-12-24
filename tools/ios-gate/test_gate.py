@@ -1,5 +1,6 @@
 """Tests of the gate's own logic. They need neither macOS nor a network."""
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -10,6 +11,7 @@ import tempfile
 import time
 import types
 import unittest
+import urllib.error
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -838,6 +840,162 @@ class Story(Fixture):
         code, data = self.tell(*good)
         self.assertEqual(code, 0)
         self.assertIn("undecided at interrupted download", "\n".join(data["notes"]))
+
+
+    def test_nothing_of_an_earlier_run_is_left_when_the_app_starts_fresh(self):
+        order = []
+
+        def install(gate_):
+            order.extend(call[0] for call in gate_.backend.method_calls)
+            order.append("install")
+
+        with mock.patch.object(gate.Gate, "install", install):
+            body = {"open_device": lambda g, _: (setattr(g, "device", mock.Mock(web_start=None)),
+                                                 setattr(g, "page", mock.Mock()),
+                                                 setattr(g, "backend", mock.Mock()))}  # fmt: skip
+            with mock.patch.object(checks.Update, "run", lambda _: None), \
+                    mock.patch.object(gate.Gate, "old", None, create=True), \
+                    mock.patch.object(gate.Gate, "new", None, create=True):  # fmt: skip
+                self.call("update", body)
+        self.assertEqual(order, ["forget_reader", "install"])
+
+
+class Narration(unittest.TestCase):
+    """A narration file may be looked up, but not lost, cut or altered."""
+
+    BLOB = b"caff and the sound"
+
+    def files(self, content=BLOB, used=1, name="aa11.caf"):
+        digest = hashlib.sha256(content).hexdigest()
+        return {name: {"size": len(content), "sha256": digest, "used": used}}
+
+    def test_only_the_time_may_change(self):
+        before = self.files()["aa11.caf"]
+
+        def said(files):
+            return checks.changed_audio(before, files.get("aa11.caf"))
+
+        self.assertIsNone(said(self.files(used=999)))
+        self.assertIn("is missing", said({}))
+        self.assertIn("changed its size: 18 -> 4 bytes", said(self.files(b"caff")))
+        self.assertIn("changed its content", said(self.files(b"caff and the SOUND")))
+
+    def test_a_loss_fails_the_comparison_of_two_snapshots(self):
+        one = {"keep": {}, "stores": {}, "background": "b", "share": 0.5, "audio": self.files()}
+        checks.intact(one, dict(one, audio=self.files(used=7)), "update")
+        with self.assertRaisesRegex(AssertionError, "update: narration aa11.caf is missing"):
+            checks.intact(one, dict(one, audio={}), "update")
+
+    def settled(self, *steps):
+        """`steps` are what the directory holds, one after the other; the last one stays."""
+        clock, left = [0.0], list(steps)
+
+        def sleep(seconds):
+            clock[0] += seconds
+            if len(left) > 1:
+                left.pop(0)
+
+        def get(path):
+            if path.endswith("/aa11"):
+                return self.BLOB
+            raise urllib.error.HTTPError(path, 404, "", None, None)
+
+        page = mock.Mock()
+        page.device.audio_files.side_effect = lambda: left[0]
+        with mock.patch.object(checks.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(checks.time, "sleep", sleep):  # fmt: skip
+            return checks.settled_audio(page, mock.Mock(get=get)), clock[0]
+
+    def test_it_waits_for_running_downloads(self):
+        part = self.files(b"caf", name="aa11.caf.part")
+        two = {**self.files(), **self.files(b"other", name="bb22.caf")}
+        files, waited = self.settled({}, part, part, self.files(), two)
+        self.assertEqual(sorted(files), ["aa11.caf", "bb22.caf"])
+        self.assertGreaterEqual(waited, 2 + checks.AUDIO_QUIET)
+
+    def test_a_file_that_is_not_the_servers_never_settles(self):
+        with self.assertRaisesRegex(AssertionError, "aa11 is not as long.*4 of 18 bytes"):
+            self.settled(self.files(b"caff"))
+        with self.assertRaisesRegex(AssertionError, "aa11 differs from.*other content"):
+            self.settled(self.files(b"caff and the SOUND"))
+
+    def test_the_notes_of_the_shell_are_no_narration(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = os.path.join(root, "Library", "Caches", "lv-audio")
+            os.makedirs(folder)
+            for name in ("_purge_caf_v2", "index.json", "aa11.caf", "bb22.caf.part"):
+                with open(os.path.join(folder, name), "wb") as out:
+                    out.write(self.BLOB)
+            phone = device.Device("iphone", root, Children(), root)
+            with mock.patch.object(phone, "data", return_value=root):
+                found = phone.audio_files()
+        self.assertEqual(sorted(found), ["aa11.caf", "bb22.caf.part"])
+        self.assertEqual(found["aa11.caf"]["sha256"], hashlib.sha256(self.BLOB).hexdigest())
+
+
+class Busy(Fixture):
+    """What else runs on the Mac, and waiting for it, never decides a check."""
+
+    def test_only_simulators_of_the_gate_are_shut_down(self):
+        listed = {"devices": {"iOS": [
+            {"udid": "A", "name": "lv-gate-iphone", "state": "Booted"},
+            {"udid": "B", "name": "iPhone 18 Pro", "state": "Booted"},
+            {"udid": "C", "name": "lv-gate-other-tool", "state": "Booted"},
+            {"udid": "D", "name": "lv-gate-ipad", "state": "Shutdown"},
+        ]}}  # fmt: skip
+        body = {"functional": lambda self_: self_.report.data.update(ok=True)}
+        with mock.patch.object(device, "simctl", return_value=json.dumps(listed)) as simctl:
+            code, data = self.call("functional", body)
+        shut = [c[0][1] for c in simctl.call_args_list if c[0][0] == "shutdown"]
+        self.assertEqual((code, shut), (0, ["A"]))
+        self.assertTrue(any("left alone: iPhone 18 Pro B" in n for n in data["notes"]))
+
+    def test_rest_needs_three_idle_samples_whatever_the_load_says(self):
+        self.assertFalse(mac.at_rest([(1, 90.0), (1, 90.0)]))
+        self.assertTrue(mac.at_rest([(300, 5.0), (300, 80.0), (290, 75.0), (280, 90.0)]))
+        self.assertFalse(mac.at_rest([(300, 80.0), (290, 20.0), (280, 90.0)]))
+        self.assertTrue(mac.at_rest([(0, None)] * 3))
+        self.assertFalse(mac.at_rest([(10_000, None)] * 3))
+
+    def rest(self, idle, reserve=0):
+        """Boot on a Mac that is this idle; returns (notes, seconds waited)."""
+        clock = [0.0]
+
+        def activity(*_):
+            clock[0] += 2
+            return 300.0, idle
+
+        def functional(self_):
+            self_.reserve = reserve
+            with mock.patch.object(gate.time, "monotonic", lambda: clock[0]), \
+                    mock.patch.object(gate.time, "sleep"), \
+                    mock.patch.object(self_.clock, "left", lambda: 400 - clock[0]), \
+                    mock.patch.object(mac, "activity", activity):  # fmt: skip
+                self_.rest("iphone")
+
+        _, data = self.call("functional", {"functional": functional})
+        return "\n".join(data["notes"]), clock[0]
+
+    def test_the_wait_ends_with_rest_the_limit_or_the_budget(self):
+        notes, waited = self.rest(85.0)
+        self.assertIn("iphone: settled after 6 s: load 300.0, 85 % idle", notes)
+        notes, waited = self.rest(3.0)
+        self.assertIn("STILL BUSY, going on", notes)
+        self.assertLessEqual(waited, gate.SETTLE + 2)
+        self.assertLessEqual(self.rest(3.0, reserve=360)[1], 42)
+
+    def test_a_busy_mac_does_not_excuse_a_failure(self):
+        def shelf(*_):
+            raise AssertionError("gone")
+
+        plan = [("iphone", shelf, "new")]
+        body = {"functional_plan": staticmethod(lambda: plan), "open_device": lambda *_: None,
+                "use": lambda *_: None, "settle": lambda *_: None}  # fmt: skip
+        with mock.patch.object(os, "getloadavg", return_value=(371.0, 200.0, 100.0)):
+            code, data = self.call("functional", body)
+        self.assertEqual((code, data["tests_failed"]), (1, 1))
+        with open(os.path.join(self.out, "functional.json"), encoding="utf-8") as source:
+            self.assertEqual(json.load(source)["results"]["iphone/new/shelf"]["load"], 371.0)
 
 
 class Sheet(unittest.TestCase):

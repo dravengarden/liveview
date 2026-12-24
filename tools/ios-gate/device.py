@@ -1,5 +1,6 @@
 """One iOS Simulator with the LiveView app in it."""
 import glob
+import hashlib
 import json
 import os
 import re
@@ -14,6 +15,7 @@ from proc import OutOfBudget
 BUNDLE_ID = "xyz.stormbird.liveview"
 BRIDGE_PORT = 4170  # LvDevBridge.swift
 TOUCH_PORT = 4171  # touch/GateTouch.m
+OWN = "lv-gate-"  # the names of the gate's simulators start with this
 MAX_HANGS = 2  # full reports per device and call
 TOUCH_START = 240  # seconds; the first start on a new, busy simulator needs over 100
 QUIET = {"stdin": subprocess.DEVNULL}
@@ -53,6 +55,23 @@ def simctl(*arguments, seconds=120, check=True):
         problem = (result.stderr or result.stdout).strip().splitlines()
         raise RuntimeError(f"simctl {arguments[0]}: {' '.join(problem)[-300:]}")
     return result.stdout.strip()
+
+
+def booted():
+    """(own, foreign) simulators that run now, as [udid, name].
+
+    The gate names its simulators itself, so it knows them without its cache, too.
+    """
+    listed = json.loads(simctl("list", "-j", "devices", "booted", seconds=30))["devices"]
+    running = [
+        [one["udid"], one["name"]]
+        for devices in listed.values()
+        for one in devices
+        if one.get("state") == "Booted"
+    ]
+    names = [OWN + kind for kind in ("iphone", "ipad")]
+    own = [one for one in running if one[1] in names]
+    return own, [one for one in running if one not in own]
 
 
 def version_key(text):
@@ -135,7 +154,7 @@ class Device:
                 self.udid, self.label = saved["udid"], saved["label"]
                 return False
         name, device_type, runtime, runtime_name = choose(self.kind)
-        self.udid = simctl("create", f"lv-gate-{self.kind}", device_type, runtime)
+        self.udid = simctl("create", OWN + self.kind, device_type, runtime)
         self.label = f"{name}, {runtime_name}"
         with open(self.record, "w", encoding="utf-8") as out:
             json.dump({"udid": self.udid, "label": self.label}, out)
@@ -376,12 +395,25 @@ class Device:
             out.write(bundle.version)
 
     def audio_files(self):
-        """Downloaded narration: name, size and modification time."""
+        """Downloaded narration by key: size, SHA-256 and modification time.
+
+        The time is only a record: the shell sets it to now whenever it loads a
+        file, for its own bookkeeping. A `.part` is a download that is not finished.
+        """
         found = {}
         for path in glob.glob(
             os.path.join(self.data(), "Library", "**", "lv-audio", "*"), recursive=True
         ):
-            if os.path.isfile(path) and not path.endswith(".json"):
+            name = os.path.basename(path)
+            if name.startswith("_") or name.endswith(".json"):
+                continue  # the shell's own notes
+            try:
+                with open(path, "rb") as source:
+                    digest = hashlib.sha256(source.read()).hexdigest()
                 state = os.stat(path)
-                found[os.path.basename(path)] = [state.st_size, int(state.st_mtime)]
+            except (FileNotFoundError, IsADirectoryError):
+                continue  # moved into place just now
+            found[name] = {
+                "size": state.st_size, "sha256": digest, "used": int(state.st_mtime),
+            }  # fmt: skip
         return found

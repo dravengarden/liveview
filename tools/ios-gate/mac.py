@@ -21,6 +21,7 @@ SPAWN_EVERY = 10  # seconds between two starts of a program
 LATE = 3.0  # seconds a beat may be late before the Mac counts as stalled
 SLOW_SPAWN = 5.0  # seconds; a program that does nothing takes milliseconds
 SLOW_START = 10.0  # seconds to create WebKit's web process; it takes less than one
+IDLE = 50  # percent of all cores that are free on a Mac at rest
 SAMPLES = 400  # lines of load kept in the record
 
 # In a process of its own: CoreGraphics is not made for one without a session.
@@ -67,6 +68,7 @@ def facts(left=lambda: 3600.0):
     def say(*command):
         return ask(list(command), left=left)
 
+    commands = say("/bin/ps", "-axo", "etime=,command=").splitlines()
     listing = say("/bin/ps", "-Aro", "pcpu=,pmem=,etime=,stat=,comm=")
     events = say("/usr/bin/pmset", "-g", "log").splitlines()
     return {
@@ -86,8 +88,36 @@ def facts(left=lambda: 3600.0):
         ),
         "pages": say("/usr/bin/vm_stat"),
         "busiest": listing.splitlines()[:12],
+        # Each running simulator has one launchd_sim, whose arguments name it.
+        "simulators": [
+            f"{line.split()[0]} {found.group(1)}"
+            for line in commands
+            if (found := re.search(r"launchd_sim .*/Devices/([0-9A-F-]{36})/", line))
+        ],
+        "log_streams": [
+            line.strip()[:200] for line in commands if re.search(r"/log stream\b", line)
+        ],
         "simulator_window": "/Simulator.app/" in listing,
     }
+
+
+def activity(left=lambda: 3600.0):
+    """(load of the last minute, percent of the cores idle in the last second).
+
+    The load average falls only slowly after the work is done, and on this kind of
+    VM it reaches hundreds while everything answers at once. Idle time does not lag.
+    """
+    said = ask(["/usr/bin/top", "-l", "2", "-s", "1", "-n", "0"], 15, left)
+    idle = re.findall(r"CPU usage:.*?([\d.]+)% idle", said)
+    return round(os.getloadavg()[0], 1), float(idle[-1]) if len(idle) > 1 else None
+
+
+def at_rest(samples):
+    """Whether the last three samples of `activity` show a Mac with time to spare."""
+    last = samples[-3:]
+    return len(last) == 3 and all(
+        load < (os.cpu_count() or 1) if idle is None else idle >= IDLE for load, idle in last
+    )
 
 
 def may_sleep(found):
@@ -131,13 +161,17 @@ class Watch:
 
     def sample(self):
         while True:
-            begun = time.monotonic()
+            begun, took = time.monotonic(), None
             if self.spawn:
                 ask(list(self.spawn), 60)
+                took = round(time.monotonic() - begun, 2)
                 with self.lock:
-                    self.slow.append((time.monotonic(), time.monotonic() - begun))
+                    self.slow.append((time.monotonic(), took))
+            late = self.worst(begun - SPAWN_EVERY)[0]
             with self.lock:
-                self.load.append((time.strftime("%H:%M:%S"), round(os.getloadavg()[0], 1)))
+                # Beside the load, whether anything had to wait because of it.
+                now = time.strftime("%H:%M:%S")
+                self.load.append((now, round(os.getloadavg()[0], 1), took, late))
                 del self.load[:-SAMPLES]
             if self.done.wait(SPAWN_EVERY):
                 return

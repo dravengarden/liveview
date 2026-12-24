@@ -4,9 +4,11 @@ Each function check gets a page and returns a short remark, raises
 AssertionError when the reader is wrong, or raises Unclear when the Simulator
 cannot decide.
 """
+import hashlib
 import json
 import statistics
 import time
+import urllib.error
 
 import library
 import start
@@ -29,6 +31,7 @@ TOLERANCE = 40  # ms between the wanted and the measured delay of a tap
 STARTS = 3  # cold starts that count, of each version in each of its two turns
 START_SLOWER = 300  # ms the median start may take longer than the old one; a proposal
 SLOW_START = 1000  # ms over the old median from which a single start is named
+AUDIO_QUIET = 5  # seconds without a new narration file before nothing is on its way
 KEYBOARDS = 10  # taps on the search field
 CROSSING = 30  # ms for `ready` to get from the page to the shell
 
@@ -717,9 +720,63 @@ def running_version(page):
     )
 
 
-def snapshot(page):
+def whole(files, backend, known):
+    """What is not finished among the narration files, in words, or None."""
+    for name, state in sorted(files.items()):
+        if name.endswith(".part"):
+            return f"{name[:12]} is still being written"
+        key = name.split(".")[0]
+        if key not in known:
+            try:
+                blob = backend.get(f"/api/blob/{key}")
+                known[key] = [len(blob), hashlib.sha256(blob).hexdigest()]
+            except urllib.error.HTTPError:
+                known[key] = None  # the server has no such file to compare with
+        if known[key] and known[key] != [state["size"], state["sha256"]]:
+            same = known[key][0] == state["size"]
+            return f"{key[:12]} {'differs from' if same else 'is not as long as'} the server's: " + (
+                "same size, other content" if same else f"{state['size']} of {known[key][0]} bytes"
+            )
+    return None
+
+
+def settled_audio(page, backend, seconds=60):
+    """The narration files, once all are the server's and none has come for a while.
+
+    A download that still runs would look like a change of what was there before.
+    """
+    known, before, since = {}, None, time.monotonic()
+    deadline = since + seconds
+    while True:
+        files = page.device.audio_files()
+        state = {name: [f["size"], f["sha256"]] for name, f in files.items()}
+        if state != before:
+            before, since = state, time.monotonic()
+        problem = whole(files, backend, known)
+        if not problem and time.monotonic() - since >= AUDIO_QUIET:
+            return files
+        if time.monotonic() > deadline:
+            raise AssertionError(
+                f"the narration files are not complete after {seconds} s: "
+                f"{problem or f'{len(files)} files, and more keep coming'}"
+            )
+        time.sleep(0.5)
+
+
+def changed_audio(before, after):
+    """What happened to a narration file, in words, or None. Its time is no loss."""
+    if after is None:
+        return f"is missing ({before['size']} bytes before)"
+    if after["size"] != before["size"]:
+        return f"changed its size: {before['size']} -> {after['size']} bytes"
+    if after["sha256"] != before["sha256"]:
+        return f"changed its content ({before['size']} bytes as before)"
+    return None
+
+
+def snapshot(page, audio=None):
     found = page.js(INVENTORY)
-    found["audio"] = page.device.audio_files()
+    found["audio"] = page.device.audio_files() if audio is None else audio
     found["share"] = page.reader_share()
     found["background"] = page.js("return getComputedStyle(document.body).backgroundColor")
     return found
@@ -741,7 +798,8 @@ def intact(before, after, what, position=True):
         lost = set(keys) - set(after["stores"].get(store, []))
         expect(not lost, f"{what}: {store} lost {len(lost)} of {len(keys)} entries")
     for name, state in before["audio"].items():
-        expect(after["audio"].get(name) == state, f"{what}: narration {name[:12]} changed")
+        change = changed_audio(state, after["audio"].get(name))
+        expect(not change, f"{what}: narration {name[:12]} {change}")
     expect(after["background"] == before["background"], f"{what}: the theme changed")
     if not position:
         return
@@ -759,6 +817,18 @@ class Update:
         self.new = new
         self.record = record  # record(name, function)
         self.silent = silent  # why this Mac cannot play, if it cannot
+        self.audio = []  # the narration files around each part
+
+    def stable(self):
+        """What must survive, taken when no download can change it any more."""
+        return snapshot(self.page, settled_audio(self.page, self.backend))
+
+    def compare(self, before, what, **options):
+        after = snapshot(self.page)
+        self.audio.append({"part": what, "before": before["audio"], "after": after["audio"]})
+        self.page.save("narration", self.audio)
+        intact(before, after, what, **options)
+        return after
 
     def nudge(self):
         """What the app does when it returns to the foreground."""
@@ -811,8 +881,9 @@ class Update:
         page.tap("text:Dark")
         time.sleep(0.8)
         page.dismiss()
+        # Opening it is enough to download it, so a silent Mac has files to lose, too.
+        page.open(SPOKEN, "audio")
         if not self.silent:
-            page.open(SPOKEN, "audio")
             try:
                 page.play()
                 time.sleep(6)
@@ -824,7 +895,8 @@ class Update:
                 page.launch()
         page.open(LONG)
         scroll_reader(page, 0.47)
-        self.before = snapshot(page)
+        self.before = self.stable()
+        expect(self.before["audio"], "opening a spoken chapter downloaded no narration")
         blobs = sum(len(keys) for keys in self.before["stores"].values())
         expect(blobs > 100, "the replica holds no content to protect")
         return f"{blobs} stored entries, {len(self.before['audio'])} narration files"
@@ -846,7 +918,7 @@ class Update:
             page.launch()
             expect(running_version(page) == self.old.version, "a partial update was booted")
             time.sleep(3)
-            intact(self.before, snapshot(page), "after the cut", position=False)
+            self.compare(self.before, "after the cut", position=False)
         finally:
             origin.cut_after = None
             origin.start()
@@ -865,7 +937,7 @@ class Update:
         scroll_reader(page, 0.47)
         if sound:
             expect(page.playing(), f"{what}: playback stopped while turning to a chapter")
-        before = snapshot(page)
+        before = self.stable()
         origin.requests, origin.bundle_files = [], []
         first = page.device.audio() if sound else {}
         begun = time.monotonic()
@@ -875,8 +947,7 @@ class Update:
         end = page.device.audio() if sound else {}
         elapsed = time.monotonic() - begun
         time.sleep(4)
-        after = snapshot(page)
-        intact(before, after, what, position=bundle is self.new)
+        after = self.compare(before, what, position=bundle is self.new)
         if sound:
             moved = end["position"] - first["position"]
             rate = first.get("rate") or 1
@@ -913,9 +984,9 @@ class Update:
         if not self.silent:
             page.stop_playback()
         time.sleep(2)
-        before = snapshot(page)
+        before = self.stable()
         page.launch()
         time.sleep(4)
         expect(running_version(page) == self.new.version, "the update did not survive")
-        intact(before, snapshot(page), "cold start")
+        self.compare(before, "cold start")
         return "new bundle, same settings, position and downloads"

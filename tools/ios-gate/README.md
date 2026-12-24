@@ -16,14 +16,14 @@ SHA-256 in `build.py`, into the cache. The cache also holds the gate's own
 simulators' identifiers, builds and unfinished results; keep it between calls.
 
 Give a call 720 seconds. Work that does not fit in the rest of a budget is not
-started: `update` needs 370 seconds in one piece, a known simulator 280 and a
+started: `update` needs 400 seconds in one piece, a known simulator 280 and a
 new one, which prepares itself for minutes, 500.
 
 | Suite | What it does |
 | --- | --- |
 | `probe` | Reports versions and what is missing. Installs nothing. |
 | `functional` | `checks.py`: first paint, cold starts, shelf return and position, tap window, cold resume, safe areas, keyboard, status bar, playback sheet, background audio, offline reading and offline narration; on iPhone and iPad. The old bundle runs five of them, as a control or for comparison, and only informs. |
-| `update` | Old app, interrupted download, new bundle, rollback, update again, cold start; content, settings, position and playback must survive. |
+| `update` | Old app with narration, interrupted download, new bundle, rollback, update again, cold start; content, settings, position and playback must survive. |
 | `perf` | `perf.py`: frame gaps of 15 interactions, old and new in alternating order, idle and while content synchronizes. |
 
 ## Result
@@ -55,6 +55,13 @@ again for another pass. The notes count the complete passes and name every earli
 story that did not pass; a changed gate or source starts the count again.
 
 ## A Mac that stands still
+
+After a boot the gate waits, for at most 120 seconds, until half of the cores were
+idle three times in a row, and a note says how long that took. The load average is
+recorded with it and at the start of every part, but not waited for: it falls minutes
+after the work is done, and a VM can report hundreds while everything answers at once.
+Nothing is excused by it. The gate first shuts down its own simulators (`lv-gate-*`)
+that an earlier call left running. It names any other one and leaves it alone.
 
 `mac.json` records the Mac at the start of a suite and at every failure: display,
 power, load, memory and the busiest processes, and for a failure also whether the
@@ -106,6 +113,10 @@ which touches the page received.
   `<device>-keyboard-<bundle>.json` holds the touches, focus changes, calls of
   `blur()`, sizes and page changes of each tap, and the remark says what took the
   focus. Sizes are layout height/visual height/offset/scroll position.
+- `update` compares each narration file by size and SHA-256 with what was there
+  before, and first waits until every file equals the server's and none has come for
+  5 seconds. `iphone-narration.json` also keeps the modification time. That is not
+  compared: the shell sets it to now whenever it loads a file.
 - `cold_resume` delays the server's reading positions by 1.5 seconds. Without
   the delay the old bundle passes, too: on loopback the server's rows arrive
   before the reader restores the position.

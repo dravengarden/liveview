@@ -45,7 +45,8 @@ LONG_CHECKS = {
     "background_audio": 90, "cold_start": 170, "keyboard": 130,
 }  # fmt: skip
 SILENCE = 3600  # seconds to believe that this Mac cannot play sound
-UPDATE = 330
+UPDATE = 360
+SETTLE = 120  # most seconds to wait for a Mac that is busy after a boot
 MAX_SHOTS = 16
 MAX_NOTES = 40
 MAX_LOG = 1_000_000
@@ -274,6 +275,7 @@ class Gate:
         self.undecided = False  # whether the Mac kept this call from a verdict
         self.watch = mac.Watch(quiet=self.suite == "perf")
         self.seen = []  # the Mac at the start and at every failure
+        self.reserve = 0  # seconds the work after opening a device needs
         with open(os.path.join(HERE, "recorder.js"), encoding="utf-8") as source:
             self.recorder = source.read()
 
@@ -384,6 +386,44 @@ class Gate:
             time.sleep(3)
             self.look("after caffeinate")
 
+    def tidy(self):
+        """Shut down simulators an earlier call of the gate left running, and no others."""
+        try:
+            own, foreign = devices.booted()
+        except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as problem:
+            self.report.say(f"which simulators run is unknown: {problem}")
+            return
+        for udid, name in own:
+            self.report.note(f"{name} was still running and is shut down first")
+            devices.simctl("shutdown", udid, check=False)
+        for udid, name in foreign:
+            self.report.note(
+                f"another simulator is running, not the gate's, and is left alone: {name} {udid}"
+            )
+
+    def rest(self, kind):
+        """Wait until the Mac has time to spare after a boot, within a limit.
+
+        Nothing is judged by it: whatever comes after counts, settled or not.
+        """
+        begun, samples = time.monotonic(), []
+        limit = min(SETTLE, self.clock.left() - self.reserve)
+        self.report.step(f"wait for the Mac to settle after booting the {kind} simulator")
+        while True:
+            samples.append(mac.activity(self.clock.left))
+            waited = time.monotonic() - begun
+            rested = mac.at_rest(samples)
+            if rested or waited >= limit:
+                break
+            time.sleep(1)
+        load, idle = samples[-1]
+        self.report.note(
+            f"{kind}: {'settled' if rested else 'STILL BUSY, going on'} after {waited:.0f} s: "
+            f"load {load}, {'unknown' if idle is None else f'{idle:.0f} %'} idle"
+        )
+        self.seen.append({"when": f"{kind} booted", "waited": round(waited, 1),
+                          "settled": rested, "load_and_idle": samples})  # fmt: skip
+
     # -- the device -----------------------------------------------------------
 
     def open_device(self, kind):
@@ -408,6 +448,7 @@ class Gate:
         self.report.step(f"start the {kind} touch runner")
         self.device.start_touch(self.built["touch runner"])
         open(used, "w").close()
+        self.rest(kind)
         self.page = Page(self.device)
         self.page.first_book = self.first_book
         self.page.swap = self.swap
@@ -488,6 +529,7 @@ class Gate:
                 continue
             self.clock.need(LONG_CHECKS.get(check.__name__, CHECK), name)
             fresh = not (self.device and self.device.kind == kind)
+            self.reserve = LONG_CHECKS.get(check.__name__, CHECK)
             self.open_device(kind)
             self.clock.need(LONG_CHECKS.get(check.__name__, CHECK) - 20, name)
             if fresh or side_in_use != side:
@@ -507,7 +549,7 @@ class Gate:
     def judge(self, name, function):
         """Run one check and keep its verdict."""
         self.report.step(name)
-        begun = time.monotonic()
+        begun, load = time.monotonic(), round(os.getloadavg()[0], 1)
         if self.device:
             self.device.web_start = None
         try:
@@ -529,10 +571,10 @@ class Gate:
             verdict, remark = "failed", f"harness: {problem}"
             self.report.say(traceback.format_exc())
         seconds = round(time.monotonic() - begun, 1)
-        self.report.say(f"{name}: {verdict} in {seconds} s: {remark}")
+        self.report.say(f"{name}: {verdict} in {seconds} s, load {load} at its start: {remark}")
         if verdict != "passed":
             self.report.shot(self.device, f"{name}-{verdict}")
-        result = {"verdict": verdict, "remark": remark, "seconds": seconds}
+        result = {"verdict": verdict, "remark": remark, "seconds": seconds, "load": load}
         if verdict == "failed":
             reason = self.blame(name, begun)
             if reason:
@@ -634,8 +676,12 @@ class Gate:
                     f"earlier update story {number} at {story['at']}: {story['end']}"
                 )
         self.clock.need(UPDATE, "the update story")
+        self.reserve = UPDATE - 80
         self.open_device("iphone")
         self.clock.need(UPDATE - 90, "the update story")
+        # What an earlier run listened to is on the server, and a fresh app loads it.
+        self.device.terminate()
+        self.backend.forget_reader()
         self.install()
         marker = os.path.join(self.cache, "state", "installed-iphone")
         if os.path.exists(marker):
@@ -740,6 +786,7 @@ class Gate:
 
     def perf_group(self, kind, load, side, run, cases):
         self.clock.need(perf.SLOWEST_CASE + 30, f"{kind} {load} {side} run {run}")
+        self.reserve = perf.SLOWEST_CASE + 30
         self.open_device(kind)
         self.clock.need(perf.SLOWEST_CASE + 20, f"{kind} {load} {side} run {run}")
         stop = threading.Event()
@@ -883,6 +930,7 @@ class Gate:
         begun = time.monotonic()
         try:
             self.watch.start()
+            self.tidy()
             self.keep_awake(self.look("start"))
             {"functional": self.functional, "update": self.update, "perf": self.perf}[
                 self.suite
