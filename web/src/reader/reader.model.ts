@@ -278,8 +278,12 @@ const openBookPlan = Atom.make((get) => {
   return JSON.stringify(bookAudioPlan(get(chapterAudio), focus));
 });
 
-/** Downloads the open book's audio, nearest to the listener first. Mount once. */
-export const openBookPreload = Atom.make((get) => get(preload(get(openBookPlan))));
+/** Downloads the open book's audio, nearest to the listener first. Mount once.
+ *  It passes on the state of a download that may never end, so it is persistent
+ *  as well: a live Construct frame would otherwise wait for it. */
+export const openBookPreload = persistent(
+  Atom.make((get) => get(preload(get(openBookPlan)))),
+);
 // A replaced plan stops at once, so that returning to it soon starts it again:
 // the downloader follows the plan that was started last.
 const preload = Atom.family((plan: string) =>
