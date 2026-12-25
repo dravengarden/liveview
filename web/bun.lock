@@ -5,7 +5,7 @@
     "": {
       "name": "liveview-web",
       "dependencies": {
-        "@construct/runtime": "https://github.com/dravengarden/construct/releases/download/packages-v0.2.1/construct-runtime-0.2.1.tgz",
+        "@construct/runtime": "https://github.com/dravengarden/construct/releases/download/packages-v0.3.1/construct-runtime-0.3.1.tgz",
         "@effect/atom-react": "4.2.1",
         "@emotion/react": "^11.14.0",
         "@emotion/styled": "^11.14.1",
@@ -28,9 +28,9 @@
         "vite": "^8.2.1",
       },
       "devDependencies": {
-        "@construct/core": "https://github.com/dravengarden/construct/releases/download/packages-v0.2.1/construct-core-0.2.1.tgz",
-        "@construct/device-catalogue": "https://github.com/dravengarden/construct/releases/download/packages-v0.2.1/construct-device-catalogue-0.2.1.tgz",
-        "@construct/react": "https://github.com/dravengarden/construct/releases/download/packages-v0.2.1/construct-react-0.2.1.tgz",
+        "@construct/core": "https://github.com/dravengarden/construct/releases/download/packages-v0.3.1/construct-core-0.3.1.tgz",
+        "@construct/device-catalogue": "https://github.com/dravengarden/construct/releases/download/packages-v0.3.1/construct-device-catalogue-0.3.1.tgz",
+        "@construct/react": "https://github.com/dravengarden/construct/releases/download/packages-v0.3.1/construct-react-0.3.1.tgz",
         "@happy-dom/global-registrator": "^20.0.0",
         "@storybook/react": "11.0.4",
         "@storybook/react-vite": "11.0.4",
@@ -85,13 +85,13 @@
 
     "@babel/types": ["@babel/types@7.29.8", "", { "dependencies": { "@babel/helper-string-parser": "^7.29.7", "@babel/helper-validator-identifier": "^7.29.7" } }, "sha512-Vj1jF3cPfxg7OAfoI7QnVKLoILlm2JF9pnVHrX8qx7AHMiYWT+NDAA7jChlNgRS4WTLc/fD1lXLmPixluj+3Gg=="],
 
-    "@construct/core": ["@construct/core@https://github.com/dravengarden/construct/releases/download/packages-v0.2.1/construct-core-0.2.1.tgz", { "dependencies": { "@sinonjs/fake-timers": "15.5.0", "typescript": "5.9.3", "zod": "4.3.6" }, "peerDependencies": { "@construct/device-catalogue": "0.2.1", "@construct/runtime": "0.2.1", "effect": "^4.2.1" }, "optionalPeers": ["@construct/device-catalogue", "@construct/runtime"], "bin": { "construct-authoring": "./dist/authoring-cli.js", "construct-stories": "./dist/story-check-cli.js" } }, "sha512-QwqJ93V4hll4WbX9K/GbMXtEOOx7LlSDdOHA0D91mgY89cdGgkQnUOgB1XfD1Wjkh22TxUGO7uCLNiTFo0dL9Q=="],
+    "@construct/core": ["@construct/core@https://github.com/dravengarden/construct/releases/download/packages-v0.3.1/construct-core-0.3.1.tgz", { "dependencies": { "@sinonjs/fake-timers": "15.5.0", "typescript": "5.9.3", "zod": "4.3.6" }, "peerDependencies": { "@construct/device-catalogue": "0.3.1", "@construct/runtime": "0.3.1", "effect": "^4.2.1" }, "optionalPeers": ["@construct/device-catalogue", "@construct/runtime"], "bin": { "construct-authoring": "./dist/authoring-cli.js", "construct-stories": "./dist/story-check-cli.js" } }, "sha512-6QIQqWhcs7y1dZRGSgbGP8p32soTCAGFa8ZfikoaMlMAhK7+R4yUrs9NjxNcXYXtYeJAg57WGGq8LseCNfKffQ=="],
 
-    "@construct/device-catalogue": ["@construct/device-catalogue@https://github.com/dravengarden/construct/releases/download/packages-v0.2.1/construct-device-catalogue-0.2.1.tgz", {}, "sha512-s1/7Pe8vPLr/dxxTQhZMQVml6shJYA6nc/xvnEJcr9ZYHeXCIIYYXnoZvyQuHQCv3lzsSqgVTra0oBFmIIUT5g=="],
+    "@construct/device-catalogue": ["@construct/device-catalogue@https://github.com/dravengarden/construct/releases/download/packages-v0.3.1/construct-device-catalogue-0.3.1.tgz", {}, "sha512-bnP9UR/wCs+dVW/q/Y5TLx6AZSoABsBR+r1pd6A/rAC70QSnp6yGM+rEwi98BtwoDrZB2O6DtmqhUALECQv/4Q=="],
 
-    "@construct/react": ["@construct/react@https://github.com/dravengarden/construct/releases/download/packages-v0.2.1/construct-react-0.2.1.tgz", { "peerDependencies": { "@construct/core": "0.2.1", "@construct/runtime": "0.2.1", "@effect/atom-react": "^4.2.1", "@storybook/react": "11.0.4", "effect": "^4.2.1", "react": "^19.0.0", "react-dom": "^19.0.0", "storybook": "11.0.4" }, "optionalPeers": ["@construct/core", "@construct/runtime"] }, "sha512-fXN93xG3z2YoSEquKtXanl0sTEjHoxxG4xT0yoBr7rZq/y1m55nLmVDIW0EIJYHqoNy9hUnMhOfWELS3MDmmiQ=="],
+    "@construct/react": ["@construct/react@https://github.com/dravengarden/construct/releases/download/packages-v0.3.1/construct-react-0.3.1.tgz", { "peerDependencies": { "@construct/core": "0.3.1", "@construct/runtime": "0.3.1", "@effect/atom-react": "^4.2.1", "@storybook/react": "11.0.4", "effect": "^4.2.1", "react": "^19.0.0", "react-dom": "^19.0.0", "storybook": "11.0.4" }, "optionalPeers": ["@construct/core", "@construct/runtime"] }, "sha512-sj98gbytQSkUwnKVPTLKTuiSD/ZLu63tr6XJFM38fL+Ic5toN1WxbOT7BIYKDuvaLZnhF3JnD/UGJsIaeCJzgQ=="],
 
-    "@construct/runtime": ["@construct/runtime@https://github.com/dravengarden/construct/releases/download/packages-v0.2.1/construct-runtime-0.2.1.tgz", { "peerDependencies": { "@effect/atom-react": "^4.2.1", "effect": "^4.2.1", "react": "^19.0.0" }, "optionalPeers": ["@effect/atom-react", "react"] }, "sha512-geT0a5Nec6yumj8hOmX6IGsSWv1IpF8i5apLpmlhvFQx2y7SnL2VWQahGn6q5+zreGcSSMjcBP+kuim0elIaig=="],
+    "@construct/runtime": ["@construct/runtime@https://github.com/dravengarden/construct/releases/download/packages-v0.3.1/construct-runtime-0.3.1.tgz", { "peerDependencies": { "@effect/atom-react": "^4.2.1", "effect": "^4.2.1", "react": "^19.0.0" }, "optionalPeers": ["@effect/atom-react", "react"] }, "sha512-SoVnhKb88bs4Ilcakx6U8aZPpcT+O8rxhajCh5IQpL2w9fLvKuvdYkyxLL0wh8D0nD6wx9KlCfQNKut+C92GQA=="],
 
     "@effect/atom-react": ["@effect/atom-react@4.2.1", "", { "peerDependencies": { "effect": "^4.2.1", "react": ">=19.0.0 <20.0.0", "scheduler": ">=0.25.0 <0.29.0" } }, "sha512-xM80ymZEG6ZfH3xyGnYZS+haJ2gL6ywkcF7o2bUhXb8/Buh5mGthNM8UDsH07R7L2RFixJu+rWDQtCt1QKGZjQ=="],
 
