@@ -1,7 +1,7 @@
 import { scene, scriptPlay, step } from "@construct/core";
 import type { StoryContext } from "@storybook/react";
 import { within } from "storybook/test";
-import preview from "#storybook/preview.tsx";
+import preview from "../../.storybook/preview.tsx";
 import {
   failures,
   HugeNotes as Huge,

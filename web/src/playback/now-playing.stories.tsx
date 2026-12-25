@@ -1,6 +1,6 @@
 import { mergeFixtures, scene } from "@construct/core";
 import { Verbose } from "@/i18n/i18n.fixtures.ts";
-import preview from "#storybook/preview.tsx";
+import preview from "../../.storybook/preview.tsx";
 import { NowPlayingRowConnector, SpatialPlaybackPreviewConnector } from "./now-playing.connector.tsx";
 import {
   alternatives,

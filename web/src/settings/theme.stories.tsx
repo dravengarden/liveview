@@ -1,6 +1,6 @@
 import { scene } from "@construct/core";
 import { Button, Paper, Typography } from "@mui/material";
-import preview from "#storybook/preview.tsx";
+import preview from "../../.storybook/preview.tsx";
 import {
   ClassicDark,
   ClassicLight,

@@ -12,7 +12,7 @@ import {
   OfflineLibrary,
   StorageFull,
 } from "@/sync/sync.fixtures.ts";
-import preview from "#storybook/preview.tsx";
+import preview from "../../.storybook/preview.tsx";
 import {
   AudioPreparationConnector,
   OfflinePanelConnector,

@@ -1,7 +1,7 @@
 import { composeFixtures, scene, scriptPlay, step } from "@construct/core";
 import type { StoryContext } from "@storybook/react";
 import { Verbose } from "@/i18n/i18n.fixtures.ts";
-import preview from "#storybook/preview.tsx";
+import preview from "../../.storybook/preview.tsx";
 import { ContentConnector } from "./content.connector.tsx";
 import {
   BrokenExcalidraw,

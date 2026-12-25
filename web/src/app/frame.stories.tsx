@@ -1,7 +1,7 @@
 import { scene } from "@construct/core";
 import type { ReactNode } from "react";
 import { BookOpen, OnShelf } from "@/reader/reader.fixtures.ts";
-import preview from "#storybook/preview.tsx";
+import preview from "../../.storybook/preview.tsx";
 import { FrameConnector } from "./frame.connector.tsx";
 
 const box = (text: string, lines = 1): ReactNode => (

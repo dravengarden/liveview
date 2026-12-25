@@ -4,7 +4,7 @@ import type { Decorator, StoryContext } from "@storybook/react";
 import { type ReactNode, useState } from "react";
 import { ShellLabelsConnector } from "@/i18n/i18n.connector.tsx";
 import { Verbose } from "@/i18n/i18n.fixtures.ts";
-import preview from "#storybook/preview.tsx";
+import preview from "../../.storybook/preview.tsx";
 import { BottomSheet, type BottomSheetProps } from "./bottom-sheet.frame.tsx";
 import { DetentSheet } from "./detent-sheet.frame.tsx";
 import { SettingsSheet } from "./settings-sheet.frame.tsx";

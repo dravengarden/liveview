@@ -136,7 +136,7 @@ Storybook, Fixtures and every Construct package except `@construct/runtime` MUST
 
 ## Stories and tests
 
-Run `just storybook`. Each Connector and Frame gets a `scene()` story for the normal, empty, huge and failure cases, with a Fixture for each, and a `x.canvas.ts` that lays them out. Import the preview as `#storybook/preview.tsx`; it already provides English, Chinese and `Verbose` strings.
+Run `just storybook`. Each Connector and Frame gets a `scene()` story for the normal, empty, huge and failure cases, with a Fixture for each, and a `x.canvas.ts` that lays them out. Import the preview by its relative path, such as `../../.storybook/preview.tsx`, because Construct accepts no alias there; it already provides English, Chinese and `Verbose` strings.
 
 - Prefer `valueFixture`. A story can replace a value from the preview, but not one built with `effectFixture`.
 - Test rules as plain functions, Models through `seededRegistry(layer)`, and Views with `renderToStaticMarkup`. Use `withDocument` only when commits or events are the subject, and import React DOM inside it.
@@ -145,4 +145,6 @@ Run `just storybook`. Each Connector and Frame gets a `scene()` story for the no
 - The check reads a Canvas without running it: import each story by name (not `import * as`), and write the device and the other Frame options as literals.
 - A story that shows nothing on purpose on all its devices, such as a closed prompt or an empty file, has `tags: ["scene", "renders-nothing"]`. If it shows something at another width, declare that device instead.
 - A story about a Frame mounts it directly, with `emptyFixture()` when its slots need no Service. A decorator keeps what the owner would keep, such as whether the sheet is open. Use `ShellLabelsConnector` around it only when the story is about translated strings.
+- Construct reads every module that a Canvas reaches. Give `scene()` named arguments rather than a spread, and name a font file in CSS by its package (`@fontsource/…`), not by a path through `node_modules`.
+- On Hawk, `construct check <file>.canvas.ts --offline` tells whether Construct can open a Canvas. Run it for every Canvas before design work; `just verify` does not cover it.
 - When a file moves, a source-reading test follows its path. Its assertions stay.

@@ -1,7 +1,7 @@
 import { mergeFixtures, scene, scriptPlay, seed, step } from "@construct/core";
 import type { StoryContext } from "@storybook/react";
 import { Verbose } from "@/i18n/i18n.fixtures.ts";
-import preview from "#storybook/preview.tsx";
+import preview from "../../.storybook/preview.tsx";
 import { CLOSED_SHEET, type PlaybackSheetState } from "./playback-sheet.domain.ts";
 import {
   alternatives,
@@ -30,7 +30,7 @@ const following = { following: true, onToggle: nothing };
 const opened = (state: Partial<PlaybackSheetState> = {}) => [
   seed(playbackSheet, { ...CLOSED_SHEET, open: true, ...state }),
 ];
-const inSettings = { atoms: opened({ settingsOpen: true }) };
+const inSettings = opened({ settingsOpen: true });
 
 export const ReadAlong = meta.story({
   ...scene({ fixtureName: "playing", fixtures: Playing, alternatives, failures }),
@@ -116,19 +116,19 @@ export const SheetVerbose = meta.story({
 });
 
 export const Settings = meta.story({
-  ...scene({ fixtureName: "playing", fixtures: Playing, ...inSettings, alternatives, failures }),
+  ...scene({ fixtureName: "playing", fixtures: Playing, atoms: inSettings, alternatives, failures }),
   render: () => <PlaybackSheetConnector onGoToNowPlaying={nothing} />,
 });
 export const SettingsUnavailable = meta.story({
   ...scene({
     fixtureName: "policies-unavailable",
     fixtures: failures["policies-unavailable"],
-    ...inSettings,
+    atoms: inSettings,
   }),
   render: () => <PlaybackSheetConnector onGoToNowPlaying={nothing} />,
 });
 export const SettingsSaveRefused = meta.story({
-  ...scene({ fixtureName: "save-refused", fixtures: failures["save-refused"], ...inSettings }),
+  ...scene({ fixtureName: "save-refused", fixtures: failures["save-refused"], atoms: inSettings }),
   render: () => <PlaybackSheetConnector onGoToNowPlaying={nothing} />,
   play: scriptPlay<StoryContext>(
     step("save a change the server refuses", async ({ canvasElement, userEvent }) => {

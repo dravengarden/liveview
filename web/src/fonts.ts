@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 // Self-hosted, lazy-loaded reading fonts.
 //
 // Every preset is a bundled web font (via @fontsource) — we never rely on the

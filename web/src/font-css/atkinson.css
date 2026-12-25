@@ -3,7 +3,7 @@
   font-style: normal;
   font-display: swap;
   font-weight: 400;
-  src: url("../../node_modules/@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-ext-400-normal.woff2")
+  src: url("@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-ext-400-normal.woff2")
     format("woff2");
   unicode-range:
     U+0100-02BA,
@@ -30,7 +30,7 @@
   font-style: normal;
   font-display: swap;
   font-weight: 400;
-  src: url("../../node_modules/@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-400-normal.woff2")
+  src: url("@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-400-normal.woff2")
     format("woff2");
   unicode-range:
     U+0000-00FF,
@@ -59,7 +59,7 @@
   font-style: normal;
   font-display: swap;
   font-weight: 700;
-  src: url("../../node_modules/@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-ext-700-normal.woff2")
+  src: url("@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-ext-700-normal.woff2")
     format("woff2");
   unicode-range:
     U+0100-02BA,
@@ -86,7 +86,7 @@
   font-style: normal;
   font-display: swap;
   font-weight: 700;
-  src: url("../../node_modules/@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-700-normal.woff2")
+  src: url("@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-700-normal.woff2")
     format("woff2");
   unicode-range:
     U+0000-00FF,

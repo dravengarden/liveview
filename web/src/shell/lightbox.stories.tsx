@@ -4,7 +4,7 @@ import type { Decorator } from "@storybook/react";
 import { useState } from "react";
 import { ShellLabelsConnector } from "@/i18n/i18n.connector.tsx";
 import { Verbose } from "@/i18n/i18n.fixtures.ts";
-import preview from "#storybook/preview.tsx";
+import preview from "../../.storybook/preview.tsx";
 import { ImageLightbox, type ImageLightboxProps } from "./image-lightbox.frame.tsx";
 import { BROKEN_FIGURE, GALLERY, HUGE_GALLERY, ONE_FIGURE } from "./shell.fixtures.ts";
 
