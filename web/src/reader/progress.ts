@@ -83,7 +83,7 @@ export function createReadingProgress(
       const watched = [...watchers].map((w) => ({ ...w, before: ratios.get(w.path) }));
       seedScrollCache(ratios, newestAt, rows);
       for (const { path, before, onArrive } of watched) {
-        if (ratios.get(path) !== before && !isOwn(path)) onArrive();
+        if (ratios.get(path) !== before) onArrive();
       }
       return rows; // backend orders newest-first
     } catch {
@@ -114,15 +114,15 @@ export function createReadingProgress(
     // so a network-first read here is what made the offline jump lag — it ate the
     // connect timeout. Serve the last-known rows from cache instantly; the live
     // progress is also tracked locally, so slightly-stale resume is fine.
-    // The local copy of a chapter this device never wrote may be older than the
-    // server's row, and nothing here would notice.
-    loadBook: (slug, restoring) =>
-      load(
-        `/api/progress?book=${encodeURIComponent(slug)}`,
-        restoring === undefined || isOwn(restoring)
-          ? { cacheFirst: true }
-          : { fresh: true },
-      ),
+    // A chapter about to be read needs the server's rows: the local copy, and this
+    // device's own position too, may be older than what another device read since.
+    // Only a chapter without a position of this device is worth waiting for them.
+    loadBook: (slug, restoring) => {
+      const url = `/api/progress?book=${encodeURIComponent(slug)}`;
+      if (restoring === undefined) return load(url, { cacheFirst: true });
+      const asked = load(url, { fresh: true });
+      return isOwn(restoring) ? load(url, { cacheFirst: true }) : asked;
+    },
     // fresh: live history online, last-known offline.
     loadRecent: () => load("/api/progress/recent", { fresh: true }),
     savedScroll: (path) => ratios.get(path),

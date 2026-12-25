@@ -152,16 +152,15 @@ export class ReadingPositions extends Context.Service<ReadingPositions, {
    *  table, so resuming a rendition must pick the newest row whose path is in
    *  THAT rendition's spine — not the globally-newest (which may be the other
    *  rendition). Answers from the local copy; `restoring` names a chapter whose
-   *  scroll position depends on the answer, so without a position written on
-   *  this device the server gets a moment to answer first. */
+   *  scroll position depends on the answer: the server is asked, and without a
+   *  position written on this device it gets a moment to answer first. */
   readonly loadBook: (slug: string, restoring?: string) => Promise<ProgressEntry[]>;
   /** Fetch the latest-read chapter of every book (newest first), for the
    *  landing "continue reading" indicators. */
   readonly loadRecent: () => Promise<ProgressEntry[]>;
   /** Cached scroll ratio for a doc path, or undefined if none. */
   readonly savedScroll: (path: string) => number | undefined;
-  /** Told when the server's row changes the position of a chapter that this
-   *  device has no position of its own for. */
+  /** Told when the server's row changes the position of a chapter. */
   readonly watchPosition: (path: string, onArrive: () => void) => () => void;
   /** Record a doc's scroll ratio; persists to the backend, debounced per path. */
   readonly save: (path: string, scroll: number) => void;

@@ -16,8 +16,7 @@ export type ArticleHost = Context.Service.Shape<typeof Article>;
 
 export interface ArticleDeps {
   readonly savedScroll: (path: string) => number | undefined;
-  /** Told when a position from another device arrives for a chapter that has none
-   *  of this device. */
+  /** Told when a newer position from another device arrives for a chapter. */
   readonly watchPosition: (path: string, onArrive: () => void) => () => void;
   readonly saveScroll: (path: string, ratio: number) => void;
   readonly openChapter: (path: string) => void;

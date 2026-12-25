@@ -101,6 +101,9 @@ export function createReaderNavigation(
     const tokens = hashTokens(lang, rendition, bookOf(path));
     writeHash(path, tokens.lang, tokens.rendition, replace);
     show(path, lang, rendition);
+    // Another device may have read on. The chapter does not wait for the answer;
+    // the article takes it in while the reader has not moved.
+    if (rendition !== "audio") void progress.loadBook(bookSlugOf(path), path);
   };
 
   const openChapter: ReaderNavigation["openChapter"] = (path, source) => {

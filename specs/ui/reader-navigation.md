@@ -84,7 +84,7 @@ An older server scroll row must not overwrite a newer local position. That holds
 
 Showing a chapter is not reading it: only a scroll away from where the page was put is a position, on this device and on the server. Leaving a chapter, restoring its position, or scrolling the previous text while the next one loads writes none.
 
-The server's row may come long after the chapter has opened. For a chapter without a position of this device it is still restored, however late within the request's limit, while the reader has not moved in it. Once the reader has moved, no arriving row moves the page. Which position is kept follows the one rule between devices, the same here and on the server: the row with the latest write time wins. When the request fails, the reader's first scroll is saved as usual.
+Every way of opening a text chapter, from the shelf and Contents too, asks the server for its position. A tap never waits for the answer, and no other way waits longer than the grace in req-rn0005. The server's row may come long after the chapter has opened. If it is newer than what this device knows, its own position included, it is still restored, however late within the request's limit, while the reader has not moved in it. Once the reader has moved, no arriving row moves the page. Which position is kept follows the one rule between devices, the same here and on the server: the row with the latest write time wins. When the request fails, the reader's first scroll is saved as usual.
 
 - Verified-by: `test:web/src/scrollCache.test.ts::server rows never regress a newer local scroll position`
 - Verified-by: `test:web/src/scrollCache.test.ts::a stale local copy never regresses a row the server just delivered`
@@ -101,6 +101,10 @@ The server's row may come long after the chapter has opened. For a chapter witho
 - Verified-by: `test:web/src/reader/late-position.test.ts::a newer position from another device wins without moving the reader`
 - Verified-by: `test:web/src/reader/late-position.test.ts::scrolling the previous text is not a position in the next chapter`
 - Verified-by: `test:web/src/reader/late-position.test.ts::this device's own position is restored at once and stays`
+- Verified-by: `test:web/src/reader/late-position.test.ts::a chapter opened by a tap goes to where another device has read on`
+- Verified-by: `test:web/src/reader/late-position.test.ts::a chapter opened by a tap stays where this device read last`
+- Verified-by: `test:web/src/reader/late-position.test.ts::a slow answer to a tap neither moves the reader nor is overwritten by leaving`
+- Verified-by: `test:web/src/reader/late-position.test.ts::a chapter opened by a tap offline keeps its position and syncs it later`
 
 ### req-rn0010: Contents selection and reveal
 

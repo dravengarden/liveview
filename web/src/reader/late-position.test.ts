@@ -78,11 +78,19 @@ interface World {
   readonly kept: () => Record<string, number>;
   readonly sent: () => Record<string, number>;
   readonly savedScroll: (path: string) => number | undefined;
+  /** Tap TWO: the book on the shelf, or its row in Contents. */
+  readonly tap: () => void;
+  /** Another device reads TWO now. */
+  readonly readElsewhere: (scroll: number) => void;
+  readonly setOnline: (online: boolean) => void;
+  /** Requests for positions, and when the last sent one was read. */
+  readonly asked: () => number;
+  readonly sentAt: () => number;
 }
 
-/** Open TWO by its address. Its position is `answerMs` away. */
+/** Open TWO by its address, or stay where `tapped` is. Its position is `answerMs` away. */
 function opening(
-  { answerMs, fails = false, own, copy, at = Date.now() - 60_000 }: {
+  { answerMs, fails = false, own, copy, at = Date.now() - 60_000, tapped }: {
     readonly answerMs: number;
     readonly fails?: boolean;
     /** This device's own position. */
@@ -90,6 +98,7 @@ function opening(
     /** The position in the replica's older copy of the server's rows. */
     readonly copy?: number;
     readonly at?: number;
+    readonly tapped?: "shelf" | "contents";
   },
   run: (world: World) => Promise<void>,
 ): Promise<void> {
@@ -119,19 +128,26 @@ function opening(
         JSON.stringify([{ path: TWO, scroll: own, updated_at: Date.now() - 1000 }]),
       );
     }
-    window.history.replaceState(null, "", `#${encodeURIComponent(TWO)}&lang=en`);
+    const start = tapped === "shelf" ? "#" : `#${encodeURIComponent(tapped ? ONE : TWO)}&lang=en`;
+    window.history.replaceState(null, "", start);
     const clock = handClock();
     const realFetch = globalThis.fetch;
     const sent: Record<string, number> = {};
+    let sentAt = 0;
+    let asked = 0;
+    let online = true;
     const rows: ProgressEntry[] = [{ path: TWO, scroll: ELSEWHERE, updated_at: at }];
     globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost/");
+      if (url.pathname === "/api/progress" && !online) throw new TypeError("network");
       if (init?.method === "PUT") {
-        const { path, scroll } = JSON.parse(String(init.body)) as ProgressEntry;
+        const { path, scroll, ts } = JSON.parse(String(init.body)) as ProgressEntry & { ts: number };
         sent[path] = scroll;
+        sentAt = ts;
         return new Response(null, { status: 204 });
       }
       if (url.pathname === "/api/progress") {
+        asked += 1;
         await new Promise<void>((resolve, reject) => {
           setTimeout(resolve, answerMs);
           init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
@@ -149,7 +165,7 @@ function opening(
     const navigation = createReaderNavigation({
       catalog: {
         books,
-        recent: memoryStore<readonly ProgressEntry[]>([]),
+        recent: memoryStore<readonly ProgressEntry[]>([{ path: TWO, scroll: 0, updated_at: 0 }]),
         loadSpine: () => Promise.resolve([]),
         putSpine: () => undefined,
       },
@@ -207,6 +223,16 @@ function opening(
           ),
         sent: () => sent,
         savedScroll: progress.savedScroll,
+        tap: () =>
+          tapped === "shelf" ? navigation.enterBook("book") : navigation.openChapter(TWO, "contents"),
+        readElsewhere: (scroll) => {
+          rows[0] = { path: TWO, scroll, updated_at: Date.now() };
+        },
+        setOnline: (next) => {
+          online = next;
+        },
+        asked: () => asked,
+        sentAt: () => sentAt,
       });
     } finally {
       for (const stop of stops) stop();
@@ -348,3 +374,95 @@ test("this device's own position is restored at once and stays", () =>
     assert.equal(scroller.scrollTop, 1000);
     assert.deepEqual(kept(), { [TWO]: 0.25 });
   }));
+
+/** From the shelf, and from Contents with another chapter open. */
+async function whenTapped(run: (tapped: "shelf" | "contents") => Promise<void>): Promise<void> {
+  for (const tapped of ["shelf", "contents"] as const) await run(tapped);
+}
+
+test("a chapter opened by a tap goes to where another device has read on", () =>
+  whenTapped(async (tapped) => {
+    for (const own of [0.25, null]) {
+      const known = own === null ? {} : { own };
+      await opening({ answerMs: 500, tapped, ...known }, async (world) => {
+        const { advance, scroller, tap, text, readElsewhere, kept, sent } = world;
+        await advance(2_000);
+        readElsewhere(0.75);
+        const before = kept();
+        tap();
+        await advance(100);
+        assert.equal(text(), `<p>${TWO}</p>`, "the chapter waits for no position");
+        if (own !== null) assert.equal(scroller.scrollTop, own * RANGE);
+        await advance(1_500);
+        assert.equal(scroller.scrollTop, 0.75 * RANGE);
+        assert.deepEqual([kept(), sent()], [before, {}], "opening is not reading");
+      });
+    }
+  }));
+
+test("a chapter opened by a tap stays where this device read last", () =>
+  whenTapped((tapped) =>
+    opening({ answerMs: 500, tapped, own: 0.25 }, async (world) => {
+      const { advance, scroller, tap, kept, sent, asked } = world;
+      await advance(2_000);
+      const before = asked();
+      tap();
+      await advance(3_000);
+      assert.ok(asked() > before);
+      assert.equal(scroller.scrollTop, 0.25 * RANGE);
+      assert.deepEqual([kept(), sent()], [{ [TWO]: 0.25 }, {}]);
+    })
+  ));
+
+test("a slow answer to a tap neither moves the reader nor is overwritten by leaving", () =>
+  whenTapped((tapped) =>
+    whenSlow((answerMs) =>
+      opening({ answerMs, tapped, own: 0.25 }, async (world) => {
+        const { advance, scroller, scrollTo, tap, goTo, text, readElsewhere, sent } = world;
+        await advance(12_000);
+        tap();
+        await advance(1_000);
+        assert.equal(text(), `<p>${TWO}</p>`);
+        scrollTo(400);
+        await advance(1_000);
+        readElsewhere(0.75);
+        await advance(answerMs);
+        assert.equal(scroller.scrollTop, 400);
+        goTo(ONE);
+        await advance(1_000);
+        assert.deepEqual(sent(), { [TWO]: 0.1 });
+        tap();
+        await advance(500);
+        assert.equal(scroller.scrollTop, 0.75 * RANGE, "the newer reading is kept");
+      })
+    )
+  ));
+
+test("a chapter opened by a tap offline keeps its position and syncs it later", () =>
+  whenTapped((tapped) =>
+    opening({ answerMs: 500, tapped, own: 0.25 }, async (world) => {
+      const { advance, scroller, scrollTo, tap, goTo, text, setOnline, sent, sentAt } = world;
+      const { flushSyncQueue } = await import("@/syncQueue.ts");
+      await advance(2_000);
+      setOnline(false);
+      tap();
+      await advance(1_000);
+      assert.equal(text(), `<p>${TWO}</p>`);
+      assert.equal(scroller.scrollTop, 0.25 * RANGE);
+      const readAt = Date.now();
+      scrollTo(400);
+      await advance(60_000);
+      assert.deepEqual(sent(), {});
+      setOnline(true);
+      await flushSyncQueue();
+      assert.deepEqual(sent(), { [TWO]: 0.1 });
+      assert.ok(sentAt() - readAt < 2_000, "sent with the time of reading");
+      // Online again, the next opening asks.
+      goTo(ONE);
+      await advance(1_000);
+      world.readElsewhere(0.75);
+      tap();
+      await advance(2_000);
+      assert.equal(scroller.scrollTop, 0.75 * RANGE);
+    })
+  ));

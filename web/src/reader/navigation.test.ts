@@ -278,7 +278,8 @@ test("Back from an audiobook keeps its page until the text chapter's own can sho
       progress: {
         loadBook: async (_, path) => {
           await new Promise((resolve) => setTimeout(resolve, 5));
-          if (path) order.push(`position of ${path}`);
+          // Not that of the chapter read before, which was asked for as well.
+          if (path === "book/two.md") order.push(`position of ${path}`);
           return [];
         },
       },
