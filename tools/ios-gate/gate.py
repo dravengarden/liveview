@@ -46,7 +46,7 @@ CHECK = 75  # least time worth starting one function check for
 LONG_CHECKS = {
     "tap_window": 230, "offline": 200, "offline_audio": 200, "cold_resume": 110,
     "background_audio": 90, "cold_start": 230, "keyboard": 160, "chapter_switch": 100,
-    "large_library": 420,
+    "large_library": 420, "status_bar": 110,
 }  # fmt: skip
 SILENCE = 3600  # seconds to believe that this Mac cannot play sound
 SOUND_TRY = 75  # seconds the first playback of a call may need, with its prompt

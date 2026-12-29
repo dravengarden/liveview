@@ -39,10 +39,11 @@ export function FrameView(
         /* iOS "tap the status bar to scroll to top" gesture. The app scrolls
            an inner overflow container, not the document/window, so the native
            gesture (which only drives the window's scroll view) does nothing
-           here. This invisible tap target spans the status-bar / notch strip
-           (the safe-area top inset) and, when tapped, scrolls whichever view
-           is showing — shelf, book, or audiobook read-along — back to the
-           top. It's exactly the inset tall, so off-notch (desktop) it's
+           here. An iPhone never gives this strip the tap: there the native shell
+           reports it (StatusBarTapController.swift). Elsewhere, as in the
+           installed web app, this invisible tap target spans the status-bar / notch strip
+           (the safe-area top inset) and, when tapped, scrolls the page that is
+           showing back to the top. It's exactly the inset tall, so off-notch (desktop) it's
            zero-height and catches nothing. Sits just above the app bar so it
            wins over the navbar's notch background, but below the modal sheets
            (settings / now-playing), whose own top strip stays interactive. */

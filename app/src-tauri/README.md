@@ -74,6 +74,26 @@ platform scaffolding, then review the generated diff carefully.
   dark launch surfaces.
 - `src/host.rs` owns the thin `lvsync://` overlay, origins, and host-info.
   Content replica is TypeScript IndexedDB (`web/src/replica/`), not SQLite.
+- `StatusBarTapController.swift` passes a tap on the status bar on to the page,
+  which scrolls to its top. See the check list below.
+
+## Status bar: what to try on a real device
+
+The Simulator gate taps the status bar in a chapter, on the shelf and with a sheet
+open. A person has to try the rest on an iPhone, and once on an iPad:
+
+1. Scroll down in a chapter and tap the clock, then right of the camera: the page
+   goes to its top each time. The same on the shelf, and in an open, long Contents.
+2. Tap while the page still moves after a flick: it goes to its top and stays.
+3. Leave the chapter and open it again: it opens at its top.
+4. Read a chapter aloud, scroll down, let it follow again, and tap: the page goes to
+   its top and stays there, the voice goes on, and the follow button is off. The same
+   on the page of an audiobook.
+5. Open the settings, and the player: a tap on the status bar moves nothing behind
+   them and closes nothing.
+6. Turn the device, come back from the background, and tap again.
+7. With Reduce Motion on, the page is at its top at once.
+8. On an iPad, tap beside the date, and also with two apps side by side.
 
 ## Background chapter continuation
 
