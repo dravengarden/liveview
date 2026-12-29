@@ -25,10 +25,14 @@ export interface BlockRecord {
   /** See `blockDigest`. */
   readonly hash: string;
   readonly kind: BlockKind;
-  /** The element in the page: `h2`, `p`, `li` and so on. A narrator pauses by it. */
+  /**
+   * The element in the page: `h2`, `p`, `li` and so on. A narrator pauses by it.
+   * A `table`, `img` or `svg` is inside the element that has the id.
+   */
   readonly tag: string;
   /**
    * Canonical text: Unicode as shown, with every run of spaces collapsed to one.
+   * In a table a tab separates cells and a line break rows.
    * A block inside this one, such as a list in a list item, is a record of its
    * own and not part of this text.
    */

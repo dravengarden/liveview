@@ -101,21 +101,17 @@ test("headings get the anchors that GitHub gives them", async () => {
 });
 
 test("what cannot be shown yet stays readable and is an error", async () => {
-  const { html: page, problems } = await render(
-    'a <b>"c"</b>\n\n```js\nd("e")\n```\n\n![f](g.png)\n',
-    { lang: "en" },
-  );
-  assert.deepEqual(problems.map(({ level, code, line }) => [level, code, line]), [
-    ["error", "unsupported", 1],
-    ["error", "unsupported", 1],
-    ["error", "unsupported", 3],
-    ["error", "unsupported", 7],
+  const { html: page, problems } = await render('a\n\n```js\nd("e")\n```\n', { lang: "en" });
+  assert.deepEqual(problems.map(({ level, code, line, column }) => [level, code, line, column]), [
+    ["error", "unsupported", 3, 1],
   ]);
-  assert.ok(page.includes("d(&quot;e&quot;)") && page.includes("![f](g.png)"));
-  assert.ok(!page.includes("<b>"));
+  assert.ok(page.includes("d(&quot;e&quot;)"));
 });
 
 test("an empty document is an empty page", async () => {
-  const { html: page, blocks, title, outline } = await render("", { lang: "en" });
-  assert.deepEqual([page, blocks.blocks, title, outline], ["", [], null, []]);
+  const { blocks: { blocks }, ...rest } = await render("", { lang: "en" });
+  assert.deepEqual([blocks, rest], [
+    [],
+    { html: "", title: null, outline: [], resources: [], frontMatter: null, problems: [] },
+  ]);
 });

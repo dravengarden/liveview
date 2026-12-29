@@ -1,8 +1,31 @@
 // The typed document. The Markdown kinds are closed: a new look is a component,
 // never another kind.
 
+/** Elements that Markdown has no sign for and that mean the same everywhere. */
+export type InlineTag =
+  | "abbr" | "cite" | "dfn" | "ins" | "kbd" | "mark" | "rp" | "rt" | "ruby" | "samp" | "small" | "sub" | "sup"
+  | "u" | "var";
+
+export interface Image {
+  readonly kind: "image";
+  /** A relative address, percent-encoded. The host resolves it. */
+  readonly src: string;
+  readonly alt: string;
+  readonly title?: string;
+  /** Size in CSS pixels, as the author gave it. */
+  readonly width?: number;
+  readonly height?: number;
+}
+
 /** A run of text, or a unit inside one. */
 export type Inline =
+  | Image
+  | {
+    readonly kind: "element";
+    readonly tag: InlineTag;
+    readonly title?: string;
+    readonly children: readonly Inline[];
+  }
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "code"; readonly text: string }
   | { readonly kind: "break" }
@@ -34,7 +57,51 @@ export type Block =
     readonly items: readonly ListItem[];
   }
   | { readonly kind: "quote"; readonly line: number; readonly blocks: readonly Block[] }
-  | { readonly kind: "rule"; readonly line: number };
+  | { readonly kind: "rule"; readonly line: number }
+  | {
+    readonly kind: "table";
+    readonly line: number;
+    readonly head: readonly TableRow[];
+    readonly rows: readonly TableRow[];
+  }
+  | { readonly kind: "image"; readonly line: number; readonly image: Image }
+  | {
+    readonly kind: "drawing";
+    readonly line: number;
+    /** What it shows, in words; null if the author did not say. */
+    readonly label: string | null;
+    /** One `<svg>`, made from an allowed list, so it is safe as it is. */
+    readonly svg: string;
+  }
+  | {
+    readonly kind: "container";
+    readonly line: number;
+    readonly tag: ContainerTag;
+    readonly align?: Align;
+    /** Whether a `details` starts open. */
+    readonly open?: boolean;
+    /** Text at the start, such as the words of a `summary`; often empty. */
+    readonly content: readonly Inline[];
+    readonly blocks: readonly Block[];
+  };
+
+/** Raw HTML that holds blocks. A `div` is only here for its alignment. */
+export type ContainerTag = "details" | "div" | "dd" | "dl" | "dt" | "figcaption" | "figure" | "summary";
+
+export type Align = "left" | "center" | "right";
+
+export type TableRow = readonly TableCell[];
+
+export interface TableCell {
+  /** Whether it names its row or column. */
+  readonly header: boolean;
+  readonly align: Align | null;
+  readonly columns: number;
+  readonly rows: number;
+  readonly content: readonly Inline[];
+  /** Only raw HTML can put blocks in a cell. */
+  readonly blocks: readonly Block[];
+}
 
 export type TaskState = "open" | "done";
 

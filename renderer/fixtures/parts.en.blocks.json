@@ -1,0 +1,126 @@
+{
+  "contract": 1,
+  "lang": "en",
+  "blocks": [
+    {
+      "id": "0cim2iidqxz",
+      "hash": "0cim2iidqxz",
+      "kind": "prose",
+      "tag": "h1",
+      "text": "Pressing leaves",
+      "formulas": [],
+      "targets": [],
+      "line": 6
+    },
+    {
+      "id": "1fpnhxeqp9k",
+      "hash": "1fpnhxeqp9k",
+      "kind": "prose",
+      "tag": "p",
+      "text": "A press needs only two boards and some weight.",
+      "formulas": [],
+      "targets": [],
+      "line": 8
+    },
+    {
+      "id": "1tttqjry657",
+      "hash": "1tttqjry657",
+      "kind": "table",
+      "tag": "table",
+      "text": "Paper\tDays\tNotes\nNewsprint\t7\t“soft” and cheap\nBlotting paper\t4\tuse a | b\nRice paper\t10\t",
+      "formulas": [],
+      "targets": [],
+      "line": 10
+    },
+    {
+      "id": "0rzpe8ez4cu",
+      "hash": "0rzpe8ez4cu",
+      "kind": "image",
+      "tag": "img",
+      "text": "A pressed leaf, seen from above",
+      "formulas": [],
+      "targets": [],
+      "line": 16
+    },
+    {
+      "id": "02v2rp07xlz",
+      "hash": "02v2rp07xlz",
+      "kind": "prose",
+      "tag": "p",
+      "text": "Change the paper on the 2nd day, and note it with N. Then wait.",
+      "formulas": [],
+      "targets": [],
+      "line": 18
+    },
+    {
+      "id": "0ezgi3rdte5",
+      "hash": "0ezgi3rdte5",
+      "kind": "prose",
+      "tag": "summary",
+      "text": "Why it takes a week",
+      "formulas": [],
+      "targets": [],
+      "line": 21
+    },
+    {
+      "id": "0lenkol4970",
+      "hash": "0lenkol4970",
+      "kind": "prose",
+      "tag": "p",
+      "text": "Water leaves slowly.",
+      "formulas": [],
+      "targets": [],
+      "line": 23
+    },
+    {
+      "id": "1mv7f4c522g",
+      "hash": "1mv7f4c522g",
+      "kind": "prose",
+      "tag": "li",
+      "text": "thick leaves",
+      "formulas": [],
+      "targets": [],
+      "line": 25
+    },
+    {
+      "id": "10worp85whk",
+      "hash": "10worp85whk",
+      "kind": "prose",
+      "tag": "li",
+      "text": "wet leaves",
+      "formulas": [],
+      "targets": [],
+      "line": 26
+    },
+    {
+      "id": "0d4q8py3pxu",
+      "hash": "0d4q8py3pxu",
+      "kind": "table",
+      "tag": "table",
+      "text": "Leaf\tWeight\nwet\tdry\nOak\t3 g\t1 g",
+      "formulas": [],
+      "targets": [],
+      "line": 30
+    },
+    {
+      "id": "1qdxz3fl6ig",
+      "hash": "1qdxz3fl6ig",
+      "kind": "image",
+      "tag": "svg",
+      "text": "From wet to dry",
+      "formulas": [],
+      "targets": [],
+      "line": 36
+    },
+    {
+      "id": "077s8jlsc9b",
+      "hash": "077s8jlsc9b",
+      "kind": "prose",
+      "tag": "p",
+      "text": "It costs $5 to $10, or about $3–$4 a leaf.",
+      "formulas": [],
+      "targets": [],
+      "line": 44
+    }
+  ]
+}

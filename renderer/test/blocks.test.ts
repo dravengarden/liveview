@@ -14,6 +14,18 @@ const pageOf = ({ html }: RenderResult): Element => {
 
 /** A block's own text, read from the page the way a player does. */
 function ownText(root: Element): string {
+  if (root.getAttribute("data-kind") === "image") {
+    const shown = root.querySelector("img, svg");
+    return shown?.getAttribute("alt") ?? shown?.getAttribute("aria-label") ?? "";
+  }
+  if (root.getAttribute("data-kind") === "table") {
+    return [...root.querySelectorAll("tr")]
+      .map((row) => [...row.querySelectorAll("th, td")].map(proseText).join("\t")).join("\n");
+  }
+  return proseText(root);
+}
+
+function proseText(root: Element): string {
   let text = "";
   const visit = (element: Element): void => {
     for (const node of element.childNodes) {
@@ -29,21 +41,21 @@ function ownText(root: Element): string {
   return text.replace(/\s+/gu, " ").trim();
 }
 
-for (const lang of ["en", "zh"]) {
+for (const [name, lang] of [["prose", "en"], ["prose", "zh"], ["parts", "en"], ["parts", "zh"]] as const) {
   const load = async (): Promise<RenderResult> =>
-    render(await readFile(fixture(`prose.${lang}.md`), "utf8"), { lang });
+    render(await readFile(fixture(`${name}.${lang}.md`), "utf8"), { lang, files: { "leaf.svg": "hash-of-leaf" } });
 
-  test(`the ${lang} fixture has its recorded blocks`, async () => {
+  test(`the ${lang} ${name} fixture has its recorded blocks`, async () => {
     const { blocks, problems } = await load();
     assert.deepEqual(problems, []);
     // `UPDATE_FIXTURES=1 bun run test` records them again after a deliberate change.
-    const recorded = fixture(`prose.${lang}.blocks.json`);
+    const recorded = fixture(`${name}.${lang}.blocks.json`);
     const actual = `${JSON.stringify(blocks, null, 2)}\n`;
     if (process.env["UPDATE_FIXTURES"]) await writeFile(recorded, actual);
     assert.equal(actual, await readFile(recorded, "utf8"));
   });
 
-  test(`the ${lang} page shows exactly its blocks, in order`, async () => {
+  test(`the ${lang} ${name} page shows exactly its blocks, in order`, async () => {
     const result = await load();
     const roots = [...pageOf(result).querySelectorAll("[data-block]")];
     assert.deepEqual(
@@ -51,14 +63,17 @@ for (const lang of ["en", "zh"]) {
         id: root.getAttribute("data-block"),
         kind: root.getAttribute("data-kind"),
         line: Number(root.getAttribute("data-line")),
-        tag: root.localName,
         text: ownText(root),
       })),
-      result.blocks.blocks.map(({ id, kind, line, tag, text }) => ({ id, kind, line, tag, text })),
+      result.blocks.blocks.map(({ id, kind, line, text }) => ({ id, kind, line, text })),
     );
+    for (const [index, root] of roots.entries()) {
+      const tag = result.blocks.blocks[index]?.tag ?? "";
+      assert.ok(root.localName === tag || root.querySelector(tag), `${tag} is in ${root.localName}`);
+    }
   });
 
-  test(`the ${lang} page is the same on every run`, async () => {
+  test(`the ${lang} ${name} page is the same on every run`, async () => {
     assert.deepEqual(await load(), await load());
   });
 }

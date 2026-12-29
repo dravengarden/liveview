@@ -10,17 +10,20 @@ import ts from "typescript";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
-/** Every package that whoever installs this one gets. All are public and MIT. */
+/** What this package installs. All are public, with a licence as free as its own. */
 const ALLOWED = [
   "mdast-util-from-markdown",
   "mdast-util-gfm-autolink-literal",
   "mdast-util-gfm-strikethrough",
+  "mdast-util-gfm-table",
   "mdast-util-gfm-task-list-item",
   "micromark-extension-cjk-friendly",
   "micromark-extension-cjk-friendly-gfm-strikethrough",
   "micromark-extension-gfm-autolink-literal",
+  "micromark-extension-gfm-table",
   "micromark-extension-gfm-task-list-item",
   "micromark-util-sanitize-uri",
+  "parse5",
   "react",
   "react-dom",
 ];
