@@ -61,6 +61,15 @@ pub enum Command {
     /// CAF blobs. Idempotent and safe to resume after interruption.
     AudioOptimize(AudioOptimizeArgs),
 
+    /// Fill a new content store from an export of the PostgreSQL store of an
+    /// earlier version. Verifies every value and every object before the store
+    /// can be used, and stops on any difference.
+    ImportStore(ImportStoreArgs),
+
+    /// Write reading progress, settings and the library organization as JSON,
+    /// for the way back to an earlier version.
+    ExportReader(ExportReaderArgs),
+
     /// Structurally check book content offline, with the *same* engines the
     /// server renders with — so "clean" means "renders". Covers markdown
     /// (dangling/unused footnotes, broken reference links, missing assets),
@@ -256,6 +265,37 @@ pub struct StoreArgs {
     /// Directory of the content store: the database and the objects.
     #[arg(long = "store", env = "LIVEVIEW_STORE_DIR", value_name = "DIRECTORY")]
     pub dir: PathBuf,
+}
+
+/// Args for `liveview import-store`.
+#[derive(Args, Debug, Clone)]
+pub struct ImportStoreArgs {
+    /// The export of the PostgreSQL database (see `docs/store-migration.md`).
+    #[arg(value_name = "DIRECTORY")]
+    pub export: PathBuf,
+
+    /// The objects of the old store, one file per key. Defaults to `objects`
+    /// in the export.
+    #[arg(long, value_name = "DIRECTORY")]
+    pub objects: Option<PathBuf>,
+
+    /// The `/api/dag` answer of the old server. The import stops if the new
+    /// store would answer anything else.
+    #[arg(long, value_name = "FILE")]
+    pub dag: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub store: StoreArgs,
+}
+
+/// Args for `liveview export-reader`.
+#[derive(Args, Debug, Clone)]
+pub struct ExportReaderArgs {
+    /// The JSON file to write.
+    pub file: PathBuf,
+
+    #[command(flatten)]
+    pub store: StoreArgs,
 }
 
 /// Args for `liveview sync`. Most fields read their env var when the flag is

@@ -63,7 +63,6 @@ pub fn unpack_tree(bytes: &[u8]) -> Result<String, String> {
 }
 
 /// The name that stored bytes of this type must have.
-#[cfg(test)]
 pub fn hash_of(mime: &str, bytes: &[u8]) -> Result<String, String> {
     let hash = if mime == BODY_MIME {
         blake3::hash(&gunzip(bytes)?)

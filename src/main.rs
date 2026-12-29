@@ -148,6 +148,20 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        // `liveview import-store` — fill a new store from a PostgreSQL export.
+        Some(Command::ImportStore(args)) => {
+            if let Err(e) = rt.block_on(run_import_store(args)) {
+                eprintln!("import-store error: {e}");
+                std::process::exit(1);
+            }
+        }
+        // `liveview export-reader` — the reader's own state as JSON.
+        Some(Command::ExportReader(args)) => {
+            if let Err(e) = rt.block_on(run_export_reader(args)) {
+                eprintln!("export-reader error: {e}");
+                std::process::exit(1);
+            }
+        }
         // `liveview tasks` — inspect / retry the async audio queue.
         Some(Command::Tasks(args)) => {
             if let Err(e) = rt.block_on(run_tasks(args)) {

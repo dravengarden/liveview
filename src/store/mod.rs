@@ -15,6 +15,7 @@ pub mod range;
 pub mod speech;
 pub mod sqlite;
 pub mod tasks;
+pub mod transfer;
 
 #[cfg(test)]
 pub mod testing;

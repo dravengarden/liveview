@@ -111,3 +111,18 @@ successfully loaded catalog, and is tried again.
 
 - Verified-by: `test:src/store/db.rs::a_watch_sees_the_writes_of_others`
 - Verified-by: `test:src/bootstrap.rs::a_running_server_notices_a_sync`
+
+### req-sv0010: Moving in from PostgreSQL
+
+`liveview import-store` MUST fill a new store from the export of an earlier
+version's PostgreSQL store, and compare every row, every text and every object
+with it before the store gets its name. Any difference, a missing row or object
+included, stops the import and leaves no store that a server could open. An
+existing store is never written. The way back carries what the reader wrote,
+and there the newer value wins. See
+[Moving a store from PostgreSQL](../../docs/store-migration.md).
+
+- Verified-by: `test:src/store/transfer.rs::an_import_keeps_every_value`
+- Verified-by: `test:src/store/transfer.rs::any_difference_stops_the_import`
+- Verified-by: `test:src/store/transfer.rs::a_file_with_fewer_rows_than_were_counted_is_refused`
+- Verified-by: `test:src/store/transfer.rs::the_reader_state_has_what_the_reader_wrote`

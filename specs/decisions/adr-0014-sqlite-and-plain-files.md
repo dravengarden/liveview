@@ -33,4 +33,4 @@ Supporting both databases behind the store interface: the interface was there, b
 
 The store has to be on a local disk of the machine that runs the server; SQLite over a network file system is not supported. One machine serves the library. A backup is a copy made by SQLite (`VACUUM INTO`) and then a copy of `objects/`, while no sync runs: an object is written before the row that names it, and only a sync deletes one.
 
-See [server and storage](../architecture/server-storage.md).
+An installation with PostgreSQL moves once, with an import that verifies everything, and can go back with what the reader wrote. See [Moving a store from PostgreSQL](../../docs/store-migration.md) and [server and storage](../architecture/server-storage.md).

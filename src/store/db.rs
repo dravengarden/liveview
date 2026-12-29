@@ -15,7 +15,7 @@ use sqlx::sqlite::{
     SqliteArguments, SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePool,
     SqlitePoolOptions, SqliteRow, SqliteSynchronous,
 };
-use sqlx::{Arguments, AssertSqlSafe, ConnectOptions, FromRow};
+use sqlx::{Arguments, AssertSqlSafe, ConnectOptions, FromRow, Row, TypeInfo, ValueRef};
 
 const SCHEMA: &str = include_str!("sql/schema.sql");
 const TRANSITION: &str = include_str!("sql/transition.sql");
@@ -103,6 +103,15 @@ pub struct Statement {
     name: &'static str,
     sql: Cow<'static, str>,
     values: Vec<Value>,
+}
+
+/// A statement made by the program from its own names, for `name`'s table.
+pub(super) fn generated(name: &'static str, sql: String, values: Vec<Value>) -> Statement {
+    Statement {
+        name,
+        sql: sql.into(),
+        values,
+    }
 }
 
 /// The statement called `name`. A name that `queries.sql` does not have is a
@@ -248,6 +257,32 @@ impl Db {
             .map_err(|error| format!("{name}: {error}"))
     }
 
+    /// All rows as they are stored, whatever their types.
+    pub(super) async fn values(&self, statement: Statement) -> Result<Vec<Vec<Value>>, String> {
+        let name = statement.name;
+        let say = |error: sqlx::Error| format!("{name}: {error}");
+        let (sql, arguments) = statement.parts()?;
+        let rows = sqlx::query_with(sql, arguments)
+            .fetch_all(&self.read)
+            .await
+            .map_err(say)?;
+        let value = |row: &SqliteRow, n: usize| {
+            let raw = row.try_get_raw(n)?;
+            if raw.is_null() {
+                return Ok(Value::Null);
+            }
+            Ok(match raw.type_info().name() {
+                "INTEGER" => Value::Int(row.try_get_unchecked(n)?),
+                "REAL" => Value::Real(row.try_get_unchecked(n)?),
+                _ => Value::Text(row.try_get_unchecked(n)?),
+            })
+        };
+        rows.iter()
+            .map(|row| (0..row.len()).map(|n| value(row, n)).collect())
+            .collect::<Result<_, _>>()
+            .map_err(say)
+    }
+
     /// Apply the statements in order, all or nothing. Returns how many rows each
     /// one changed; rows that a foreign key removed are not counted.
     pub async fn batch(&self, statements: Vec<Statement>) -> Result<Vec<u64>, String> {
@@ -306,11 +341,9 @@ impl Db {
     }
 
     /// Problems that SQLite itself finds in the file.
-    #[cfg(test)]
     pub async fn check(&self) -> Result<Vec<String>, String> {
         let mut problems = Vec::new();
         for pragma in ["PRAGMA integrity_check", "PRAGMA foreign_key_check"] {
-            use sqlx::Row;
             let rows = sqlx::query(pragma)
                 .fetch_all(&self.read)
                 .await
@@ -326,7 +359,6 @@ impl Db {
     }
 
     /// Finish all writes into the one file and close it.
-    #[cfg(test)]
     pub async fn close(self) -> Result<(), String> {
         self.read.close().await;
         sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")

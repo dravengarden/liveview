@@ -721,3 +721,25 @@ SELECT revision, snapshot, ?2 FROM library_state WHERE id = 1 AND revision = ?1;
 
 -- name: library_swap  (?1 expected revision, ?2 next revision, ?3 snapshot)
 UPDATE library_state SET revision = ?2, snapshot = ?3 WHERE id = 1 AND revision = ?1;
+
+-- ── Import from an earlier version ───────────────────────────────────────────
+
+-- name: import_clear
+DELETE FROM speech_policy;
+
+-- name: import_state  (?1 root, ?2 epoch, ?3 deployed at, ?4 paused, ?5 text tree, ?6 audio tree)
+UPDATE server_state SET root_hash = ?1, content_epoch = ?2, deployed_at = ?3, speech_paused = ?4,
+    tree_text_hash = ?5, tree_audio_hash = ?6
+WHERE id = 1;
+
+-- name: import_assets
+SELECT content_hash, mime, size FROM assets ORDER BY content_hash;
+
+-- name: import_unregistered  (D1 takes at most five terms in one compound SELECT)
+SELECT DISTINCT item.value AS hash FROM (
+    SELECT json_array(body_hash, asset_hash, audio_hash, marks_hash) AS hashes FROM chapters
+    UNION ALL SELECT json_array(cover_hash, backdrop_hash, card_backdrop_hash) FROM books
+    UNION ALL SELECT json_array(audio_hash, marks_hash) FROM speech_audio) AS named,
+    json_each(named.hashes) AS item
+WHERE item.value IS NOT NULL AND item.value NOT IN (SELECT content_hash FROM assets)
+ORDER BY hash;

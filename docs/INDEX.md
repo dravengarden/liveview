@@ -32,6 +32,7 @@ material, operational guidance, research evidence, and historical notes.
 - [`ota-optimization.md`](ota-optimization.md) — Ota Optimization
 - [`reading-voices.md`](reading-voices.md) — Reading voices: speech inheritance, manifest and API policy, background preparation, and local Kokoro synthesis
 - [`sign-in.md`](sign-in.md) — Sign-in with Cardea: registration, configuration, switch-on order, sessions and rollback
+- [`store-migration.md`](store-migration.md) — Moving a PostgreSQL and S3 store into the SQLite store, backup, and the way back
 - [`pwa.md`](pwa.md) — PWA installation, book audio preloading, cache status, network policy, and native differences
 
 ### Design

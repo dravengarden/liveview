@@ -127,6 +127,79 @@ pub(crate) async fn run_tasks(args: cli::TasksArgs) -> Result<(), String> {
     Ok(())
 }
 
+/// `liveview import-store` entry point.
+pub(crate) async fn run_import_store(args: cli::ImportStoreArgs) -> Result<(), String> {
+    let imported = store::transfer::import(&store::transfer::Import {
+        store: &args.store.dir,
+        export: &args.export,
+        objects: args.objects.as_deref(),
+    })
+    .await?;
+    if let Some(file) = &args.dag {
+        compare_dag(imported.store(), file).await?;
+    }
+    println!("import-store: {}", imported.finish().await?);
+    Ok(())
+}
+
+/// Compare what a server over `store` answers to `/api/dag` with the answer of
+/// the earlier server in `file`. The order of the resources means nothing.
+async fn compare_dag(store: &SqliteStore, file: &Path) -> Result<(), String> {
+    let sorted = |bytes: &[u8]| -> Result<serde_json::Value, String> {
+        let mut dag: serde_json::Value =
+            serde_json::from_slice(bytes).map_err(|e| format!("/api/dag: {e}"))?;
+        let resources = dag["resources"].as_array_mut();
+        resources
+            .ok_or("/api/dag: no resources")?
+            .sort_by_cached_key(ToString::to_string);
+        Ok(dag)
+    };
+    let before = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let catalog = Catalog::load(store).await?;
+    let state = app_state(
+        Arc::new(store.clone()),
+        Arc::new(store.files().clone()),
+        catalog,
+        None,
+        None,
+    );
+    let response = api_dag(axum::extract::State(state), HeaderMap::new()).await;
+    let after = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .map_err(|e| e.to_string())?;
+    let (before, after) = (sorted(&before)?, sorted(&after)?);
+    if before == after {
+        return Ok(());
+    }
+    let list = |dag: &serde_json::Value| -> std::collections::BTreeSet<String> {
+        let resources = dag["resources"].as_array().into_iter().flatten();
+        resources.map(ToString::to_string).collect()
+    };
+    let (old, new) = (list(&before), list(&after));
+    let mut text = format!(
+        "the new store answers another /api/dag: root {} instead of {}",
+        after["root"], before["root"]
+    );
+    for (sign, resource) in old
+        .difference(&new)
+        .map(|resource| ('-', resource))
+        .chain(new.difference(&old).map(|resource| ('+', resource)))
+        .take(20)
+    {
+        text.push_str(&format!("\n  {sign} {resource}"));
+    }
+    Err(text)
+}
+
+/// `liveview export-reader` entry point.
+pub(crate) async fn run_export_reader(args: cli::ExportReaderArgs) -> Result<(), String> {
+    let store = SqliteStore::open(&args.store.dir).await?;
+    let state = store.reader_state().await?;
+    let text = serde_json::to_string(&state).map_err(|e| e.to_string())?;
+    std::fs::write(&args.file, text + "\n")
+        .map_err(|e| format!("write {}: {e}", args.file.display()))
+}
+
 pub(crate) async fn run_dir(args: cli::DirArgs) -> Result<(), String> {
     let mut headers = HeaderMap::new();
     if let Some(token) = args.token {
