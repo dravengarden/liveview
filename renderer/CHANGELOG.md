@@ -2,10 +2,12 @@
 
 ## 0.1.0 (unreleased)
 
+- Contract 3 replaces the prose fallback for code with exact body text and line targets. Other block ids are unchanged. Publish syntax colours with the registered languages and optionally enable copy with `enhance`.
+
 - Render prose to static HTML: headings, paragraphs, lists with tasks, quotes, rules, emphasis, links and inline code.
 - Render tables, images and raw HTML. HTML and static SVG are written again from an allowed list.
 - List the files a document needs in `resources`, and return front matter as text.
-- Report problems with a stable code, line and column. Code blocks are errors for now.
+- Report problems with a stable code, line and column.
 - List every block with a stable id.
 - Contract 2 adds inline formula positions and TeX to prose and table digests. Standalone displays are math blocks. Formula-free pages keep their HTML, block ids and text.
 - Typeset formulas with KaTeX and MathML at publish time. Add optional `katex.css`, the offline `mathResources` list and `invalid-formula` errors.

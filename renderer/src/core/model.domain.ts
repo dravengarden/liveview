@@ -52,8 +52,18 @@ export type Inline =
     readonly children: readonly Inline[];
   };
 
+export interface Listing {
+  readonly kind: "listing";
+  readonly line: number;
+  readonly column: number;
+  readonly text: string;
+  readonly language: string;
+  readonly meta: string;
+}
+
 /** A block, with the line of the source where it starts, from 1. */
 export type Block =
+  | Listing
   | Equation
   | { readonly kind: "paragraph"; readonly line: number; readonly content: readonly Inline[] }
   | {

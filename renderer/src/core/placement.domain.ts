@@ -76,6 +76,8 @@ export function placeBlocks(blocks: readonly Block[], lang: string): Placement {
 /** What a block says itself, then what the blocks inside it say, in reading order. */
 function recordsOf(block: Block): readonly Found[] {
   switch (block.kind) {
+    case "listing":
+      return recordOf(block, "code", "pre", block.text);
     case "math":
       return recordOf(block, "math", "div", block.tex);
     case "paragraph":

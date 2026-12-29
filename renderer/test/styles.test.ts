@@ -40,12 +40,17 @@ test("text is readable in every theme, light and dark", async () => {
     light,
     dark,
     inkLight,
-    inkDark: new Map([...inkLight, ...tokens(ink, '[data-theme="ink"][data-color-scheme="dark"]')]),
+    inkDark: new Map([...dark, ...tokens(ink, '[data-theme="ink"]'), ...tokens(ink, '[data-theme="ink"][data-color-scheme="dark"]')]),
   };
   for (const [name, theme] of Object.entries(themes)) {
     for (const ground of ["--doc-page", "--doc-surface"]) {
       assert.ok(contrast(theme, "--doc-text", ground) >= 7, `${name}: text on ${ground}`);
       assert.ok(contrast(theme, "--doc-muted", ground) >= 4.5, `${name}: muted text on ${ground}`);
+    }
+    for (const ground of ["--doc-surface", "--doc-code-mark"]) {
+      for (const token of ["comment", "keyword", "string", "constant", "entity", "variable"]) {
+        assert.ok(contrast(theme, "--doc-code-" + token, ground) >= 4.5, name + ": " + token);
+      }
     }
     // Lines under links, the focus ring and boxes are not text.
     assert.ok(contrast(theme, "--doc-accent", "--doc-page") >= 3, `${name}: accent`);
@@ -120,7 +125,7 @@ test("every rule counts as one element at most, so any class of a host wins", as
     for (const selector of lists.flatMap(selectors)) {
       const parts = counted(selector).split(" ").filter((part) => part !== "");
       // One element, or a choice of elements; the marker of a list item is a part of it.
-      const isOne = (part: string): boolean =>
+      const isOne = (part: string): boolean => part === "::before" ||
         /^[a-z][a-z0-9]*(?:::marker)?$/.test(part) || /^:is\([a-z0-9, ]+\)$/.test(part);
       const joined = counted(selector).replace(/,\s+/g, ",");
       assert.ok(parts.length === 0 || isOne(joined), `${name}: ${selector} counts ${joined}`);

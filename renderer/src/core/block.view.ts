@@ -1,15 +1,18 @@
+import type { ListingStyle } from "./code.ts";
+import { listingView } from "./listing.view.ts";
 import { element } from "./html.ts";
 import { type Formulas, imageView, inlineView } from "./inline.view.ts";
-import type { Block, ListItem, TableRow, TaskState } from "./model.domain.ts";
+import type { Block, Listing, ListItem, TableRow, TaskState } from "./model.domain.ts";
 import type { RootAttributes } from "./placement.domain.ts";
 import type { Child, Element } from "./tree.domain.ts";
 
 /** Words for what the page shows without words, in the document's language. */
-export type Labels = Readonly<Record<TaskState | "table" | "drawing" | "math", string>>;
+export type Labels = Readonly<Record<TaskState | "table" | "drawing" | "math" | "code" | "copy" | "copied" | "failed", string>>;
 
 export interface PageContext {
   /** Attributes of every block and list item that has some. */
   readonly roots: ReadonlyMap<Block | ListItem, RootAttributes>;
+  readonly styles: ReadonlyMap<Listing, ListingStyle>;
   readonly formulas: Formulas;
   readonly labels: Labels;
 }
@@ -18,6 +21,8 @@ export function blockView(block: Block, page: PageContext): Element {
   const root = page.roots.get(block);
   const inner = (blocks: readonly Block[]): Child => blocks.map((child) => blockView(child, page));
   switch (block.kind) {
+    case "listing":
+      return listingView(block, root, page.styles.get(block)!, page.labels);
     case "math":
       return element("div", { ...root, ...scrolls(page.labels.math) }, page.formulas.get(block)!);
     case "paragraph":

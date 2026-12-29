@@ -7,7 +7,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { render } from "../src/core/render.ts";
+import { render } from "../src/render.ts";
 import { previewPage } from "./preview-page.ts";
 
 const { values, positionals: [file] } = parseArgs({
