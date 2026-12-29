@@ -1,0 +1,96 @@
+{
+  "contract": 1,
+  "lang": "zh",
+  "blocks": [
+    {
+      "id": "2g1jpolmh9i",
+      "hash": "2g1jpolmh9i",
+      "kind": "prose",
+      "tag": "h1",
+      "text": "怎样保管一张纸地图",
+      "formulas": [],
+      "targets": [],
+      "line": 1
+    },
+    {
+      "id": "001cw18f2eg",
+      "hash": "001cw18f2eg",
+      "kind": "prose",
+      "tag": "p",
+      "text": "地图是对一个地方的“说法”：它告诉你“你在这里”，却说不出什么时候。源文件里换行的句子，读起来仍是一段。",
+      "formulas": [],
+      "targets": [],
+      "line": 3
+    },
+    {
+      "id": "0jbveigqei6",
+      "hash": "0jbveigqei6",
+      "kind": "prose",
+      "tag": "h2",
+      "text": "出发之前",
+      "formulas": [],
+      "targets": [],
+      "line": 7
+    },
+    {
+      "id": "08y1fj41ibk",
+      "hash": "08y1fj41ibk",
+      "kind": "prose",
+      "tag": "li",
+      "text": "先折好。让 north 朝上",
+      "formulas": [],
+      "targets": [],
+      "line": 9
+    },
+    {
+      "id": "2c9ytai500a",
+      "hash": "2c9ytai500a",
+      "kind": "prose",
+      "tag": "li",
+      "text": "标出起点（约 ~5 厘米，不是 ~8 厘米）",
+      "formulas": [],
+      "targets": [],
+      "line": 10
+    },
+    {
+      "id": "1w0i3pgbl15",
+      "hash": "1w0i3pgbl15",
+      "kind": "prose",
+      "tag": "li",
+      "text": "用钢笔。改用铅笔",
+      "formulas": [],
+      "targets": [],
+      "line": 11
+    },
+    {
+      "id": "0b2633r7r7m",
+      "hash": "0b2633r7r7m",
+      "kind": "prose",
+      "tag": "p",
+      "text": "纸不会没电。",
+      "formulas": [],
+      "targets": [],
+      "line": 13
+    },
+    {
+      "id": "05iigndidzp",
+      "hash": "05iigndidzp",
+      "kind": "prose",
+      "tag": "p",
+      "text": "更多说明见指南。",
+      "formulas": [],
+      "targets": [],
+      "line": 15
+    },
+    {
+      "id": "0jbveigqei6.2",
+      "hash": "0jbveigqei6",
+      "kind": "prose",
+      "tag": "h2",
+      "text": "出发之前",
+      "formulas": [],
+      "targets": [],
+      "line": 17
+    }
+  ]
+}
