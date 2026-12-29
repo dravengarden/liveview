@@ -21,8 +21,8 @@ a deployment while validating a report.
 By default LiveView has no sign-in, and anyone who can reach it can read and
 change the library. Internet-facing operators must either switch on
 [sign-in with Cardea](docs/sign-in.md) behind a TLS proxy, or place LiveView
-behind a trusted authentication and TLS boundary. Restrict PostgreSQL and
-object-storage access independently in both cases. Exact CORS origins and an
+behind a trusted authentication and TLS boundary. Keep the store
+directory readable only by the server's own user in both cases. Exact CORS origins and an
 optional proxy-injected bearer token provide defense in depth; they are not a
 replacement for either.
 

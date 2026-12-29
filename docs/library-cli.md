@@ -51,4 +51,4 @@ twice. Directory operations never rewrite book content, URLs, or progress.
 `undo REVISION --expected-revision CURRENT` restores the snapshot before the
 change made at REVISION and creates a new revision. It also checks CURRENT,
 so an undo cannot overwrite a concurrent edit unnoticed. History is stored in
-PostgreSQL. Ordinary content synchronization does not modify this history.
+the server's store. Ordinary content synchronization does not modify this history.

@@ -32,8 +32,9 @@ The native dependency graph can be checked without an Apple toolchain with
 - `app/` owns the native shell, thin `lvsync://localhost` host, and platform integration.
 - `tools/` contains deterministic repository utilities.
 
-The server reads deployed content from PostgreSQL and an S3-compatible object
-store. The TypeScript IDB replica is the content store; `lvsync://localhost`
+The server reads deployed content from its store directory: a SQLite file and
+plain object files. SQL lives in `src/store/sql/` and must also run on Cloudflare
+D1. The TypeScript IDB replica is the content store; `lvsync://localhost`
 remains the document origin and thin host scheme. Native refreshes overlay
 bytes from a configured LiveView server. Do not reintroduce `lv-sync/` or
 `plugins/lvsync/` as a content store.

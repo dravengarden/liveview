@@ -46,8 +46,8 @@
 LiveView turns a directory of Markdown, technical assets, translations, and
 audio into a polished self-hosted library. The same rendering contract powers
 local preview, publication checks, the responsive web reader, and the native
-offline client. Start locally with no database or object store; add PostgreSQL,
-S3-compatible storage, incremental Merkle synchronization, and the native shell
+offline client. Start locally with no store at all; add a store directory,
+incremental synchronization, and the native shell
 only when the library needs durable publishing, verified offline access, and
 background audio.
 
@@ -109,7 +109,7 @@ publication.
 | Preview a folder locally | [`liveview preview`](#quick-start) | None |
 | Author a book or bookshelf | [Create a library](#create-a-library) | Files and `book.toml` |
 | Catch publication failures | [Validate content](#validate-content) | None |
-| Host a durable reader | [Persistent deployment](#persistent-deployment) | PostgreSQL and S3-compatible storage |
+| Host a durable reader | [Persistent deployment](#persistent-deployment) | A directory on a local disk |
 | Contribute to LiveView | [Development](#development) | Nix, Git, and the pinned toolchain |
 
 ## Quick start
@@ -133,7 +133,7 @@ Preview the repository itself:
 ./result/bin/liveview preview --open
 ```
 
-Or preview any directory without PostgreSQL or object storage:
+Or preview any directory without a store:
 
 ```bash
 cd /path/to/your/library
@@ -287,30 +287,25 @@ source checkout.
 sequenceDiagram
     participant Author as Author
     participant CLI as LiveView CLI
-    participant DB as PostgreSQL
-    participant S3 as S3-compatible storage
+    participant Store as Store directory
     participant Server as LiveView server
     participant Reader as Reader client
 
     Author->>CLI: Edit books and assets
-    CLI->>CLI: Check, render, and diff the Merkle DAG
-    CLI->>DB: Reconcile catalog and rendered content
-    CLI->>S3: Upload changed binary assets and audio
-    CLI-->>Server: Notify catalog reload
+    CLI->>CLI: Check, compare, and render what changed
+    CLI->>Store: Write changed objects, then all rows at once
+    Server->>Store: Notice the new deployment
     Reader->>Server: Request shelf, chapter, or media
-    Server->>DB: Read metadata and rendered content
-    Server->>S3: Stream binary objects
+    Server->>Store: Read rows and objects
     Server-->>Reader: Serve the web, PWA, or native client
 ```
 
-Set the storage connection details, sync the library, then start the server:
+Name a store directory, sync the library, then start the server. LiveView needs
+no database server and no object store; to move from a version that did, see
+[Moving a store from PostgreSQL](docs/store-migration.md):
 
 ```bash
-export DATABASE_URL='postgres://liveview:password@127.0.0.1:5432/liveview'
-export LIVEVIEW_S3_ENDPOINT='http://127.0.0.1:9000'
-export LIVEVIEW_S3_BUCKET='liveview'
-export LIVEVIEW_S3_ACCESS_KEY='...'
-export LIVEVIEW_S3_SECRET_KEY='...'
+export LIVEVIEW_STORE_DIR="$HOME/.local/share/liveview"
 
 liveview sync --config liveview.toml
 liveview --config liveview.toml --host 0.0.0.0 --port 4160
@@ -318,11 +313,7 @@ liveview --config liveview.toml --host 0.0.0.0 --port 4160
 
 | Variable | Purpose |
 |---|---|
-| `DATABASE_URL` | PostgreSQL connection URL |
-| `LIVEVIEW_S3_ENDPOINT` | S3-compatible API endpoint |
-| `LIVEVIEW_S3_BUCKET` | Object bucket name; defaults to `liveview` |
-| `LIVEVIEW_S3_ACCESS_KEY[_FILE]` | Access key or path to a file containing it |
-| `LIVEVIEW_S3_SECRET_KEY[_FILE]` | Secret key or path to a file containing it |
+| `LIVEVIEW_STORE_DIR` | Directory of the store: the SQLite file `liveview.db` and `objects/`. Required, on a local disk |
 | `LIVEVIEW_EDGE_TTS_CMD` | Optional Edge TTS adapter command; unset disables network speech synthesis |
 | `LIVEVIEW_KOKORO_TTS_CMD` | Offline Kokoro adapter, set automatically by `.#liveview-with-speech` |
 | `LIVEVIEW_TTS_VOICE` | Optional fallback voice when a book rendition does not declare one |
@@ -434,8 +425,8 @@ flowchart LR
     end
 
     subgraph Storage[Persistent deployment]
-        PG[(PostgreSQL<br/>catalog, rendered content, progress)]
-        OBJ[(S3-compatible storage<br/>assets and audio)]
+        DB[(SQLite file<br/>catalog, progress, queues)]
+        OBJ[(Object files<br/>rendered content, assets, audio)]
     end
 
     subgraph Delivery[Reader]
@@ -450,9 +441,9 @@ flowchart LR
     B --> P
     P --> C
     C --> S
-    S --> PG
+    S --> DB
     S --> OBJ
-    PG --> API
+    DB --> API
     OBJ --> API
     API --> WEB
     API --> NATIVE
@@ -465,7 +456,7 @@ offline-capable clients.
 | Mode | Content source | Reader | External services |
 |---|---|---|---|
 | Local preview | Filesystem | Web | None |
-| Persistent server | PostgreSQL and object storage | Web/PWA | PostgreSQL and S3-compatible storage |
+| Persistent server | Store directory | Web/PWA | None |
 | Native shell | Persistent server plus verified local cache | Tauri/WKWebView | Persistent server; Xcode for native builds |
 
 ## CLI overview

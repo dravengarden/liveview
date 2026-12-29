@@ -46,7 +46,7 @@
 LiveView 把一个包含 Markdown、技术资源、译本和音频的目录变成精致的自托管书库。
 本地预览、发布检查、响应式网页阅读器和原生离线客户端共用同一套渲染契约。
 本地起步无需数据库或对象存储；只有当书库需要持久发布、可校验的离线访问和后台
-音频时，再加入 PostgreSQL、S3 兼容存储、增量 Merkle 同步和原生外壳。
+音频时，再加入一个存储目录、增量同步和原生外壳。
 
 > [!NOTE]
 > LiveView 尚未到 1.0，以默认分支持续开发。内容模型目前已可使用，CLI 与协议
@@ -91,7 +91,7 @@ LiveView 把一个包含 Markdown、技术资源、译本和音频的目录变�
 | 在本地预览一个文件夹 | [`liveview preview`](#快速开始) | 无 |
 | 编写一本书或一个书架 | [创建书库](#创建书库) | 文件与 `book.toml` |
 | 在发布前发现问题 | [校验内容](#校验内容) | 无 |
-| 托管持久的阅读器 | [持久部署](#持久部署) | PostgreSQL 与 S3 兼容存储 |
+| 托管持久的阅读器 | [持久部署](#持久部署) | 本地磁盘上的一个目录 |
 | 参与 LiveView 开发 | [开发](#开发) | Nix、Git 与固定版本工具链 |
 
 ## 快速开始
@@ -115,7 +115,7 @@ nix build
 ./result/bin/liveview preview --open
 ```
 
-或者在不使用 PostgreSQL 与对象存储的情况下预览任意目录：
+或者在没有存储目录的情况下预览任意目录：
 
 ```bash
 cd /path/to/your/library
@@ -263,30 +263,24 @@ JSON、Excalidraw 以及朗读资源覆盖率。
 sequenceDiagram
     participant Author as Author
     participant CLI as LiveView CLI
-    participant DB as PostgreSQL
-    participant S3 as S3-compatible storage
+    participant Store as Store directory
     participant Server as LiveView server
     participant Reader as Reader client
 
     Author->>CLI: Edit books and assets
-    CLI->>CLI: Check, render, and diff the Merkle DAG
-    CLI->>DB: Reconcile catalog and rendered content
-    CLI->>S3: Upload changed binary assets and audio
-    CLI-->>Server: Notify catalog reload
+    CLI->>CLI: Check, compare, and render what changed
+    CLI->>Store: Write changed objects, then all rows at once
+    Server->>Store: Notice the new deployment
     Reader->>Server: Request shelf, chapter, or media
-    Server->>DB: Read metadata and rendered content
-    Server->>S3: Stream binary objects
+    Server->>Store: Read rows and objects
     Server-->>Reader: Serve the web, PWA, or native client
 ```
 
-设置存储连接信息，同步书库，然后启动服务器：
+指定存储目录，同步书库，然后启动服务器。LiveView 不需要数据库服务器，也不需要对象存储；
+从需要它们的旧版本迁移，见 [Moving a store from PostgreSQL](docs/store-migration.md)：
 
 ```bash
-export DATABASE_URL='postgres://liveview:password@127.0.0.1:5432/liveview'
-export LIVEVIEW_S3_ENDPOINT='http://127.0.0.1:9000'
-export LIVEVIEW_S3_BUCKET='liveview'
-export LIVEVIEW_S3_ACCESS_KEY='...'
-export LIVEVIEW_S3_SECRET_KEY='...'
+export LIVEVIEW_STORE_DIR="$HOME/.local/share/liveview"
 
 liveview sync --config liveview.toml
 liveview --config liveview.toml --host 0.0.0.0 --port 4160
@@ -294,11 +288,7 @@ liveview --config liveview.toml --host 0.0.0.0 --port 4160
 
 | 变量 | 用途 |
 |---|---|
-| `DATABASE_URL` | PostgreSQL 连接 URL |
-| `LIVEVIEW_S3_ENDPOINT` | S3 兼容 API 端点 |
-| `LIVEVIEW_S3_BUCKET` | 对象存储桶名称；默认 `liveview` |
-| `LIVEVIEW_S3_ACCESS_KEY[_FILE]` | Access key，或包含它的文件路径 |
-| `LIVEVIEW_S3_SECRET_KEY[_FILE]` | Secret key，或包含它的文件路径 |
+| `LIVEVIEW_STORE_DIR` | 存储目录：SQLite 文件 `liveview.db` 与 `objects/`。必填，须在本地磁盘上 |
 | `LIVEVIEW_EDGE_TTS_CMD` | 可选的 Edge TTS 适配器命令；未设置时禁用联网语音合成 |
 | `LIVEVIEW_KOKORO_TTS_CMD` | 离线 Kokoro 适配器，由 `.#liveview-with-speech` 自动设置 |
 | `LIVEVIEW_TTS_VOICE` | 书籍呈现方式未声明语音时的可选回退语音 |
@@ -359,8 +349,8 @@ flowchart LR
     end
 
     subgraph Storage[Persistent deployment]
-        PG[(PostgreSQL<br/>catalog, rendered content, progress)]
-        OBJ[(S3-compatible storage<br/>assets and audio)]
+        DB[(SQLite file<br/>catalog, progress, queues)]
+        OBJ[(Object files<br/>rendered content, assets, audio)]
     end
 
     subgraph Delivery[Reader]
@@ -375,9 +365,9 @@ flowchart LR
     B --> P
     P --> C
     C --> S
-    S --> PG
+    S --> DB
     S --> OBJ
-    PG --> API
+    DB --> API
     OBJ --> API
     API --> WEB
     API --> NATIVE
@@ -389,7 +379,7 @@ flowchart LR
 | 模式 | 内容来源 | 阅读器 | 外部服务 |
 |---|---|---|---|
 | 本地预览 | 文件系统 | Web | 无 |
-| 持久服务器 | PostgreSQL 与对象存储 | Web/PWA | PostgreSQL 与 S3 兼容存储 |
+| 持久服务器 | 存储目录 | Web/PWA | 无 |
 | 原生外壳 | 持久服务器加上经过校验的本地缓存 | Tauri/WKWebView | 持久服务器；原生构建需要 Xcode |
 
 ## CLI 概览
