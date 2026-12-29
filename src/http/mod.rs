@@ -12,6 +12,8 @@ pub(crate) mod covers;
 pub(crate) mod library_api;
 pub(crate) mod manifest;
 #[cfg(test)]
+mod manifest_tests;
+#[cfg(test)]
 mod policy_tests;
 pub(crate) mod reading;
 pub(crate) mod sign_in;

@@ -186,17 +186,11 @@ pub(crate) async fn api_dag(State(state): State<SharedState>, headers: HeaderMap
             }
         }
     }
-    let slugs: std::collections::BTreeSet<_> = chapters.iter().map(|c| &c.book_slug).collect();
-    for slug in slugs {
-        for rendition in ["text", "audio"] {
-            let url = format!(
-                "/api/contents/{}?rendition={rendition}",
-                encode_query_value(slug)
-            );
-            resources.push(serde_json::json!({"path":url,"hash":format!("{root}:{url}"),"kind":"list","bytes":0,"url":url}));
-        }
-        let url = format!("/api/speech/{}", encode_query_value(slug));
-        resources.push(serde_json::json!({"path":url,"hash":format!("{root}:{url}"),"kind":"list","bytes":0,"url":url}));
+    let slugs: std::collections::BTreeSet<_> =
+        chapters.iter().map(|c| c.book_slug.as_str()).collect();
+    match list_resources(&state, &root, slugs).await {
+        Ok(lists) => resources.extend(lists),
+        Err(error) => return store_unavailable("list addresses", error),
     }
     for book in &artwork {
         if let Some(hash) = &book.cover_hash {
@@ -310,38 +304,6 @@ pub(crate) async fn api_dag(State(state): State<SharedState>, headers: HeaderMap
             }));
         }
     }
-    // List/spine endpoints — REQUIRED for offline book-OPEN, not just offline read.
-    // The chapter bytes above let a cached chapter render, but opening a book from
-    // the shelf first resolves its rendition SPINE (`/api/tree?rendition=…`, the
-    // ordered chapter list) and the shelf itself needs `/api/books`. Those are live
-    // (not content-addressed) and were absent from the dag, so the native cache had
-    // every chapter yet a card tap did nothing offline (spine resolve → 504 → the
-    // book couldn't be entered). Cache them like everything else, keyed on the
-    // merkle `root` so they refresh on every corpus change. These are the exact URLs
-    // the client requests via contentFetch (App.tsx enterBook/backToLanding + the
-    // shelf load), so the offline cache-first hit matches. Bytes 0 (tiny; the size
-    // accounting is dominated by audio anyway).
-    //
-    // Without a deploy root (filesystem preview) these lists have no content
-    // address: a constant key would pin the first copy in the replica forever,
-    // so a preview edit never reached the shelf. Leave them url-keyed there.
-    let root_key = root.clone();
-    let lists: &[&str] = if root.is_empty() {
-        &[]
-    } else {
-        &[
-            "/api/books",
-            "/api/tree",
-            "/api/tree?rendition=text",
-            "/api/tree?rendition=audio",
-        ]
-    };
-    for u in lists {
-        resources.push(serde_json::json!({
-            "path": u, "hash": format!("{root_key}:{u}"), "kind": "list",
-            "bytes": 0, "url": u,
-        }));
-    }
     let body = axum::body::Bytes::from(
         serde_json::json!({
             "protocol_version": MANIFEST_PROTOCOL_VERSION,
@@ -355,6 +317,87 @@ pub(crate) async fn api_dag(State(state): State<SharedState>, headers: HeaderMap
         body: body.clone(),
     });
     manifest_json_response(&root, body)
+}
+
+/// Bump when the server builds a list differently from the same rows, so that
+/// devices fetch it again.
+const LIST_FORMAT: u32 = 1;
+
+/// The address of a list: it changes with what the list says and with nothing
+/// else, so a device keeps the lists of every book an update did not touch.
+fn list_hash(url: &str, content: &serde_json::Value) -> String {
+    let named = serde_json::json!([LIST_FORMAT, url, content]).to_string();
+    format!("list-{}", blake3::hash(named.as_bytes()).to_hex())
+}
+
+fn list_resource(url: String, hash: String) -> serde_json::Value {
+    serde_json::json!({"path": url, "hash": hash, "kind": "list", "bytes": 0, "url": url})
+}
+
+/// The lists without which a downloaded book cannot be found or opened offline:
+/// the shelf, the chapter trees, and each book's contents and voices. The URLs
+/// are exactly the ones the reader asks for.
+async fn list_resources(
+    state: &AppState,
+    root: &str,
+    slugs: std::collections::BTreeSet<&str>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let contents_url = |slug: &str, rendition: &str| {
+        format!(
+            "/api/contents/{}?rendition={rendition}",
+            encode_query_value(slug)
+        )
+    };
+    let speech_url = |slug: &str| format!("/api/speech/{}", encode_query_value(slug));
+    // A filesystem preview has no deploy root, so nothing announces a change: an
+    // address would pin the first copy of the shelf and the trees in the replica.
+    if root.is_empty() {
+        return Ok(slugs
+            .into_iter()
+            .flat_map(|slug| {
+                [
+                    contents_url(slug, "text"),
+                    contents_url(slug, "audio"),
+                    speech_url(slug),
+                ]
+            })
+            .map(|url| {
+                let hash = format!(":{url}");
+                list_resource(url, hash)
+            })
+            .collect());
+    }
+    // The shelf is served from memory, and the notification of a deploy may still
+    // be under way. An address must never announce more than the server serves.
+    let catalog = crate::server::catalog::Catalog::load(state.store.as_ref()).await?;
+    let shelf = serde_json::to_value(reading::books(&catalog)).map_err(|e| e.to_string())?;
+    *state.catalog.write().await = catalog;
+
+    let text = contents::site_tree(state, "text").await?;
+    let audio = contents::site_tree(state, "audio").await?;
+    let mut lists = Vec::new();
+    for slug in slugs {
+        let speech = speech_api::speech_book(state, slug).await?;
+        for (rendition, site) in [("text", &text), ("audio", &audio)] {
+            let outline = contents::outline(site, &speech, slug, rendition);
+            let url = contents_url(slug, rendition);
+            let hash = list_hash(&url, &serde_json::json!(outline));
+            lists.push(list_resource(url, hash));
+        }
+        let url = speech_url(slug);
+        let hash = list_hash(&url, &speech);
+        lists.push(list_resource(url, hash));
+    }
+    let (text, audio) = (serde_json::json!(text), serde_json::json!(audio));
+    for (url, content) in [
+        ("/api/books", &shelf),
+        ("/api/tree", &text),
+        ("/api/tree?rendition=text", &text),
+        ("/api/tree?rendition=audio", &audio),
+    ] {
+        lists.push(list_resource(url.to_string(), list_hash(url, content)));
+    }
+    Ok(lists)
 }
 
 /// Manifest addresses of a text chapter's rendered body and read-along extras.

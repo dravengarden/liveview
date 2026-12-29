@@ -13,34 +13,55 @@ pub(crate) async fn api_contents(
     }
 }
 
-async fn contents(
+/// The published chapter tree of every book in one rendition.
+pub(crate) async fn site_tree(
     state: &AppState,
-    slug: &str,
     rendition: &str,
-) -> Result<serde_json::Value, String> {
+) -> Result<Vec<serde_json::Value>, String> {
     let json = state
         .store
         .get_site_tree(rendition)
         .await?
         .unwrap_or_else(|| "[]".into());
-    let mut tree: Vec<serde_json::Value> =
-        serde_json::from_str(&json).map_err(|e| e.to_string())?;
-    tree.retain(|node| node["path"].as_str() == Some(slug));
-    if tree.is_empty() {
-        return Ok(serde_json::json!([]));
-    }
-    let catalog = speech_api::speech_book(state, slug).await?;
-    let mut chapters: Vec<_> = catalog["chapters"]
+    serde_json::from_str(&json).map_err(|e| e.to_string())
+}
+
+/// What one book's contents are made of: its part of the tree and its narrated
+/// chapters. The durations added later follow from the marks hashes in here, so
+/// this also decides the address of the list in the manifest.
+pub(crate) fn outline(
+    site: &[serde_json::Value],
+    speech: &serde_json::Value,
+    slug: &str,
+    rendition: &str,
+) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    let tree = site
+        .iter()
+        .filter(|node| node["path"].as_str() == Some(slug))
+        .cloned()
+        .collect();
+    let prefix = format!("{rendition}/");
+    let chapters = speech["chapters"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|c| {
-            c["id"]
-                .as_str()
-                .is_some_and(|id| id.starts_with(&format!("{rendition}/")))
-        })
+        .filter(|c| c["id"].as_str().is_some_and(|id| id.starts_with(&prefix)))
         .cloned()
         .collect();
+    (tree, chapters)
+}
+
+async fn contents(
+    state: &AppState,
+    slug: &str,
+    rendition: &str,
+) -> Result<serde_json::Value, String> {
+    let site = site_tree(state, rendition).await?;
+    if !site.iter().any(|node| node["path"].as_str() == Some(slug)) {
+        return Ok(serde_json::json!([]));
+    }
+    let catalog = speech_api::speech_book(state, slug).await?;
+    let (mut tree, mut chapters) = outline(&site, &catalog, slug, rendition);
     let hashes: std::collections::BTreeSet<String> = chapters
         .iter()
         .flat_map(|c| c["voices"].as_array().into_iter().flatten())

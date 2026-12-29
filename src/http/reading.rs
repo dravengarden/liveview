@@ -213,6 +213,10 @@ pub(crate) struct BookInfo {
 /// label, its slug (entry path), an optional blurb, and the available
 /// language editions for the in-book language switcher.
 pub(crate) async fn api_books(State(state): State<SharedState>) -> impl IntoResponse {
+    axum::Json(books(&*state.catalog.read().await))
+}
+
+pub(crate) fn books(cat: &crate::server::catalog::Catalog) -> Vec<BookInfo> {
     use crate::server::catalog::RenditionMeta;
     let lang_infos = |r: &RenditionMeta| -> Vec<LangInfo> {
         r.editions
@@ -223,9 +227,7 @@ pub(crate) async fn api_books(State(state): State<SharedState>) -> impl IntoResp
             })
             .collect()
     };
-    let cat = state.catalog.read().await;
-    let books: Vec<BookInfo> = cat
-        .books
+    cat.books
         .iter()
         .map(|b| {
             let default = b.default_rendition();
@@ -257,6 +259,5 @@ pub(crate) async fn api_books(State(state): State<SharedState>) -> impl IntoResp
                 updated_at: b.updated_at,
             }
         })
-        .collect();
-    axum::Json(books)
+        .collect()
 }

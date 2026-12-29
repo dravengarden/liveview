@@ -42,7 +42,11 @@ pub(crate) async fn api_speech_book(
 }
 
 pub(crate) async fn speech_book(state: &AppState, slug: &str) -> Result<serde_json::Value, String> {
-    let sources = state.store.speech_sources(slug).await?;
+    let mut sources = state.store.speech_sources(slug).await?;
+    // The store names no order, and the manifest addresses this list by content.
+    sources.sort_by(|a, b| {
+        (&a.rendition, &a.lang, &a.rel_path).cmp(&(&b.rendition, &b.lang, &b.rel_path))
+    });
     let assets = state.store.speech_assets(Some(slug)).await?;
     let assets: HashMap<_, _> = assets
         .iter()
