@@ -681,6 +681,9 @@ return true;
 """
 
 
+STATUS_TRIES = 3
+
+
 def tap_status_bar(page):
     """Tap beside what else is up there: the middle of an iPad has its window controls."""
     page.js(STATUS_TAPS)
@@ -700,23 +703,33 @@ def at_rest(where, seconds=8):
 
 
 def expect_top(page, place, where):
-    """`where` tells how far the page is from its top."""
+    """`where` tells how far the page is from its top. Returns how many taps iOS kept.
+
+    On a busy Mac a tap lasts long enough for iPadOS to show its own menu bar, which
+    takes the tap. A tap that reached neither the shell nor the page says nothing
+    about the app, so it is sent again once the menu bar is gone. A shell that never
+    hears of a tap still fails: it misses every one.
+    """
     before = where()
     expect(before and before > 100, f"{place} did not scroll down: {before}")
-    tap_status_bar(page)
-    begun = time.monotonic()
-    while time.monotonic() - begun < 4:
-        if where() < 5:
-            break
-        time.sleep(0.1)
-    else:
+    for kept in range(STATUS_TRIES):
+        tap_status_bar(page)
+        begun = time.monotonic()
+        while time.monotonic() - begun < 4:
+            if where() < 5:
+                time.sleep(1.5)
+                expect(where() < 5, f"{place} went back to {where()} px")
+                return kept
+            time.sleep(0.1)
         heard = page.js("const { native, touch } = globalThis.__gateTaps; return { native, touch }")
-        reason = "the page heard of it and stayed" if heard["native"] else "iOS did not ask the shell"
-        raise AssertionError(
-            f"a tap on the status bar left {place} at {where()} of {before} px: {reason}; {heard}"
-        )
-    time.sleep(1.5)
-    expect(where() < 5, f"{place} went back to {where()} px")
+        if heard["native"] or heard["touch"]:
+            break
+        time.sleep(5)
+    reason = "the page heard of it and stayed" if heard["native"] else "iOS did not ask the shell"
+    raise AssertionError(
+        f"a tap on the status bar left {place} at {where()} of {before} px "
+        f"after {kept + 1} taps: {reason}; {heard}"
+    )
 
 
 def status_bar(page, _):
@@ -724,7 +737,7 @@ def status_bar(page, _):
     the tap to the page, so this needs the native shell."""
     page.open(LONG)
     scroll_reader(page, 0.4)
-    expect_top(page, "the chapter", page.reader_top)
+    kept = expect_top(page, "the chapter", page.reader_top)
     page.open(f"{library.LONG_BOOK}/02-chapter.md")
     page.open(LONG)
     time.sleep(1)
@@ -733,7 +746,7 @@ def status_bar(page, _):
     page.shelf()
     page.flick()
     time.sleep(1.5)
-    expect_top(page, "the shelf", page.shelf_top)
+    kept += expect_top(page, "the shelf", page.shelf_top)
 
     page.flick()
     time.sleep(1.5)
@@ -747,7 +760,8 @@ def status_bar(page, _):
     page.dismiss()
     expect(before > 100, f"the shelf did not scroll down again: {before}")
     expect(abs(after - before) < 5, f"behind the settings the shelf went from {before} to {after}")
-    return "chapter and shelf go to the top and stay; behind a sheet nothing moves"
+    story = "chapter and shelf go to the top and stay; behind a sheet nothing moves"
+    return story + (f"; iOS kept {kept} taps for its menu bar" if kept else "")
 
 
 def playback_sheet(page, _):

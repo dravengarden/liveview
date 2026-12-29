@@ -128,19 +128,24 @@ class StatusBar(unittest.TestCase):
         clock = iter(range(1000))
         with mock.patch.object(checks.time, "sleep"), \
                 mock.patch.object(checks.time, "monotonic", lambda: next(clock)):  # fmt: skip
-            checks.expect_top(page, "the shelf", where)
-        page.tap_at.assert_called_once_with(195, 10)
+            kept = checks.expect_top(page, "the shelf", where)
+        page.tap_at.assert_called_with(195, 10)
+        self.assertEqual(page.tap_at.call_count, kept + 1)
+        return kept
 
     def test_a_page_that_goes_to_its_top_and_stays_passes(self):
-        self.judge([900, 400, 0, 0], 1)
+        self.assertEqual(self.judge([900, 400, 0, 0], 1), 0)
         with self.assertRaisesRegex(AssertionError, "went back to 900 px"):
             self.judge([900, 0, 900], 1)
 
     def test_a_tap_without_effect_fails_and_says_where_it_ended(self):
-        with self.assertRaisesRegex(AssertionError, "iOS did not ask the shell"):
+        with self.assertRaisesRegex(AssertionError, "after 3 taps: iOS did not ask the shell"):
             self.judge([900], 0)
-        with self.assertRaisesRegex(AssertionError, "heard of it and stayed"):
+        with self.assertRaisesRegex(AssertionError, "after 1 taps: the page heard of it and stayed"):
             self.judge([900], 1)
+
+    def test_a_tap_that_ipados_keeps_for_its_menu_bar_is_sent_again(self):
+        self.assertEqual(self.judge([900] * 5 + [0, 0], 0), 1)
 
 
 class LargeLibrary(unittest.TestCase):
