@@ -90,6 +90,10 @@ async fn documents(state: &AppState, book: Option<&str>) -> Result<Documents, St
             page["hash"] = row.hash.into();
             page["bytes"] = row.bytes.into();
             page["url"] = format!("{url}?body=2").into();
+        } else if row.name == "blocks" {
+            page["blocks"] = serde_json::json!({
+                "hash":row.hash,"bytes":row.bytes,"url":format!("{url}?body=2")
+            });
         } else {
             page["resources"]
                 .as_array_mut()
@@ -241,7 +245,7 @@ pub(crate) async fn api_dag(
         return manifest_not_modified_response(&root);
     }
 
-    let mut cache = state.dag_cache.lock().await;
+    let mut cache = state.dag_cache[usize::from(enabled)].lock().await;
     if let Some(cached) = cache.as_ref().filter(|cached| cached.root == root) {
         return manifest_json_response(&root, cached.body.clone());
     }
@@ -621,7 +625,7 @@ pub(crate) async fn api_sizes(
         return manifest_not_modified_response(&root);
     }
 
-    let mut cache = state.sizes_cache.lock().await;
+    let mut cache = state.sizes_cache[usize::from(enabled)].lock().await;
     if let Some(cached) = cache.as_ref().filter(|cached| cached.root == root) {
         return manifest_json_response(&root, cached.body.clone());
     }
@@ -648,6 +652,9 @@ pub(crate) async fn api_sizes(
         let mut all = std::collections::HashSet::new();
         let mut within = std::collections::HashSet::new();
         for row in rows {
+            if row.name == "blocks" {
+                continue;
+            }
             let e = books.entry(row.book_slug.clone()).or_default();
             if row.name == "body" {
                 published.insert((row.book_slug.clone(), row.rendition, row.lang, row.rel_path));

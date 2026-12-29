@@ -166,9 +166,13 @@ problem remains part of a successful preview.
 A sync MUST publish the old representation for every book and may additionally
 publish version 2 for the text Markdown chapters of selected books. Both
 representations, the resource index and the root MUST change in the same
-fenced batch. An error in a selected document MUST abort the batch and identify
-its file and line. An unchanged chapter with unchanged dependencies MUST reuse
-its body. The body address is BLAKE3 of the exact uncompressed JSON.
+fenced batch. A renderer error MUST identify the file and line, preserve
+the affected book's previous publication and let other books publish.
+An unchanged chapter with unchanged dependencies MUST reuse its body.
+The reader body MUST carry the HTML and an address for the complete
+block index without duplicating source or block text. Both addresses are
+BLAKE3 of the respective uncompressed JSON. The block index is retained for
+on-demand access and MUST NOT be a required offline download.
 
 Only a reader explicitly requesting `body=2` may receive the new representation.
 Its manifest MUST identify the complete set of resources required by each
@@ -178,4 +182,5 @@ object and preserve narration identity across a representation change.
 See [publication and rollback](../../docs/store-migration.md#chapter-bodies).
 
 - Verified-by: `test:src/sync/run.rs::default_publication_preserves_every_object_and_script`
+- Verified-by: `test:src/sync/run.rs::a_document_error_keeps_its_book_and_publishes_the_others`
 - Verified-by: `test:src/sync/run.rs::both_readers_share_speech_but_only_one_gets_the_new_body`

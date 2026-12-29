@@ -179,6 +179,9 @@ UPDATE server_state SET publish_until = ?2 WHERE id = 1 AND publish_token = ?1;
 -- name: publish_release  (?1 token)
 UPDATE server_state SET publish_token = NULL WHERE id = 1 AND publish_token = ?1;
 
+-- name: published_subtrees
+SELECT slug, subtree_hash FROM books;
+
 -- name: publish_book_keys
 SELECT slug FROM books;
 

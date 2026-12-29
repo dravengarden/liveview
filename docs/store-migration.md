@@ -143,16 +143,21 @@ before the first dot.
 
 By default `liveview sync` publishes version 1. Repeat `--body-v2 SLUG` for
 each book that should also have version 2. Each run declares the full set.
-Use the same corpus and other sync flags as before. A document error aborts
-the entire publish, including any other books in the same batch. No reader
-sees a partial book. Unreferenced objects are eligible for normal collection.
+Use the same corpus and other sync flags as before. A renderer diagnostic of
+level error or an unreadable or missing image leaves that book at its previous
+publication. A new book with an error stays absent. The other books publish
+together. Sync exits unsuccessfully and lists the skipped books and errors.
+Ordinary sync failures such as a store write error still abort the batch.
+Unreferenced objects are eligible for normal collection.
 
 The table layout and SQLite user version stay the same. In a selected text
 Markdown row, `body_hash` still names version 1. The existing `body_version`
 is 2 and `resources` maps logical names to registered hashes. Its `body` entry
-names version 2. Other keys name `client.js`, `style.css`, optional `math.css`
+names version 2 and `blocks` names its full block list. Other keys name
+`client.js`, `style.css`, optional `math.css`
 and `image:<decoded relative path>`. Fonts are inside the CSS. The body hash
-enters the Merkle leaf kind. The script hash, version 1 pack, spoken text,
+is appended to the existing Merkle leaf kind, preserving version and voice.
+The script hash, version 1 pack, spoken text,
 units and audio addresses keep their existing rules.
 
 A reader opts in with `?body=2` on `/api/root`, `/api/dag`, `/api/sizes`,
@@ -166,11 +171,21 @@ including the body capability on the immutable URL. Fetch shared files once
 per hash. Existing packs carry version 1, so a pack hit cannot satisfy a
 version 2 address.
 
-The uncompressed JSON envelope contains `v`, `source`, `page` and `resources`.
-The page is the exact renderer result, including HTML, outline, problems and
-`blocks.contract`. Match image paths to the resource names above for their
-dimensions and hashes. Verify the uncompressed body before storing it. Keep
-the old chapter available until every dependency of the new one is stored.
+The uncompressed reader JSON contains `v`, `contract`, `title`, `outline`, `html`,
+`resources` and `blocksHash`. Use the HTML's `data-block` elements in reading
+order. Match image paths to the resource names above for their dimensions
+and hashes. Unknown dimensions are null. Verify the uncompressed body before
+storing it. Keep the old chapter available until every required dependency
+of the new one is stored.
+
+The DAG entry and manifest document also give a separate `blocks` descriptor
+with `hash`, `bytes` and `url`. Its hash matches `blocksHash`. Fetch it on demand
+for the renderer's exact block index (contract, language and records including
+canonical text). It is excluded from required resources and offline sizes.
+The publisher retains it for narration and backups. Current speech keys and
+generation still use version 1. Both JSON objects use the same version 2
+gzip type and BLAKE3 of their uncompressed bytes.
+
 For a self-contained file, compare the response to the single line from
 `liveview render --body-v2 --lang en chapter.md` including the line terminator.
 This inspection command resolves images only beneath the chapter directory.

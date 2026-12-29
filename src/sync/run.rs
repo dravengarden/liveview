@@ -110,6 +110,7 @@ struct Artwork {
 #[derive(Default)]
 struct Corpus {
     documents: documents::Publication,
+    unreadable_images: BTreeMap<String, Vec<String>>,
     /// By (book, rendition, language), path-ordered.
     files: HashMap<(String, String, String), Vec<SourceFile>>,
     /// By book.
@@ -329,8 +330,54 @@ async fn publish(
         .finish_garbage(lease)
         .await
         .unwrap_or_else(|error| cleanup_failed(&error));
-    let mut corpus = scan(store, resolved).await?;
+    let mut corpus = scan(store, resolved, &cfg.body_v2).await?;
     corpus.documents = documents::prepare(store, resolved, cfg, &corpus).await?;
+    for (book, errors) in std::mem::take(&mut corpus.unreadable_images) {
+        corpus
+            .documents
+            .failures
+            .entry(book)
+            .or_default()
+            .extend(errors);
+    }
+    // V1 warns on a missing illustration. A V2 diagnostic must not prevent
+    // unrelated books publishing, nor let half a book reach the reader.
+    let failed = &corpus.documents.failures;
+    let selected;
+    let mut diagnostic = None;
+    let active = if failed.is_empty() {
+        resolved
+    } else {
+        let errors = failed
+            .values()
+            .flatten()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
+        if failed.len() == resolved.books.len() {
+            return Err(errors);
+        }
+        diagnostic = Some(errors);
+        let previous: Vec<(String, String)> = store
+            .db()
+            .rows(crate::store::db::statement("published_subtrees"))
+            .await?;
+        corpus.documents.retained = previous
+            .into_iter()
+            .filter(|(slug, _)| failed.contains_key(slug))
+            .collect();
+        selected = Resolved {
+            host: resolved.host.clone(),
+            books: resolved
+                .books
+                .iter()
+                .filter(|b| !failed.contains_key(&b.slug))
+                .cloned()
+                .collect(),
+        };
+        &selected
+    };
+    trees(store, resolved, active, &mut corpus).await?;
     if corpus.check_warnings > 0 {
         tracing::warn!(
             "content check: {} diagnostic(s) across the corpus \
@@ -345,7 +392,7 @@ async fn publish(
         let voices = store.voices().await?;
         let run = Run {
             store,
-            resolved,
+            resolved: active,
             cfg,
             corpus: &corpus,
         };
@@ -380,6 +427,18 @@ async fn publish(
                 cleanup_failed(&error);
             }
             report.orphans_gc = orphans;
+            if let Some(errors) = diagnostic {
+                return Err(format!(
+                    "Other books published. Skipped {}:\n{errors}",
+                    corpus
+                        .documents
+                        .failures
+                        .keys()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
             return Ok(report);
         }
         if !store.holds(lease).await? {
@@ -396,7 +455,11 @@ fn cleanup_failed(error: &str) -> usize {
 }
 
 /// Read the corpus, and store what does not depend on any setting.
-async fn scan(store: &SqliteStore, resolved: &Resolved) -> Result<Corpus, String> {
+async fn scan(
+    store: &SqliteStore,
+    resolved: &Resolved,
+    selected: &HashSet<String>,
+) -> Result<Corpus, String> {
     let mut corpus = Corpus::default();
     let narration = narration(resolved, &mut corpus);
     for book in &resolved.books {
@@ -420,8 +483,32 @@ async fn scan(store: &SqliteStore, resolved: &Resolved) -> Result<Corpus, String
                 files.sort_by(|a, b| a.0.cmp(&b.0));
                 let mut sources = Vec::with_capacity(files.len());
                 for (rel, path) in files {
-                    let bytes = read(&path)?;
                     let file_type = FileType::from_path(&rel);
+                    let bytes = match read(&path) {
+                        Ok(bytes) => bytes,
+                        Err(error)
+                            if file_type == FileType::Image
+                                && kind == "text"
+                                && selected.contains(&book.slug) =>
+                        {
+                            // Still render references to locate each use in the Markdown.
+                            corpus
+                                .unreadable_images
+                                .entry(book.slug.clone())
+                                .or_default()
+                                .push(error);
+                            // An impossible hash also invalidates a previously empty image.
+                            sources.push(SourceFile {
+                                rel,
+                                path,
+                                file_type,
+                                content_hash: String::new(),
+                                script: None,
+                            });
+                            continue;
+                        }
+                        Err(error) => return Err(error),
+                    };
                     let mut script = None;
                     // Warn-only structural check. It never blocks a deploy.
                     if let Ok(text) = std::str::from_utf8(&bytes) {
@@ -455,15 +542,46 @@ async fn scan(store: &SqliteStore, resolved: &Resolved) -> Result<Corpus, String
             }
         }
     }
+    Ok(corpus)
+}
+
+async fn trees(
+    store: &SqliteStore,
+    resolved: &Resolved,
+    active: &Resolved,
+    corpus: &mut Corpus,
+) -> Result<(), String> {
+    use crate::store::content::ContentStore;
     for (kind, tree) in [
         (RenditionKind::Text, &mut corpus.text_tree),
         (RenditionKind::Audio, &mut corpus.audio_tree),
     ] {
-        let forest = crate::content::tree::build_virtual_tree(&resolved.books, kind);
+        let mut forest = crate::content::tree::build_virtual_tree(&active.books, kind);
+        let retained = &corpus.documents.retained;
+        if !retained.is_empty() {
+            let old = store
+                .get_site_tree(kind.as_str())
+                .await?
+                .unwrap_or_else(|| "[]".into());
+            let previous: Vec<crate::shared::TreeNode> =
+                serde_json::from_str(&old).map_err(|e| e.to_string())?;
+            forest.extend(
+                previous
+                    .into_iter()
+                    .filter(|node| retained.contains_key(&node.path)),
+            );
+            let order: HashMap<_, _> = resolved
+                .books
+                .iter()
+                .enumerate()
+                .map(|(i, b)| (&b.slug, i))
+                .collect();
+            forest.sort_by_key(|node| order[&node.path]);
+        }
         let json = serde_json::to_string(&forest).map_err(|e| format!("encode tree: {e}"))?;
         *tree = Some(store.put_tree(&json).await?);
     }
-    Ok(corpus)
+    Ok(())
 }
 
 /// The spoken texts of tables, diagrams, formulas and code. A sidecar of a book
@@ -531,7 +649,13 @@ impl<'a> Run<'a> {
             .declare_policies(before.0.clone(), &mut changes)
             .await?;
         if !self.cfg.no_audio {
-            let after = (&policies, &self.declared_voices());
+            let mut voices = self.declared_voices();
+            for (key, voice) in before.1 {
+                if self.corpus.documents.retained.contains_key(&key.0) {
+                    voices.insert(key.clone(), voice.clone());
+                }
+            }
+            let after = (&policies, &voices);
             changes.revoiced = self.store.revoice((None, None), before, after).await?;
         }
         let (leaves, dag) = self.catalog(&policies, &mut changes);
@@ -560,7 +684,9 @@ impl<'a> Run<'a> {
             report.put += 1;
         }
         for (path, row) in &rows {
-            if !leaves.contains_key(path) {
+            if !leaves.contains_key(path)
+                && !self.corpus.documents.retained.contains_key(&row.book_slug)
+            {
                 changes.drop_chapters.push((
                     row.book_slug.clone(),
                     row.rendition.clone(),
@@ -793,14 +919,7 @@ impl<'a> Run<'a> {
                         let read_aloud = cfg.text_audio
                             && rendition.kind == RenditionKind::Text
                             && file.file_type == FileType::Markdown;
-                        let leaf_kind = if let Some(hash) = corpus.documents.hash(&leaf_path(
-                            &book.slug,
-                            kind,
-                            &edition.lang,
-                            &file.rel,
-                        )) {
-                            format!("text:{hash}")
-                        } else if is_book {
+                        let mut leaf_kind = if is_book {
                             format!("audio:{version}:{}:{encoding}", voice())
                         } else if read_aloud {
                             format!("text:{version}:tts:{}:{encoding}", voice())
@@ -809,6 +928,15 @@ impl<'a> Run<'a> {
                         } else {
                             "asset".to_owned()
                         };
+                        if let Some(hash) = corpus.documents.hash(&leaf_path(
+                            &book.slug,
+                            kind,
+                            &edition.lang,
+                            &file.rel,
+                        )) {
+                            leaf_kind.push(':');
+                            leaf_kind.push_str(hash);
+                        }
                         let leaf = Leaf {
                             book: &book.slug,
                             rendition: kind,
@@ -842,6 +970,13 @@ impl<'a> Run<'a> {
             ));
             book_nodes.push((book.slug.clone(), Build::Tree(rendition_nodes)));
         }
+        book_nodes.extend(
+            corpus
+                .documents
+                .retained
+                .iter()
+                .map(|(book, hash)| (book.clone(), Build::Published(hash.clone()))),
+        );
         let dag = Dag::build(Build::Tree(book_nodes));
         let subtrees: HashMap<&String, &String> = match dag.nodes.get(&dag.root) {
             Some(Node::Tree(children)) => {
@@ -879,12 +1014,17 @@ impl<'a> Run<'a> {
             .iter()
             .map(|r| (&r.0, &r.1, &r.2))
             .collect();
+        let retained = &self.corpus.documents.retained;
         let mut drop_books = self.store.book_keys().await?;
-        drop_books.retain(|slug| !books.contains(slug));
+        drop_books.retain(|slug| !retained.contains_key(slug) && !books.contains(slug));
         let mut drop_renditions = self.store.rendition_keys().await?;
-        drop_renditions.retain(|(book, kind)| !renditions.contains(&(book, kind)));
+        drop_renditions.retain(|(book, kind)| {
+            !retained.contains_key(book) && !renditions.contains(&(book, kind))
+        });
         let mut drop_editions = self.store.edition_keys().await?;
-        drop_editions.retain(|(book, kind, lang)| !editions.contains(&(book, kind, lang)));
+        drop_editions.retain(|(book, kind, lang)| {
+            !retained.contains_key(book) && !editions.contains(&(book, kind, lang))
+        });
         changes.drop_books = drop_books;
         changes.drop_renditions = drop_renditions;
         changes.drop_editions = drop_editions;
@@ -1334,7 +1474,10 @@ mod tests {
         async fn text(&self, name: &str) -> Option<String> {
             let rows = self.store.chapter_states().await.unwrap();
             let row = rows.into_iter().find(|row| row.rel_path == name)?;
-            let row = self.store.get_chapter("it", "text", &row.lang, name).await;
+            let row = self
+                .store
+                .get_chapter(&row.book_slug, "text", &row.lang, name)
+                .await;
             row.unwrap().and_then(|row| row.markdown)
         }
     }
@@ -1398,12 +1541,13 @@ mod tests {
         };
         image(3);
         let first = site.sync().await;
-        let client = app(state_over(
+        let state = state_over(
             Arc::new(site.store.clone()),
             Arc::new(site.store.files().clone()),
             Catalog::load(&site.store).await.unwrap(),
             None,
-        ));
+        );
+        let client = app(state.clone());
         let fetch = async |url: &str| {
             let response = get(&client, url, &[]).await;
             assert_eq!(response.status(), 200, "{url}");
@@ -1440,9 +1584,9 @@ mod tests {
         let hash = hash_of(DOCUMENT_MIME, &bytes).unwrap();
         let body: serde_json::Value = serde_json::from_slice(&gunzip(&bytes).unwrap()).unwrap();
         assert_eq!(body["v"], 2);
-        assert_eq!(body["page"]["title"], "First");
-        assert_eq!(body["page"]["blocks"]["contract"], 4);
-        assert_eq!(body["page"]["outline"][0]["text"], "First");
+        assert_eq!(body["title"], "First");
+        assert_eq!(body["contract"], 4);
+        assert_eq!(body["outline"][0]["text"], "First");
         let resources = body["resources"].as_array().unwrap();
         assert_eq!(resources.len(), 4);
         let photo = resources
@@ -1453,7 +1597,9 @@ mod tests {
             (photo["width"].as_u64(), photo["height"].as_u64()),
             (Some(3), Some(2))
         );
-        assert_eq!(body["page"]["resources"][0]["hash"], photo["hash"]);
+        assert_eq!(body.as_object().unwrap().len(), 7);
+        assert!(body.get("source").is_none() && body.get("blocks").is_none());
+        assert!(body["html"].as_str().unwrap().contains("data-block="));
         let new_dag = json("/api/dag?body=2").await;
         assert_eq!(new_dag["root"], json("/api/root?body=2").await["root"]);
         let entry = new_dag["resources"]
@@ -1463,6 +1609,13 @@ mod tests {
             .find(|r| r["hash"] == hash)
             .unwrap();
         assert_eq!(fetch(entry["url"].as_str().unwrap()).await, bytes);
+        let blocks = &entry["blocks"];
+        assert_eq!(blocks["hash"], body["blocksHash"]);
+        let index = fetch(blocks["url"].as_str().unwrap()).await;
+        assert_eq!(hash_of(DOCUMENT_MIME, &index).unwrap(), body["blocksHash"]);
+        let list: serde_json::Value = serde_json::from_slice(&gunzip(&index).unwrap()).unwrap();
+        assert_eq!(list["contract"], body["contract"]);
+        assert_eq!(list["blocks"][0]["text"], "First");
         assert_eq!(
             entry["resources"].as_array().unwrap().len(),
             resources.len()
@@ -1483,6 +1636,14 @@ mod tests {
         assert!(sizes["text_bytes"].as_u64().unwrap() > bytes.len() as u64);
         let book = json("/api/manifest/it?body=2").await;
         assert_eq!(book["chapters"][0]["document"]["hash"], hash);
+        assert_eq!(&book["chapters"][0]["document"]["blocks"], blocks);
+        let _ = json("/api/sizes").await;
+        let legacy = json("/api/dag").await;
+        for cache in [&state.sizes_cache, &state.dag_cache] {
+            for (slot, answer) in cache.iter().zip([&legacy, &new_dag]) {
+                assert_eq!(slot.lock().await.as_ref().unwrap().root, answer["root"]);
+            }
+        }
         // The book update timestamp moves the shelf. The chapter addresses
         // seen by an older reader, including speech, all stay put.
         let chapter_entries = |value: &serde_json::Value| {
@@ -1506,6 +1667,13 @@ mod tests {
         let same = site.sync().await;
         assert_eq!(same.rendered, 0);
         assert_eq!(same.root, next.root);
+        site.cfg.render_version += 1;
+        let bumped = site.sync().await;
+        assert_ne!(bumped.root, same.root);
+        assert_eq!(bumped.rendered, 0);
+        assert_eq!(fetch(capable).await, bytes);
+        site.cfg.render_version -= 1;
+        assert_eq!(site.sync().await.root, same.root);
         site.sql("UPDATE assets SET touched_at=0").await;
         site.sync().await;
         let backup: Vec<(String, String, String)> =
@@ -1540,6 +1708,84 @@ mod tests {
         site.sql("UPDATE assets SET touched_at=0").await;
         site.sync().await;
         assert!(site.store.files().size(&hash).await.unwrap().is_none());
+        assert!(
+            site.store
+                .files()
+                .size(body["blocksHash"].as_str().unwrap())
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_document_error_keeps_its_book_and_publishes_the_others() {
+        let mut site = Site::new(&[("one.md", "# Before"), ("two.md", "Keep")]).await;
+        site.manifest(
+            r#"[[book]]
+label = "First"
+slug = "it"
+source = "content"
+[[book]]
+label = "Second"
+slug = "other"
+source = "more"
+"#,
+        );
+        let more = site.dir.path().join("more");
+        fs::create_dir(&more).unwrap();
+        fs::write(more.join("next.md"), "Old").unwrap();
+        site.cfg
+            .body_v2
+            .extend(["it".to_string(), "other".to_string()]);
+        let first = site.sync().await;
+        let tree = site.store.get_site_tree("text").await.unwrap();
+        site.remove("two.md");
+        site.file(
+            "one.md",
+            "# After\n\n![A](unknown.svg)\n\n![B](missing.png)",
+        );
+        site.file("unknown.svg", "<svg/>");
+        fs::write(more.join("next.md"), "New").unwrap();
+        let error = site.try_sync().await.unwrap_err();
+        assert!(error.contains("one.md:5:"), "{error}");
+        assert_ne!(
+            site.store.manifest_root().await.unwrap().unwrap(),
+            first.root
+        );
+        assert_eq!(site.store.get_site_tree("text").await.unwrap(), tree);
+        assert_eq!(site.text("one.md").await.as_deref(), Some("# Before"));
+        assert_eq!(site.text("two.md").await.as_deref(), Some("Keep"));
+        assert_eq!(site.text("next.md").await.as_deref(), Some("New"));
+        site.file("one.md", "# After\n\n![A](unknown.svg)");
+        assert_eq!(site.sync().await.rendered, 1);
+        assert_eq!(site.sync().await.rendered, 0);
+        assert_eq!(site.text("two.md").await, None);
+        let entries = site.store.document_resources(Some("it")).await.unwrap();
+        let body = entries.iter().find(|r| r.name == "body").unwrap();
+        let bytes = site.store.files().get(&body.hash).await.unwrap();
+        let doc: serde_json::Value =
+            serde_json::from_slice(&crate::store::bodies::gunzip(&bytes).unwrap()).unwrap();
+        let svg = doc["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "image:unknown.svg")
+            .unwrap();
+        for key in ["width", "height"] {
+            assert!(svg.get(key).unwrap().is_null());
+        }
+        // No chapter uses this image.
+        site.file("unused.svg", "<svg/>");
+        assert_eq!(site.sync().await.rendered, 0);
+        #[cfg(unix)]
+        {
+            site.remove("unknown.svg");
+            std::os::unix::fs::symlink("gone", site.dir.path().join("content/unknown.svg"))
+                .unwrap();
+            let error = site.try_sync().await.unwrap_err();
+            assert!(error.contains("one.md:3:"), "{error}");
+        }
     }
 
     #[tokio::test]
@@ -1881,7 +2127,7 @@ mod tests {
         let config = Config::load(&root.join("liveview.toml")).unwrap();
         let resolved = config.resolve(root).unwrap();
         let lease = store.lease().await.unwrap();
-        let corpus = scan(store, &resolved).await.unwrap();
+        let corpus = scan(store, &resolved, &HashSet::new()).await.unwrap();
         let mut seen = store.state().await.unwrap();
         let before = (
             store.policies().await.unwrap(),

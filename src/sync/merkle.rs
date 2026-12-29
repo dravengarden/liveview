@@ -41,6 +41,8 @@ pub struct Dag {
 
 /// Recursive builder input — the corpus tree before hashing.
 pub enum Build {
+    /// Reuse a previously published book without walking its leaves.
+    Published(String),
     Leaf {
         path: String,
         kind: String,
@@ -84,6 +86,7 @@ impl Dag {
 
 fn insert(nodes: &mut HashMap<String, Node>, build: Build) -> String {
     match build {
+        Build::Published(hash) => hash,
         Build::Leaf {
             path,
             kind,

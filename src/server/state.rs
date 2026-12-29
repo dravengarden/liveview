@@ -46,8 +46,8 @@ pub struct AppState {
     /// Whole-corpus responses are immutable for a deploy root but expensive to
     /// rebuild. Cache their serialized bytes and replace them lazily when the
     /// content store reports a new root.
-    pub dag_cache: Mutex<Option<CachedJson>>,
-    pub sizes_cache: Mutex<Option<CachedJson>>,
+    pub dag_cache: [Mutex<Option<CachedJson>>; 2],
+    pub sizes_cache: [Mutex<Option<CachedJson>>; 2],
     /// Every list in one gzip file.
     pub list_pack_cache: Mutex<Option<CachedJson>>,
     /// Bounded immutable timing summaries for the book contents response.

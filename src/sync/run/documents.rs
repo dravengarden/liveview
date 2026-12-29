@@ -5,6 +5,7 @@ use crate::content::document::body::{self, Resource, Resources};
 use crate::content::document::{Pool, Request};
 use crate::store::{bodies, db::statement};
 use futures_util::{StreamExt, stream};
+use std::sync::{Arc, OnceLock};
 
 type Index = BTreeMap<String, String>;
 
@@ -23,6 +24,8 @@ struct Stored {
 #[derive(Default)]
 pub(super) struct Publication {
     pub(super) rendered: usize,
+    pub(super) failures: BTreeMap<String, Vec<String>>,
+    pub(super) retained: BTreeMap<String, String>,
     before: HashMap<String, Stored>,
     after: HashMap<String, Index>,
 }
@@ -59,33 +62,49 @@ fn image(file: &SourceFile) -> Result<Resource, String> {
     Ok(resource)
 }
 
-/// Map an edition path to the renderer's decoded document-relative spelling.
-fn relative(document: &str, image: &str) -> String {
-    let mut parent = document.split('/').collect::<Vec<_>>();
-    parent.pop();
-    let mut target = image.split('/').peekable();
-    let common = parent
-        .iter()
-        .take_while(|part| {
-            if target.peek() == Some(*part) {
-                target.next();
-                true
-            } else {
-                false
-            }
-        })
-        .count();
-    "../".repeat(parent.len() - common) + &target.collect::<Vec<_>>().join("/")
+struct Picture<'a> {
+    file: &'a SourceFile,
+    measured: OnceLock<Result<Resource, String>>,
 }
 
+type Pictures<'a> = BTreeMap<&'a str, Picture<'a>>;
+
 struct Task<'a> {
+    book: &'a str,
     file: &'a SourceFile,
     lang: &'a str,
     path: String,
-    images: Resources,
+    images: Arc<Pictures<'a>>,
+}
+
+enum Failure {
+    Document(String),
+    Store(String),
+}
+
+impl From<String> for Failure {
+    fn from(error: String) -> Self {
+        Self::Store(error)
+    }
 }
 
 impl Task<'_> {
+    fn picture(&self, name: &str) -> Option<&Picture<'_>> {
+        let mut path = Path::new(&self.file.rel).parent()?.to_path_buf();
+        for part in name.split('/') {
+            match part {
+                ".." => {
+                    if !path.pop() {
+                        return None;
+                    }
+                }
+                "." | "" => (),
+                _ => path.push(part),
+            }
+        }
+        self.images.get(path.to_str()?)
+    }
+
     async fn current(
         &self,
         store: &SqliteStore,
@@ -95,19 +114,19 @@ impl Task<'_> {
     ) -> Result<bool, String> {
         if old.missing
             || old.content_hash != self.file.content_hash
-            || ["body", "client.js", "style.css"]
+            || ["body", "blocks", "client.js", "style.css"]
                 .iter()
                 .any(|name| !old.resources.contains_key(*name))
         {
             return Ok(false);
         }
         for (name, hash) in &old.resources {
-            if name != "body" {
+            if name != "body" && name != "blocks" {
                 let resource = match name.strip_prefix("image:") {
-                    Some(path) => self.images.get(path),
-                    None => runtime.get(name),
+                    Some(path) => self.picture(path).map(|p| &p.file.content_hash),
+                    None => runtime.get(name).map(|r| &r.hash),
                 };
-                if resource.is_none_or(|r| r.hash != *hash) {
+                if resource != Some(hash) {
                     return Ok(false);
                 }
             }
@@ -123,35 +142,43 @@ impl Task<'_> {
         pool: &Pool,
         runtime: &Resources,
         store: &SqliteStore,
-    ) -> Result<Index, String> {
+    ) -> Result<Index, Failure> {
         let path = &self.file.path;
         let source =
             String::from_utf8(read(path)?).map_err(|e| format!("{}: {e}", path.display()))?;
         if blake3::hash(source.as_bytes()).to_hex().as_str() != self.file.content_hash {
-            return Err(format!("{} changed during the sync", path.display()));
+            return Err(format!("{} changed during the sync", path.display()).into());
         }
-        let files = self
-            .images
-            .iter()
-            .map(|(name, r)| (name.clone(), r.hash.clone()))
-            .collect();
+        let request = || Request {
+            source: &source,
+            lang: self.lang,
+            files: None,
+        };
         let page = pool
-            .render(
-                path,
-                Request {
-                    source: &source,
-                    lang: self.lang,
-                    files: Some(&files),
-                },
-            )
-            .await?;
-        let (bytes, mut index) = body::encode(&source, &page, runtime, &self.images)
-            .map_err(|e| format!("{}:{e}", path.display()))?;
-        let packed = tokio::task::spawn_blocking(move || bodies::pack_document(&bytes))
+            .render(path, request())
             .await
-            .map_err(|e| e.to_string())??;
-        let hash = store.put_packed(packed, bodies::DOCUMENT_MIME).await?;
-        index.insert("body".into(), hash);
+            .map_err(Failure::Document)?;
+        let encoded = body::encode(pool, path, request(), &page, runtime, |name| {
+            let picture = self.picture(name).ok_or("missing image")?;
+            picture.measured.get_or_init(|| image(picture.file)).clone()
+        })
+        .await
+        .map_err(|e| Failure::Document(format!("{}:{e}", path.display())))?;
+        let mut index = encoded.index;
+        let (body, blocks) = tokio::task::spawn_blocking(move || {
+            (
+                bodies::pack_document(&encoded.body),
+                bodies::pack_document(&encoded.blocks),
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        for (name, packed) in [("body", body?), ("blocks", blocks?)] {
+            index.insert(
+                name.into(),
+                store.put_packed(packed, bodies::DOCUMENT_MIME).await?,
+            );
+        }
         Ok(index)
     }
 }
@@ -200,31 +227,38 @@ pub(super) async fn prepare(
         {
             let files =
                 |lang: &str| &corpus.files[&(book.slug.clone(), "text".into(), lang.into())];
-            let mut images = Resources::new();
-            for source in files(&rendition.default_lang)
-                .iter()
-                .filter(|f| f.file_type == FileType::Image)
-            {
-                images.insert(source.rel.clone(), image(source)?);
-            }
+
             for edition in &rendition.editions {
-                let mut visible = images.clone();
                 let sources = files(&edition.lang);
-                if edition.lang != rendition.default_lang {
-                    for source in sources.iter().filter(|f| f.file_type == FileType::Image) {
-                        visible.insert(source.rel.clone(), image(source)?);
-                    }
-                }
+                let defaults = if edition.lang == rendition.default_lang {
+                    &[][..]
+                } else {
+                    files(&rendition.default_lang).as_slice()
+                };
+                let visible: Arc<Pictures> = Arc::new(
+                    defaults
+                        .iter()
+                        .chain(sources)
+                        .filter(|file| file.file_type == FileType::Image)
+                        .map(|file| {
+                            (
+                                file.rel.as_str(),
+                                Picture {
+                                    file,
+                                    measured: OnceLock::new(),
+                                },
+                            )
+                        })
+                        .collect(),
+                );
                 for file in sources.iter().filter(|f| f.file_type == FileType::Markdown) {
                     let path = leaf_path(&book.slug, "text", &edition.lang, &file.rel);
                     let task = Task {
                         file,
                         lang: &edition.lang,
                         path,
-                        images: visible
-                            .iter()
-                            .map(|(name, r)| (relative(&file.rel, name), r.clone()))
-                            .collect(),
+                        book: &book.slug,
+                        images: Arc::clone(&visible),
                     };
                     if let Some(old) = publication.before.get(&task.path)
                         && task.current(store, old, &runtime, cfg.repair).await?
@@ -246,6 +280,7 @@ pub(super) async fn prepare(
                 task.render(&pool, &runtime, store)
                     .await
                     .map(|index| (&task.path, index))
+                    .map_err(|e| (task.book, e))
             })
             .buffer_unordered(24);
         while let Some(result) = pages.next().await {
@@ -253,7 +288,14 @@ pub(super) async fn prepare(
                 Ok((path, index)) => {
                     publication.after.insert(path.clone(), index);
                 }
-                Err(e) => {
+                Err((book, Failure::Document(e))) => {
+                    publication
+                        .failures
+                        .entry(book.to_owned())
+                        .or_default()
+                        .push(e);
+                }
+                Err((_, Failure::Store(e))) => {
                     error = Some(e);
                     break;
                 }
