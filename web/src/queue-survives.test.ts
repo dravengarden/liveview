@@ -296,3 +296,59 @@ test("a replica that comes into use late gives the queue what it has", () =>
     assert.equal(queue.pendingSettingValue("theme"), "dark");
     assert.deepEqual(await row("setting:rate"), { value: "1.5", ts: 2_000 });
   }));
+
+test("a queue that is closed sends nothing more, not even the rest of a pass", () =>
+  inBrowser(async (_respond, sent) => {
+    const queue = await launch();
+    const answers: (() => void)[] = [];
+    const slow = (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      sent.push({ url: "", body: JSON.parse(String(init?.body)) });
+      return new Promise((resolve) => answers.push(() => resolve(accepted())));
+    };
+    // SAFETY: the queue only calls fetch.
+    globalThis.fetch = slow as typeof fetch;
+    queue.enqueueMutation("setting", "voice", "ada", 1_000);
+    queue.enqueueMutation("setting", "theme", "dark", 1_000);
+    queue.enqueueMutation("setting", "rate", "1.5", 1_000);
+    // The next pass has two to send, and is closed at the first.
+    answers[0]?.();
+    await settled();
+    assert.equal(sent.length, 2);
+    queue.closeSyncQueue();
+    answers[1]?.();
+    await settled();
+    window.dispatchEvent(new Event("online"));
+    await settled();
+    assert.equal(sent.length, 2);
+
+    // Opened again, it does not wait for what the closed one left.
+    await launch();
+    assert.equal(sent.length, 3);
+  }));
+
+test("an edit made during a pass is sent instead of the one it replaces", () =>
+  inBrowser(async (_respond, sent) => {
+    const queue = await launch();
+    const answers: (() => void)[] = [];
+    const slow = (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      sent.push({ url: "", body: JSON.parse(String(init?.body)) });
+      return new Promise((resolve) => answers.push(() => resolve(accepted())));
+    };
+    // SAFETY: the queue only calls fetch.
+    globalThis.fetch = slow as typeof fetch;
+    queue.enqueueMutation("setting", "theme", "dark", 1_000);
+    queue.enqueueMutation("setting", "rate", "1.5", 1_000);
+    // Both are in the pass that starts when the first is answered.
+    answers[0]?.();
+    queue.enqueueMutation("setting", "voice", "ada", 1_000);
+    await settled();
+    queue.enqueueMutation("setting", "voice", "bea", 2_000);
+    for (let i = 1; i < 6; i++) {
+      answers[i]?.();
+      await settled();
+    }
+    assert.deepEqual(
+      sent.map(({ body }) => (body as { value: string }).value),
+      ["dark", "1.5", "bea"],
+    );
+  }));

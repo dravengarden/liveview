@@ -145,6 +145,7 @@ function opening(
       const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost/");
       if (url.pathname === "/api/progress" && !online) throw new TypeError("network");
       if (init?.method === "PUT") {
+        assert.equal(url.pathname, "/api/progress", String(init.body));
         const { path, scroll, ts } = JSON.parse(String(init.body)) as ProgressEntry & { ts: number };
         sent[path] = scroll;
         sentAt = ts;

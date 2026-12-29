@@ -47,9 +47,10 @@ Settings and scroll progress MUST be optimistic, with only the final pending val
 
 ### req-cn0006: Delivery and conflict resolution
 
-The server arbitrates last-write-wins using the original edit timestamp and answers 204 whether the value was stored or lost to a newer one. Only that answer, not reached through a redirect, retires an entry, and only the matching sent value, never a newer edit queued during delivery. A refusal, an error, a sign-in answer or a portal's page MUST keep the entry.
+The server arbitrates last-write-wins using the original edit timestamp and answers 204 whether the value was stored or lost to a newer one. Only that answer, not reached through a redirect, retires an entry, and only the matching sent value, never a newer edit queued during delivery. An edit that was replaced before its turn is not sent. A refusal, an error, a sign-in answer or a portal's page MUST keep the entry.
 
 - Verified-by: `test:web/src/queue-survives.test.ts::queued progress survives every refusal and a restart, and is delivered later`
+- Verified-by: `test:web/src/queue-survives.test.ts::an edit made during a pass is sent instead of the one it replaces`
 - Verified-by: `test:web/src/session-clients.test.ts::a queued write outlives the session and is delivered with the next`
 - Verified-by: `test:web/src/queue-survives.test.ts::an acknowledgement removes no other edit, not even one of the same millisecond`
 - Verified-by: `test:src/store/pg.rs::progress_and_settings_roundtrip`

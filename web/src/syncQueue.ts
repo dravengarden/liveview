@@ -55,12 +55,15 @@ const limits = createRetryLimits("lv.syncq.failures.v1", () => globalThis.localS
 // key = "<ns>:<id>" → the collapsed final state for that target. Globally unique
 // across namespaces so settings + progress share one queue/loop.
 const pending = new Map<string, Entry>();
-let flushing = false;
+/** The pass under way. One that is no longer this one has to stop. */
+let flushing: symbol | undefined;
 // Set when a flush is requested WHILE one is already running (e.g. the app
 // enqueues session/rate during boot's first in-flight flush). The running flush
 // re-drains instead of making those writes wait for the next interval tick.
 let dirty = false;
 let started = false;
+/** Takes the flush triggers down again. */
+let triggers = new AbortController();
 
 function isEntry(value: unknown): value is Entry {
   if (typeof value !== "object" || value === null) return false;
@@ -245,18 +248,22 @@ export async function flushSyncQueue(): Promise<void> {
   // A concurrent call while a flush is in flight marks the queue dirty so the
   // running flush re-drains (a write enqueued mid-flush must NOT wait for the next
   // interval tick); the running flush owns the drain.
-  if (flushing) {
+  if (flushing !== undefined) {
     dirty = true;
     return;
   }
   if (databaseWait !== undefined || pending.size === 0 || deliveryWaits()) return;
-  flushing = true;
+  const pass = Symbol("flush");
+  flushing = pass;
   try {
     do {
       dirty = false;
       for (const [key, entry] of Array.from(pending)) {
-        if (!limits.mayTry(key, Date.now())) continue;
-        if (deliveryWaits() || !await deliver(key, entry)) {
+        // Replaced meanwhile: the next pass has the newer edit.
+        if (pending.get(key) !== entry || !limits.mayTry(key, Date.now())) continue;
+        const goOn = !deliveryWaits() && await deliver(key, entry);
+        if (flushing !== pass) return;
+        if (!goOn) {
           // Another try is for the next trigger.
           dirty = false;
           break;
@@ -264,7 +271,7 @@ export async function flushSyncQueue(): Promise<void> {
       }
     } while (dirty && pending.size > 0);
   } finally {
-    flushing = false;
+    if (flushing === pass) flushing = undefined;
   }
 }
 
@@ -301,21 +308,29 @@ function ensureStarted(): void {
   if (started || typeof window === "undefined") return;
   started = true;
   restore();
-  globalThis.addEventListener?.("online", () => void flushSyncQueue());
+  triggers = new AbortController();
+  const { signal } = triggers;
+  const flush = (): void => void flushSyncQueue();
+  globalThis.addEventListener?.("online", flush, { signal });
   document.addEventListener?.("visibilitychange", () => {
-    if (document.visibilityState === "visible") void flushSyncQueue();
-  });
-  globalThis.setInterval?.(() => void flushSyncQueue(), RETRY_MS);
+    if (document.visibilityState === "visible") flush();
+  }, { signal });
+  const interval = globalThis.setInterval?.(flush, RETRY_MS);
   // The device can stay "online" through an outage of the server itself; drain
   // the moment any request reaches it again.
-  onServerReachability((state) => {
-    if (state === "reachable") void flushSyncQueue();
+  const stopReachability = onServerReachability((state) => {
+    if (state === "reachable") flush();
   });
   let waited = needsSignIn(sessionState.get());
-  sessionState.subscribe(() => {
+  const stopSession = sessionState.subscribe(() => {
     const waits = needsSignIn(sessionState.get());
-    if (waited && !waits) void flushSyncQueue();
+    if (waited && !waits) flush();
     waited = waits;
+  });
+  signal.addEventListener("abort", () => {
+    globalThis.clearInterval(interval);
+    stopReachability();
+    stopSession();
   });
   // A queue restored from a prior session drains on boot, even before any new
   // edit, once the database has told whether it has newer ones.
@@ -343,8 +358,12 @@ export function pendingSettingValue(key: string): string | null {
   return pending.get(`setting:${key}`)?.value ?? null;
 }
 
-/** Test hook: close the app, and let every refused key be tried again. */
+/** Test hook: close the app, and let every refused key be tried again. Nothing is
+ *  sent afterwards. */
 export function closeSyncQueue(): void {
+  triggers.abort();
+  flushing = undefined;
+  dirty = false;
   endDatabaseWait();
   pending.clear();
   limits.clear();

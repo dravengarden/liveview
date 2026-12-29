@@ -9,6 +9,9 @@ export async function withDocument(run: () => Promise<void>): Promise<void> {
   try {
     await run();
   } finally {
+    // The page is closed: what its queue still holds is not for the next test.
+    const { closeSyncQueue } = await import("../syncQueue.ts");
+    closeSyncQueue();
     Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
     await GlobalRegistrator.unregister();
   }

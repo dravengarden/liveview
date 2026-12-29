@@ -194,13 +194,15 @@ test("a chapter that was offline opens by itself when the server answers again",
   }));
 
 test("switching the edition keeps the page and remembers the choice", () =>
-  withReader(async ({ navigation, books, saved }) => {
+  withReader(async (world) => {
+    const { navigation, books, saved } = world;
     books.set([book]);
     navigation.openFile("book/two.md", "zh", "text", "shelf");
     navigation.switchLang("en");
     assert.deepEqual(saved, [["book", { lang: "en" }]]);
     assert.equal(navigation.location.get().path, "book/two.md");
     assert.equal(window.location.hash, "#book%2Ftwo.md&lang=en");
+    await shows(world, "book/two.md");
   }));
 
 test("listening moves the page without loading text, and says when there is no audiobook", () =>
