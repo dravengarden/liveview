@@ -1,0 +1,19 @@
+import type { ComponentDefinition, Json } from "../contract/component.domain.ts";
+import type { CatalogEntry } from "./contract.domain.ts";
+
+export interface Registration {
+  readonly entry: CatalogEntry;
+  readonly definition: ComponentDefinition;
+}
+
+export function field(props: Json, key: string): Json | undefined {
+  return props && typeof props === "object" && key in props && !Array.isArray(props)
+    ? (props as Readonly<Record<string, Json>>)[key] : undefined;
+}
+
+export function titled(entry: CatalogEntry, view: ComponentDefinition["view"]): Registration {
+  return { entry, definition: {
+    live: entry.live, view, labels: {},
+    describe: ({ props }) => ({ text: String(field(props, "title") ?? ""), targets: [], problems: [] }),
+  } };
+}

@@ -46,6 +46,10 @@ export async function previewPage(
   const names = baseOnly ? ["base.css"] : ["base.css", "theme.css", "ink.css"];
   const css = await Promise.all(names.map((name) => readFile(new URL(name, styles), "utf8")));
   const { html, title, blocks, problems } = result;
+  if (!baseOnly && /data-(?:tone|disclosure|header)=/.test(html)) {
+    css.push(await readFile(new URL("../parts/theme.css", styles), "utf8"));
+    css.push(await readFile(new URL("../components/callout/theme.css", styles), "utf8"));
+  }
   if (html.includes('data-component="diagram@1"')) {
     const diagram = new URL("../src/components/diagram/", import.meta.url);
     css.push(await readFile(new URL("base.css", diagram), "utf8"));

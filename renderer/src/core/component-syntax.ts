@@ -37,7 +37,7 @@ export const componentTree: TreeExtension = {
 };
 
 /** Use Markdown's own flow and text contexts so examples inside code or TeX stay literal. */
-export function componentSyntax(source: string, containers: Catalog["containers"]): Extension[] {
+export function componentSyntax(source: string, containers: Catalog["containers"], strict = false): Extension[] {
   const extensions: Extension[] = [];
   if (source.includes("{{")) {
     // Cache the next closing pair even for a line of thousands of unmatched openings.
@@ -78,7 +78,7 @@ export function componentSyntax(source: string, containers: Catalog["containers"
       tokenize(effects, ok, nok) {
         opener.lastIndex = this.now().offset;
         const name = opener.exec(source)?.[1];
-        if (name === undefined || (name && !names.has(name))) return nok;
+        if (name === undefined || (!strict && name && !names.has(name))) return nok;
         const consume: State = code => {
           if (code === null || code < -2) {
             effects.exit("directive");
@@ -114,7 +114,7 @@ export function groupContainers(
   const problem = (line: number, message: string) => report("component-syntax", { line, column: 1 }, message);
   let overflow = 0;
   for (const block of blocks) {
-    if (block.kind !== "raw" || typeof block.body === "string") {
+    if (block.kind !== "raw" || block.preset || typeof block.body === "string") {
       current().push(block);
       continue;
     }
@@ -132,7 +132,7 @@ export function groupContainers(
     const parent = stack.at(stack.at(-1)?.implicit ? -2 : -1)?.block.name;
     const implicit = parent !== undefined && Object.hasOwn(containers, parent) && containers[parent]!.includes(name);
     if (implicit && stack.at(-1)?.implicit) stack.pop();
-    if (!implicit && !Object.hasOwn(containers, name)) problem(line, `Unexpected child ${name}.`);
+    if (!implicit && Object.values(containers).some(list => list.includes(name))) problem(line, `Unexpected child ${name}.`);
     const children: SourceBlock[] = [];
     current().push({ ...block, body: children });
     stack.push({ block, children, implicit });

@@ -12,6 +12,7 @@ import { gfmStrikethroughCjkFriendly } from "micromark-extension-cjk-friendly-gf
 import { gfmTable } from "micromark-extension-gfm-table";
 import { gfmTaskListItem } from "micromark-extension-gfm-task-list-item";
 import { addressSyntax, addressTree, linkAddresses, splitAddress } from "./bare-addresses.ts";
+import { canonicalText } from "./canonical-text.domain.ts";
 import type { Catalog } from "./catalog.ts";
 import { componentSyntax, componentTree, groupContainers } from "./component-syntax.ts";
 import { formulaSyntax, formulaTree } from "./formula.ts";
@@ -36,7 +37,7 @@ export interface ParsedDocument {
 }
 
 export function parseMarkdown(
-  text: string, files?: Files, syntax?: Pick<Catalog, "containers" | "fences">,
+  text: string, files?: Files, syntax?: Pick<Catalog, "containers" | "fences" | "alerts" | "disclosure" | "strict">,
 ): ParsedDocument {
   const containers = syntax?.containers ?? {};
   const { text: frontMatter, body: source } = splitFrontMatter(
@@ -46,7 +47,7 @@ export function parseMarkdown(
   const tree = fromMarkdown(source, {
     extensions: [
       ...formulaSyntax(source),
-      ...componentSyntax(source, containers),
+      ...componentSyntax(source, containers, syntax?.strict),
       ...addressSyntax(source),
       gfmTable(),
       gfmTaskListItem(),
@@ -138,7 +139,7 @@ export function parseMarkdown(
       case "formula":
         return [equation(node)];
       case "rawValue":
-        return [{ kind: "raw", text: node.value }];
+        return [{ kind: "raw", line: lineOf(node), text: node.value }];
       case "inlineCode":
         return [{ kind: "code", text: node.value }];
       case "break":
@@ -231,8 +232,24 @@ export function parseMarkdown(
         return [paragraph(line, textOf(node))];
       case "heading":
         return [{ kind: "heading", line, depth: node.depth, anchorText: headingText(node.children), content: textOf(node) }];
-      case "blockquote":
+      case "blockquote": {
+        const [first, ...rest] = node.children;
+        if (syntax?.alerts && first?.type === "paragraph") {
+          const [start, ...tail] = first.children;
+          const marker = start?.type === "text" && /^\[!(NOTE|IMPORTANT|CAUTION|TIP|WARNING)\](?=\s|$)[ \t]*\n?/i.exec(start.value);
+          const directive = marker && syntax.alerts[marker[1]!.toUpperCase()];
+          if (directive && marker && start?.type === "text") {
+            hasRawBlocks = true;
+            const [name, head = ""] = directive.split(" ", 2);
+            const value = start.value.slice(marker[0].length);
+            const children = value ? [{ ...start, value }, ...tail] : tail;
+            const body = blocks(rest);
+            return [{ kind: "raw", line, name: name!, head, preset: {},
+              body: children.length ? [paragraph(line + Number(marker[0].endsWith("\n")), textOf({ ...first, children })), ...body] : body }];
+          }
+        }
         return [{ kind: "quote", line, blocks: blocks(node.children) }];
+      }
       case "list":
         return [list(node)];
       case "thematicBreak":
@@ -292,7 +309,21 @@ export function parseMarkdown(
       after = end ? last + 1 : index + 1;
       pieces.push(htmlPiece(node, end ? source.slice(startOf(node), endOf(end)) : node.type === "html" ? node.value : typed(node)));
     }
-    return html.blocks(pieces);
+    const result = html.blocks(pieces);
+    const name = syntax?.disclosure;
+    if (!name) return result;
+    const convert = (item: Block): Block => {
+      if (item.kind !== "container") return item;
+      const body = item.blocks.map(convert);
+      if (item.tag !== "details") return { ...item, blocks: body };
+      hasRawBlocks = true;
+      const first = body[0];
+      const summary = first?.kind === "container" && first.tag === "summary" ? first : undefined;
+      return { kind: "raw", name, line: item.line, head: "",
+        preset: { open: !!item.open, title: summary ? canonicalText(summary.content) : "" },
+        body: summary ? [...summary.blocks, ...body.slice(1)] : body };
+    };
+    return result.map(convert);
   };
 
   /** Whether a paragraph is a drawing: its first tag has more after it on the line. */

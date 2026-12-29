@@ -83,6 +83,7 @@ check: shell website-check spec-check
 # Check the shared renderer alone: types, lint, layers, imports, tests and budgets.
 renderer-check:
   cd renderer && bun install --frozen-lockfile && bun run typecheck
+  cd renderer && bun run catalog --check
   cd renderer && bun run lint
   cd renderer && bun run authoring
   cd renderer && bun run test

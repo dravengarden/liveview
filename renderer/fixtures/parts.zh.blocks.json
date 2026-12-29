@@ -1,5 +1,5 @@
 {
-  "contract": 4,
+  "contract": 5,
   "lang": "zh",
   "blocks": [
     {
@@ -53,14 +53,14 @@
       "line": 18
     },
     {
-      "id": "065dmdigigj",
-      "hash": "065dmdigigj",
-      "kind": "prose",
-      "tag": "summary",
+      "id": "0ore1q6cbvh",
+      "kind": "component",
+      "tag": "details",
+      "hash": "0ore1q6cbvh",
       "text": "为什么要一周",
-      "formulas": [],
+      "line": 20,
       "targets": [],
-      "line": 21
+      "formulas": []
     },
     {
       "id": "0gbk4xvw2ik",

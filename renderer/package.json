@@ -7,6 +7,8 @@
   "exports": {
     ".": "./src/entry.ts",
     "./languages": "./src/languages/entry.ts",
+    "./parts": "./src/parts/entry.ts",
+    "./catalog.json": "./catalog.json",
     "./components": "./src/catalog/entry.ts",
     "./fonts": "./src/fonts/entry.ts",
     "./fonts/*": "./src/fonts/*",
@@ -22,11 +24,14 @@
   "files": [
     "src",
     "!src/**/*.test.ts",
+    "catalog.json",
+    "AUTHORING.md",
     "fixtures",
     "CHANGELOG.md",
     "THIRD-PARTY-NOTICES"
   ],
   "scripts": {
+    "catalog": "bun tools/catalog.ts",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint src test tools",
     "authoring": "construct-authoring --root src --tsconfig tsconfig.json",
@@ -51,7 +56,8 @@
     "micromark-extension-gfm-table": "2.1.2",
     "micromark-extension-gfm-task-list-item": "2.1.0",
     "micromark-util-sanitize-uri": "2.0.1",
-    "parse5": "8.1.1"
+    "parse5": "8.1.1",
+    "yaml": "2.8.2"
   },
   "devDependencies": {
     "@construct/core": "https://github.com/dravengarden/construct/releases/download/packages-v0.4.0/construct-core-0.4.0.tgz",

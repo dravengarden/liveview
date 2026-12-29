@@ -3,7 +3,10 @@ import { toHtml } from "./core/html.ts";
 import { type RenderOptions as Options, type RenderResult, renderTree as build, type TreeResult } from "./core/render.ts";
 import { languages } from "./languages/defaults.ts";
 
-const defaults = { ...syntax, load: async () => (await import("./catalog/defaults.ts")).catalog };
+const defaults: Options["defaults"] = {
+  ...syntax,
+  load: async tree => (await import("./catalog/defaults.ts")).forPage(tree),
+};
 
 export type RenderOptions = Omit<Options, "languages" | "defaults"> & Partial<Pick<Options, "languages">>;
 

@@ -17,6 +17,7 @@
   --doc-code-comment: #605d66;
   --doc-code-mark: #f3ede4;
   --doc-accent: #754b86;
+  --doc-warning: #9b4317;
   /* A marker stroke behind strong text. */
   --doc-mark: transparent;
   /* Behind images and drawings, which bring their own dark ink in every scheme. */
@@ -77,6 +78,7 @@
   --doc-code-comment: #b9b6c1;
   --doc-code-mark: #282c39;
   --doc-accent: #b99be6;
+  --doc-warning: #ffb385;
   --doc-plate: #e6e6ea;
 }
 

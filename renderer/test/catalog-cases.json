@@ -1,0 +1,155 @@
+[
+  {
+    "name": "a callout",
+    "source": ":::callout Title\nText\n:::",
+    "expect": []
+  },
+  {
+    "name": "unknown component",
+    "source": ":::callot Title\nText\n:::",
+    "expect": [
+      "1 unknown-component"
+    ]
+  },
+  {
+    "name": "wrong option",
+    "source": ":::callout {kind=danger}\nText\n:::",
+    "expect": [
+      "1 not-an-option"
+    ]
+  },
+  {
+    "name": "unknown prop",
+    "source": ":::callout {colour=red}\nText\n:::",
+    "expect": [
+      "1 unknown-prop"
+    ]
+  },
+  {
+    "name": "nothing inside",
+    "source": ":::callout Title\n:::",
+    "expect": [
+      "1 empty"
+    ]
+  },
+  {
+    "name": "one step",
+    "source": ":::steps\n:::step One\nText\n:::",
+    "expect": [
+      "1 too-few"
+    ]
+  },
+  {
+    "name": "two steps",
+    "source": ":::steps\n:::step One\nText\n:::step Two\nText\n:::",
+    "expect": []
+  },
+  {
+    "name": "an empty step",
+    "source": ":::steps\n:::step One\nText\n:::step Two\n:::",
+    "expect": [
+      "4 empty"
+    ]
+  },
+  {
+    "name": "a title that is too long",
+    "source": ":::explore xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n```state\ncontrols:\n  n: { kind: slider, label: N, min: 1, max: 9, start: 3 }\ndata:\n  d: { range: { name: x, from: 1, to: 9 }, add: { y: x * n } }\nvalues:\n  total: sum(d.y)\n```\nText {{total}}\n:::",
+    "expect": [
+      "1 out-of-range"
+    ]
+  },
+  {
+    "name": "a missing prop",
+    "source": ":::explore Q\n```state\ncontrols:\n  n: { kind: slider, label: N, min: 1, max: 9, start: 3 }\ndata:\n  d: { range: { name: x, from: 1, to: 9 }, add: { y: x * n } }\nvalues:\n  total: sum(d.y)\n```\n```chart\ntitle: T\ntype: line\ndata: d\nx: { column: x, label: X }\ny: [{ label: Y }]\n```\n:::",
+    "expect": [
+      "15 missing-prop"
+    ]
+  },
+  {
+    "name": "a wrong type",
+    "source": ":::explore Q\n```state\ncontrols:\n  n: { kind: slider, label: N, min: 1, max: 9, start: 3 }\ndata:\n  d: { range: { name: x, from: 1, to: 9 }, add: { y: x * n } }\nvalues:\n  total: sum(d.y)\n```\n```chart\ntitle: T\ntype: line\ndata: d\nx: { column: x, label: X }\ny: 3\n```\n:::",
+    "expect": [
+      "15 wrong-type"
+    ]
+  },
+  {
+    "name": "an unknown dataset",
+    "source": ":::explore Q\n```state\ncontrols:\n  n: { kind: slider, label: N, min: 1, max: 9, start: 3 }\ndata:\n  d: { range: { name: x, from: 1, to: 9 }, add: { y: x * n } }\nvalues:\n  total: sum(d.y)\n```\n```chart\ntitle: T\ntype: line\ndata: e\nx: { column: x, label: X }\ny: [{ column: y, label: Y }]\n```\n:::",
+    "expect": [
+      "13 unknown-dataset"
+    ]
+  },
+  {
+    "name": "an unknown column",
+    "source": ":::explore Q\n```state\ncontrols:\n  n: { kind: slider, label: N, min: 1, max: 9, start: 3 }\ndata:\n  d: { range: { name: x, from: 1, to: 9 }, add: { y: x * n } }\nvalues:\n  total: sum(d.y)\n```\n```chart\ntitle: T\ntype: line\ndata: d\nx: { column: x, label: X }\ny: [{ column: z, label: Y }]\n```\n:::",
+    "expect": [
+      "15 unknown-column"
+    ]
+  },
+  {
+    "name": "an unknown marker",
+    "source": ":::explore Q\n```state\ncontrols:\n  n: { kind: slider, label: N, min: 1, max: 9, start: 3 }\ndata:\n  d: { range: { name: x, from: 1, to: 9 }, add: { y: x * n } }\nvalues:\n  total: sum(d.y)\n```\n```chart\ntitle: T\ntype: line\ndata: d\nx: { column: x, label: X }\ny: [{ column: y, label: Y }]\nmarker: m\n```\n:::",
+    "expect": [
+      "16 unknown-name"
+    ]
+  },
+  {
+    "name": "a chart with its table",
+    "source": ":::chart T {type=bar}\n| A | B |\n| - | - |\n| a | 1 |\n:::",
+    "expect": []
+  },
+  {
+    "name": "a chart with neither",
+    "source": ":::chart T {type=bar}\n:::",
+    "expect": [
+      "1 one-source"
+    ]
+  },
+  {
+    "name": "a chart without a table",
+    "source": ":::chart T {type=bar}\nText\n:::",
+    "expect": [
+      "1 wrong-content"
+    ]
+  },
+  {
+    "name": "results outside",
+    "source": "```results\nitems:\n  - { label: L, value: total }\n```",
+    "expect": [
+      "1 outside-scope"
+    ]
+  },
+  {
+    "name": "results inside",
+    "source": ":::explore Q\n```state\ncontrols:\n  n: { kind: slider, label: N, min: 1, max: 9, start: 3 }\ndata:\n  d: { range: { name: x, from: 1, to: 9 }, add: { y: x * n } }\nvalues:\n  total: sum(d.y)\n```\n```results\nitems:\n  - { label: L, value: total }\n```\n:::",
+    "expect": []
+  },
+  {
+    "name": "no state",
+    "source": ":::explore Q\nText\n:::",
+    "expect": [
+      "1 missing-state"
+    ]
+  },
+  {
+    "name": "an unknown name in text",
+    "source": ":::explore Q\n```state\ncontrols:\n  n: { kind: slider, label: N, min: 1, max: 9, start: 3 }\ndata:\n  d: { range: { name: x, from: 1, to: 9 }, add: { y: x * n } }\nvalues:\n  total: sum(d.y)\n```\n{{totl}}\n:::",
+    "expect": [
+      "10 unknown-name"
+    ]
+  },
+  {
+    "name": "a node that is not there",
+    "source": ":::walkthrough W\n```mermaid\nflowchart LR\n  A --> B\n```\n:::step One {on=\"A\"}\nText\n:::step Two {on=\"C\"}\nText\n:::",
+    "expect": [
+      "8 unknown-node"
+    ]
+  },
+  {
+    "name": "no diagram",
+    "source": ":::walkthrough W\nText\n:::step One {on=\"A\"}\nText\n:::step Two {on=\"B\"}\nText\n:::",
+    "expect": [
+      "1 wrong-content"
+    ]
+  }
+]

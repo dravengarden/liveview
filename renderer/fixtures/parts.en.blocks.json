@@ -1,5 +1,5 @@
 {
-  "contract": 4,
+  "contract": 5,
   "lang": "en",
   "blocks": [
     {
@@ -53,14 +53,14 @@
       "line": 18
     },
     {
-      "id": "0ezgi3rdte5",
-      "hash": "0ezgi3rdte5",
-      "kind": "prose",
-      "tag": "summary",
+      "id": "1j2hlyqkimq",
+      "kind": "component",
+      "tag": "details",
+      "hash": "1j2hlyqkimq",
       "text": "Why it takes a week",
-      "formulas": [],
+      "line": 20,
       "targets": [],
-      "line": 21
+      "formulas": []
     },
     {
       "id": "0lenkol4970",

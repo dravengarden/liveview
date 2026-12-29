@@ -1,0 +1,9 @@
+:where(.doc) p:where([data-header]) { display: flex; align-items: center; gap: .45em; margin: 0 0 .3em; color: var(--doc-muted); font: 600 .82em/1.5 var(--doc-font); overflow-wrap: anywhere; }
+:where(.doc) svg:where([data-icon]) { flex: none; width: 1.15em; height: 1.15em; }
+:where(.doc) details:where([data-disclosure]) { margin: 1.5em 0; border-block: 1px solid var(--doc-line); }
+:where(.doc [data-disclosure]) + details:where([data-disclosure]) { margin-top: -1.5em; border-top: 0; }
+:where(.doc [data-disclosure]) > summary { display: flex; align-items: center; gap: .6em; min-height: 48px; padding: .35em 0; font: 600 .92em/1.45 var(--doc-font); cursor: pointer; list-style: none; overflow-wrap: anywhere; margin: 0; }
+:where(.doc [data-disclosure] > summary) > svg { width: .9em; color: var(--doc-muted); }
+:where(.doc [data-disclosure][open] > summary) > svg { transform: rotate(90deg); }
+:where(.doc [data-disclosure]) > div:where([data-slot]) { padding: .2em 0 1.1em 1.5em; }
+:where(.doc [data-slot]) > :is(p, ul, ol, pre, div, details, aside, figure):where(:last-child) { margin-bottom: 0; }

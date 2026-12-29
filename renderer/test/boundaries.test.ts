@@ -30,6 +30,7 @@ const ALLOWED = [
   "micromark-extension-gfm-task-list-item",
   "micromark-util-sanitize-uri",
   "parse5",
+  "yaml",
 ];
 
 /** The page is built without one, so any host can use it. */

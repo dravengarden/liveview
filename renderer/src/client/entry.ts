@@ -1,19 +1,18 @@
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
 
-import { enhanceDiagram } from "../components/diagram/viewer.ts";
+import { builtins } from "../catalog/client.gen.ts";
 
 export type Behaviour = (root: ParentNode) => () => void;
 
 export type Behaviours = Readonly<Record<string, (element: HTMLElement) => () => void>>;
 
-const builtins: Behaviours = { "diagram@1": enhanceDiagram };
 const isLegacy = (extra: Behaviours | readonly Behaviour[]): extra is readonly Behaviour[] => Array.isArray(extra);
 
 /** One installation per mounted page. The host calls the returned disposer on unmount. */
 export function enhance(root: ParentNode, extra: Behaviours | readonly Behaviour[] = {}): () => void {
   const cleanups = [...root.querySelectorAll<HTMLButtonElement>("button[data-copy-code]")].map(installCopy);
-  const versions = isLegacy(extra) ? builtins : { ...builtins, ...extra };
+  const versions: Behaviours = isLegacy(extra) ? builtins : { ...builtins, ...extra };
   for (const node of root.querySelectorAll<HTMLElement>("[data-component]")) {
     const key = node.getAttribute("data-component")!;
     const install = Object.hasOwn(versions, key) && versions[key];

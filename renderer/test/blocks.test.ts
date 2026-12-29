@@ -79,7 +79,7 @@ for (const [name, lang] of [["code", "en"], ["math", "en"], ["prose", "en"], ["p
 
   test(`the ${lang} ${name} tree is the page`, async () => {
     const { html, ...rest } = await load();
-    const { tree, ...others } = await renderTree(await source(), options);
+    const { tree, components: _components, ...others } = await renderTree(await source(), options);
     assert.equal(toHtml(tree), html);
     assert.deepEqual(others, rest);
   });
