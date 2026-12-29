@@ -2,23 +2,24 @@
 // task items and bare addresses. Emphasis also works beside Chinese punctuation, and
 // one `~` is only a character.
 
-import type { Definition, List, Nodes, Parents, PhrasingContent, RootContent, Table } from "mdast";
+import type { Definition, List, Nodes, PhrasingContent, RootContent, Table } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { gfmAutolinkLiteralFromMarkdown } from "mdast-util-gfm-autolink-literal";
 import { gfmStrikethroughFromMarkdown } from "mdast-util-gfm-strikethrough";
 import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
 import { gfmTaskListItemFromMarkdown } from "mdast-util-gfm-task-list-item";
 import { cjkFriendlyExtension } from "micromark-extension-cjk-friendly";
 import { gfmStrikethroughCjkFriendly } from "micromark-extension-cjk-friendly-gfm-strikethrough";
-import { gfmAutolinkLiteral } from "micromark-extension-gfm-autolink-literal";
 import { gfmTable } from "micromark-extension-gfm-table";
 import { gfmTaskListItem } from "micromark-extension-gfm-task-list-item";
+import { addressSyntax, addressTree, linkAddresses } from "./bare-addresses.ts";
 import { findFormula } from "./formula-syntax.domain.ts";
 import { splitFrontMatter } from "./front-matter.domain.ts";
+import { limits } from "./limits.ts";
 import type { Block, Inline, ListItem, TableCell } from "./model.domain.ts";
 import { createHtmlReader, type Piece, paragraph } from "./parse-html.ts";
 import { createProblems, type Place, type Problem } from "./problem.domain.ts";
 import { settleText } from "./settle-text.domain.ts";
+import { lastUpTo, lineStarts } from "./sorted.domain.ts";
 import { createUnits, type Files, type Resource } from "./units.ts";
 
 export interface ParsedDocument {
@@ -32,26 +33,31 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
   const { text: frontMatter, body: source } = splitFrontMatter(
     text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n"),
   );
+  const { report, all } = createProblems();
   const tree = fromMarkdown(source, {
     extensions: [
-      gfmAutolinkLiteral(),
+      ...addressSyntax(source),
       gfmTable(),
       gfmTaskListItem(),
       gfmStrikethroughCjkFriendly({ singleTilde: false }),
       cjkFriendlyExtension(),
+      limits(report),
     ],
     mdastExtensions: [
-      gfmAutolinkLiteralFromMarkdown(),
+      addressTree,
       gfmTableFromMarkdown(),
       gfmTaskListItemFromMarkdown(),
       gfmStrikethroughFromMarkdown(),
     ],
   });
   const lines = source.split("\n");
-  const { report, all } = createProblems();
   const units = createUnits(files, report);
   const html = createHtmlReader(units, report);
-  const definitions = definitionsIn(tree);
+  // All that follows walks the tree by recursion, so nothing in it may be too deep.
+  const tooDeep = new Set<RootContent>(tree.children.filter(isTooDeep));
+  const shallow = tree.children.filter((node) => !tooDeep.has(node));
+  shallow.forEach(linkAddresses);
+  const definitions = definitionsIn(shallow);
 
   const typed = (node: Nodes): string => source.slice(startOf(node), endOf(node));
 
@@ -72,16 +78,17 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
 
   const htmlPiece = (node: Nodes, value: string): Piece => {
     const { line, column } = placeOf(node);
+    const starts = lineStarts(value);
     return {
       kind: "html",
       html: value,
       placeOf: (offset) => {
-        const before = value.slice(0, offset).split("\n");
-        const down = before.length - 1;
-        const across = before.at(-1)?.length ?? 0;
+        const down = lastUpTo(starts, offset);
+        const start = starts[down] ?? 0;
+        const across = offset - start;
         if (down === 0) return { line, column: column + across };
         // Markdown takes the marks of a list or quote off the start of a line.
-        const taken = (lines[line - 1 + down]?.length ?? 0) - (value.split("\n")[down]?.length ?? 0);
+        const taken = (lines[line - 1 + down]?.length ?? 0) - ((starts[down + 1] ?? value.length + 1) - 1 - start);
         return { line: line + down, column: Math.max(0, taken) + across + 1 };
       },
     };
@@ -128,10 +135,13 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
 
   /** All text of a block, where formulas are looked for as well. */
   const textOf = (node: Nodes & { readonly children: readonly PhrasingContent[] }): readonly Inline[] => {
-    const formula = findFormula(withoutUnits(node));
+    const typedText = typed(node);
+    const formula = typedText.includes("$") ? findFormula(withoutUnits(node)) : null;
     if (formula !== null) {
-      const before = source.slice(0, startOf(node) + formula).split("\n");
-      const place = { line: before.length, column: (before.at(-1)?.length ?? 0) + 1 };
+      const { line, column } = placeOf(node);
+      const starts = lineStarts(typedText);
+      const down = lastUpTo(starts, formula);
+      const place = { line: line + down, column: formula - (starts[down] ?? 0) + (down === 0 ? column : 1) };
       report("unsupported", place, "A formula is not supported, so it is shown as typed.", "Write `\\$` for a dollar sign.");
     }
     return settleText(inlines(node.children));
@@ -139,10 +149,12 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
 
   /** The source of a block with code, HTML, addresses and the marks of emphasis crossed out. */
   const withoutUnits = (node: Nodes & { readonly children: readonly PhrasingContent[] }): string => {
-    const from = startOf(node);
-    let left = typed(node);
+    let left = "";
+    let at = startOf(node);
+    /** Keeps what is before `start`, and writes `sign` over what is before `end`. */
     const crossOut = (start: number, end: number, sign: string): void => {
-      left = left.slice(0, start - from) + sign.repeat(end - start) + left.slice(end - from);
+      left += source.slice(at, start) + sign.repeat(end - start);
+      at = end;
     };
     const visit = (child: PhrasingContent): void => {
       if (child.type === "text" || child.type === "break") return;
@@ -152,12 +164,12 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
       else {
         // No formula ends with this sign, so `**$5** or **$6**` holds none.
         crossOut(startOf(child), startOf(first), "~");
-        crossOut(endOf(last), endOf(child), "~");
         child.children.forEach(visit);
+        crossOut(endOf(last), endOf(child), "~");
       }
     };
     node.children.forEach(visit);
-    return left;
+    return left + source.slice(at, endOf(node));
   };
 
   const list = (node: List): Block => {
@@ -179,10 +191,19 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
     };
   };
 
+  let emptyCells = 0;
+
   /** Rows are as long as the first one, as on GitHub. */
   const table = ({ align = [], children, ...node }: Table): Block => {
-    const [head = [], ...rows] = children.map((row, index) =>
-      Array.from(children[0]?.children ?? [], (_, column): TableCell => {
+    const width = children[0]?.children.length ?? 0;
+    const [head = [], ...rows] = children.map((row, index) => {
+      const missing = Math.max(0, width - row.children.length);
+      if (emptyCells <= EMPTY_CELLS && emptyCells + missing > EMPTY_CELLS) {
+        report("unsupported", placeOf(row), `More than ${EMPTY_CELLS} missing cells are not filled in.`);
+      }
+      emptyCells += missing;
+      const length = emptyCells > EMPTY_CELLS ? Math.min(width, row.children.length) : width;
+      return Array.from({ length }, (_, column): TableCell => {
         const cell = row.children[column];
         return {
           header: index === 0,
@@ -192,13 +213,16 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
           content: cell ? textOf(cell) : [],
           blocks: [],
         };
-      })
-    );
+      });
+    });
     return { kind: "table", line: lineOf({ ...node, children }), head: [head], rows };
   };
 
   const block = (node: RootContent): readonly Block[] => {
     const line = lineOf(node);
+    if (tooDeep.has(node)) {
+      return [{ kind: "paragraph", line, content: [unsupported(node, `Nesting of more than ${DEEPEST} levels`)] }];
+    }
     switch (node.type) {
       case "paragraph":
         return [paragraph(line, textOf(node))];
@@ -228,6 +252,7 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
     if (!nodes.some((node) => node.type === "html" || startsDrawing(node))) return nodes.flatMap(block);
     const pieces: Piece[] = [];
     let after = 0;
+    let hasEnd = true;
     for (const [index, node] of nodes.entries()) {
       if (index < after) continue;
       if (node.type !== "html" && !startsDrawing(node)) {
@@ -236,7 +261,9 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
       }
       // For Markdown a drawing ends at its first blank line, so take it from the source.
       const isOpen = node.type !== "html" || count(node.value, /<svg[\s>]/gi) > count(node.value, /<\/svg/gi);
-      const last = isOpen ? nodes.findIndex((other, at) => at >= index && /<\/svg\s*>/i.test(typed(other))) : -1;
+      const last = isOpen && hasEnd ? nodes.findIndex((other, at) => at >= index && /<\/svg\s*>/i.test(typed(other))) : -1;
+      // Without an end after this one there is none after the next either.
+      if (isOpen && last < 0) hasEnd = false;
       const end = nodes[last];
       after = end ? last + 1 : index + 1;
       pieces.push(htmlPiece(node, end ? source.slice(startOf(node), endOf(end)) : node.type === "html" ? node.value : typed(node)));
@@ -253,6 +280,20 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
   return { blocks: blocks(tree.children), problems: all(), resources: units.resources(), frontMatter };
 }
 
+const DEEPEST = 100;
+/** Cells that a document may leave out of its tables. Short rows make a page far longer than its source. */
+const EMPTY_CELLS = 100_000;
+
+/** Looks level by level, without recursion. */
+function isTooDeep(node: Nodes): boolean {
+  let level: readonly Nodes[] = [node];
+  for (let depth = 0; level.length > 0; depth++) {
+    if (depth > DEEPEST) return true;
+    level = level.flatMap((parent): readonly Nodes[] => "children" in parent ? parent.children : []);
+  }
+  return false;
+}
+
 const startOf = (node: Nodes): number => node.position?.start.offset ?? 0;
 const endOf = (node: Nodes): number => node.position?.end.offset ?? 0;
 const lineOf = (node: Nodes): number => placeOf(node).line;
@@ -263,12 +304,12 @@ const placeOf = ({ position }: Nodes): Place =>
 const count = (text: string, pattern: RegExp): number => [...text.matchAll(pattern)].length;
 
 /** Link definitions by identifier. The first of several wins, as in CommonMark. */
-function definitionsIn(tree: Parents): ReadonlyMap<string, Definition> {
+function definitionsIn(nodes: readonly Nodes[]): ReadonlyMap<string, Definition> {
   const found = new Map<string, Definition>();
   const visit = (node: Nodes): void => {
     if (node.type === "definition" && !found.has(node.identifier)) found.set(node.identifier, node);
     if ("children" in node) node.children.forEach(visit);
   };
-  visit(tree);
+  nodes.forEach(visit);
   return found;
 }

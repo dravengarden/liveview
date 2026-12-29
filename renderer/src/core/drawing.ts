@@ -104,8 +104,12 @@ export function readDrawing(root: Element, prefix: string, placeOf: (node: Node)
     if (reference !== undefined) return `url(#${prefix}${reference})`;
     // A backslash could spell a function that the check below does not see.
     if (value.includes("\\") || value.includes("/*")) return null;
-    const called = [...value.matchAll(/([\w-]*)\s*\(/g)].map(([, name = ""]) => name.toLowerCase());
-    return called.every((name) => FUNCTIONS.has(name)) ? value : null;
+    for (let at = value.indexOf("("); at >= 0; at = value.indexOf("(", at + 1)) {
+      // No allowed name is longer than this.
+      const name = /[\w-]*$/.exec(value.slice(Math.max(0, at - 20), at).trimEnd())?.[0] ?? "";
+      if (!FUNCTIONS.has(name.toLowerCase())) return null;
+    }
+    return value;
   };
 
   const attributes = new Map(attributesOf(root));

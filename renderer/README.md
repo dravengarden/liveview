@@ -55,7 +55,7 @@ Each has a `level`, a stable `code`, a `message`, `line` and `column` from 1, an
 
 | Code | Level | Meaning |
 |---|---|---|
-| `unsupported` | error | A code block or a formula, until they are supported. Write `\$` for a dollar sign that is taken for a formula |
+| `unsupported` | error | A code block or a formula, until they are supported. Write `\$` for a dollar sign that is taken for a formula. Also what goes beyond a [limit](#performance) |
 | `unsafe-link` | error | The link goes to another scheme than the four above |
 | `remote-file` | error | An image that is not beside the document |
 | `missing-file` | error | An image that is not in `files` |
@@ -102,16 +102,37 @@ These attributes are a public contract, like the block ids. Everything else is p
 | `data-align` | `th`, `td`, `div` | `left`, `center` or `right`, if the author chose it |
 | `data-task` | `li` | `open` or `done`. Its first element is the box |
 
+## Performance
+
+Speed is part of the contract. `just renderer-check` fails when one of these does not hold:
+
+| What | Limit | Now |
+|---|---|---|
+| Time for ordinary documents, as a multiple of a [reference loop](test/bench.ts) over 10,000 characters | English 1.3, Chinese 1.9, mixed 1.5 | 0.8, 1.2, 0.9 |
+| Time for four times the length, for ordinary documents and about 35 hostile ones. In step it is 4, with the square of the length 16 | 8 | 1 to 6.5 |
+| `base.css` after gzip | 700 bytes | 650 |
+| `theme.css` after gzip | 2,300 bytes | 2,254 |
+| The package's own code, minified, after gzip | 14,000 bytes | 13,478 |
+
+`bun run bench` prints the numbers. On a workstation the generated documents, which are dense with marks, take 5 to 9 ms for 10,000 characters; real chapters take about 3 ms, and 2 ms is the median for a whole one. More than nine tenths of that is Markdown parsing.
+
+**Limits.** The Markdown parser compares some marks with every other one of a paragraph. Beyond these numbers, which are far above what a person writes, a mark is text and the document gets an `unsupported` error: in one paragraph, heading or cell, 2,000 marks for emphasis, 5,000 links, 5,000 images and 100 comments; 100 backticks in a row; 200 columns before a quote or a list item; 100 blocks inside each other; and 100,000 missing table cells in a document.
+
+**Workers.** A call keeps nothing for the next one, so any number of workers can render at once, and in any order.
+
+**In the reader.** Prose needs no script. Nothing sets `content-visibility`: it saves WebKit about 30 ms on the longest chapters, but the page then has the wrong height, a saved scroll position lands on another paragraph, and scrolling back moves the text under the reader.
+
 ## Working on it
 
 ```bash
-just renderer-check                 # types, lint, layers, imports and tests
+just renderer-check                 # types, lint, layers, imports, tests and budgets
 just renderer-page chapter.md       # one HTML page in both themes; prints its path
 ```
 
 The code follows the repository's [TypeScript guideline](../specs/architecture/typescript.md). Problems are data and nothing here has a lifetime, so it uses plain functions and no Effect. Also:
 
 - No UI framework. A view is a function from the typed document to a tree, and only `html.ts` writes HTML, so all escaping is in one place.
+- No module keeps a variable between calls.
 - `src/contract/` imports nothing. `src/core/` never imports components, a catalog or code languages; they will be arguments.
 - `src/expression/` imports nothing either. It is the expression language and state kernel of LiveView's Interactive View, offered as `liveview-renderer/expression`.
 - Only `entry.ts` files re-export, and only other packages import them.

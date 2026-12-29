@@ -17,6 +17,7 @@ const ALLOWED = [
   "mdast-util-gfm-strikethrough",
   "mdast-util-gfm-table",
   "mdast-util-gfm-task-list-item",
+  "micromark-core-commonmark",
   "micromark-extension-cjk-friendly",
   "micromark-extension-cjk-friendly-gfm-strikethrough",
   "micromark-extension-gfm-autolink-literal",
@@ -30,7 +31,7 @@ const ALLOWED = [
 const FRAMEWORKS = /^(?:react|preact|vue|svelte|solid-js|lit|@angular|@builder\.io|effect|@effect|@emotion|@mui)(?:-|\/|$)/;
 
 /** Types that a declared package brings with it. */
-const TYPES_ONLY = new Set(["mdast"]);
+const TYPES_ONLY = new Set(["mdast", "micromark-util-types"]);
 
 /** Folders whose content is an argument of `core`, never known to it. */
 const DEFAULTS = ["src/components/", "src/catalog/", "src/languages/"];
@@ -50,6 +51,8 @@ interface Source {
   readonly path: string;
   readonly imports: readonly Import[];
   readonly ambient: readonly string[];
+  /** Variables of the module that a call could change for the next one. */
+  readonly shared: readonly string[];
 }
 
 function read(path: string, text: string): Source {
@@ -75,7 +78,10 @@ function read(path: string, text: string): Source {
     ts.forEachChild(node, visit);
   };
   visit(file);
-  return { path, imports, ambient };
+  const shared = file.statements.filter(ts.isVariableStatement)
+    .filter(({ declarationList }) => (declarationList.flags & ts.NodeFlags.Const) === 0)
+    .map(({ declarationList }) => declarationList.declarations.map(({ name }) => name.getText()).join());
+  return { path, imports, ambient, shared };
 }
 
 /** A property or member that only shares its name with a global. */
@@ -122,6 +128,7 @@ function violations(source: Source, known: ReadonlySet<string>): readonly string
       ];
     }),
     ...source.ambient.map((name) => `${path} uses ${name}: the same input gives the same output`),
+    ...source.shared.map((name) => `${path} keeps ${name} between calls: each call has its own state`),
   ];
 }
 
@@ -197,6 +204,7 @@ test("the checks detect each kind of violation", () => {
       ["src/core/b.domain.ts", 'import "react";'],
       ["src/contract/b.ts", 'import "react";'],
       ["src/contract/b.ts", 'import type { A } from "../core/a.domain.ts";'],
+      ["src/core/b.ts", "let count = 0;"],
       ["src/core/b.ts", "Date.now();"],
       ["src/core/b.ts", "new Date();"],
       ["src/expression/b.ts", 'import { useState } from "react";'],
