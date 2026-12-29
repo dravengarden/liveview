@@ -60,7 +60,7 @@ function files(dir: string): string[] {
     if (entry.isDirectory()) return files(path);
     assert.ok(entry.isFile(), path);
     if (path.endsWith(".test.ts")) return [];
-    assert.ok(dir.startsWith("src") ? /\.(ts|css|woff2)$/.test(path) : /\.(md|blocks\.json|svg)$/.test(path), path);
+    assert.ok(dir.startsWith("src") ? /\.(ts|css|woff2)$/.test(path) : /\.(md|blocks\.json|svg|css)$/.test(path), path);
     return [path];
   });
 }

@@ -210,6 +210,7 @@ export async function sizes(): Promise<Readonly<Record<string, number>>> {
   return {
     "base.css": size(await readFile(path("styles/base.css"))),
     "theme.css": size(await readFile(path("styles/theme.css"))),
+    "variants.css": size(await readFile(path("styles/variants.css"))),
     "own code": size(await bundle("entry.ts", true)),
     contract: size(await bundle("contract/entry.ts")),
     languages: size(await bundle("languages/entry.ts")),

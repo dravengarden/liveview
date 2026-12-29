@@ -57,7 +57,7 @@ test("text is readable in every theme, light and dark", async () => {
   }
 });
 
-const FILES = ["base.css", "theme.css", "ink.css"];
+const FILES = ["base.css", "theme.css", "ink.css", "variants.css"];
 
 test("a theme sets tokens that exist, and nothing else", async () => {
   const [base, theme, ink] = await Promise.all([css("base.css"), css("theme.css"), css("ink.css")]);
@@ -118,7 +118,7 @@ function counted(selector: string): string {
 }
 
 test("every rule counts as one element at most, so any class of a host wins", async () => {
-  for (const name of ["base.css", "theme.css", "../parts/theme.css", "../components/callout/theme.css", "../components/tabs/theme.css", "../components/tabs/base.css", "../components/explore/theme.css", "../components/chart/theme.css", "../components/results/theme.css", "../components/steps/theme.css", "../components/walkthrough/theme.css",
+  for (const name of ["base.css", "theme.css", "variants.css", "../parts/theme.css", "../components/callout/theme.css", "../components/tabs/theme.css", "../components/tabs/base.css", "../components/explore/theme.css", "../components/chart/theme.css", "../components/results/theme.css", "../components/steps/theme.css", "../components/walkthrough/theme.css",
     "../components/listing/theme.css", "../components/figure/base.css", "../components/figure/theme.css"]) {
     const lists = [...(await css(name)).matchAll(/([^{};]+)\{/g)].map(([, list = ""]) => list.trim())
       .filter((list) => !list.startsWith("@"));
