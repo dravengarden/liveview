@@ -17,12 +17,9 @@ use sqlx::sqlite::{
 };
 use sqlx::{Arguments, AssertSqlSafe, ConnectOptions, FromRow, Row, TypeInfo, ValueRef};
 
-const SCHEMA: &str = include_str!("sql/schema.sql");
-const TRANSITION: &str = include_str!("sql/transition.sql");
-const QUERIES: &str = include_str!("sql/queries.sql");
+use super::migrate::migrate;
 
-/// `PRAGMA user_version` of a file with the current schema.
-const SCHEMA_VERSION: i64 = 1;
+const QUERIES: &str = include_str!("sql/queries.sql");
 
 /// The largest list that one JSON parameter carries; D1 refuses 2 MB.
 const LIST_BYTES: usize = 1_500_000;
@@ -212,24 +209,7 @@ impl Db {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(|error| error.to_string())?;
-        let version: i64 = sqlx::query_scalar("PRAGMA user_version")
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|error| error.to_string())?;
-        if version == SCHEMA_VERSION {
-            return Ok(());
-        }
-        if version != 0 {
-            return Err(format!(
-                "schema version {version}, and this program knows {SCHEMA_VERSION}"
-            ));
-        }
-        for script in [SCHEMA, TRANSITION, "PRAGMA user_version = 1"] {
-            sqlx::raw_sql(script)
-                .execute(&mut *tx)
-                .await
-                .map_err(|error| error.to_string())?;
-        }
+        migrate(&mut tx, self.dir()).await?;
         tx.commit().await.map_err(|error| error.to_string())
     }
 
@@ -497,13 +477,13 @@ mod tests {
         }
         let db = Db::open(&path).await.unwrap();
         assert!(db.check().await.unwrap().is_empty());
-        sqlx::raw_sql("PRAGMA user_version = 2")
+        sqlx::raw_sql("PRAGMA user_version = 3")
             .execute(db.pool())
             .await
             .unwrap();
         db.close().await.unwrap();
         let refused = Db::open(&path).await.err().unwrap();
-        assert!(refused.contains("schema version 2"), "{refused}");
+        assert!(refused.contains("schema version 3"), "{refused}");
     }
 
     #[tokio::test]

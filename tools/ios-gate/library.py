@@ -148,8 +148,10 @@ def generate(root):
             f'author = "Author {number % 11 + 1}"',
             "[langs.en]",
             'label = "English"',
-            "[renditions.text]",
         ]
+        if slug != LONG_BOOK and slug not in AUDIO_BOOKS:
+            manifest += ["[speech]", 'generation = "on_demand"']
+        manifest.append("[renditions.text]")
         if slug in AUDIO_BOOKS:
             manifest += [
                 "[renditions.audio]",

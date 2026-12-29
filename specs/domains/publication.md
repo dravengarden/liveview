@@ -10,8 +10,8 @@ description: Incremental corpus publication, deploy identity, reconciliation, an
 `liveview sync` MUST resolve the corpus into books, renditions, language
 editions and file leaves, compare the leaves with the chapter rows, and store
 the objects of what changed. It then changes all rows and the deploy root in one
-batch: structure, narration sidecars, sidebar trees, chapters, removals and
-queued audio. Readers see the previous library or the new one, never a mix, and
+batch: structure, sidebar trees, chapters with their narration scripts, book
+packs and removals. Readers see the previous library or the new one, never a mix, and
 a run that stops early has changed nothing they can see. Collection of orphaned
 assets follows. See `src/sync/run.rs` and `src/store/publish.rs`.
 
@@ -109,20 +109,22 @@ Durable Object, has to make both the deletions and the registrations.
 - Verified-by: `test:src/store/publish.rs::garbage_is_collected_after_its_grace_period`
 - Verified-by: `test:src/store/publish.rs::a_condemned_object_is_written_again_only_after_it_is_gone`
 - Verified-by: `test:src/store/publish.rs::a_suspended_publisher_has_no_successor`
-- Verified-by: `test:src/store/speech.rs::variants_keep_their_objects_and_go_with_their_source`
+- Verified-by: `test:src/store/jobs.rs::variants_keep_their_objects_and_go_with_their_script`
 - Verified-by: `test:src/sync/run.rs::an_interrupted_collection_does_not_block_the_next_sync`
 
 ### req-pb0008: Audio repair and publication completion
 
 Sync MUST reconcile audio work rather than block on synthesis. A missing
 audio/marks asset registration can trigger re-baking; repair mode additionally
-looks for the files and checks timing-mark counts against current speech units.
-Queued audio work is part of the published batch. Sync succeeds once the batch
-is applied; the running server notices it by itself. A cleanup that fails, before
-or after the batch, is a warning and is left to a later run.
+looks for the files and checks timing-mark counts against current speech units;
+a recording that does not fit plays until it is made again. The published batch
+ends the work for texts that are gone, and new work is queued right after it; what
+a sync cannot queue any more is found later (req-sp0008). Sync succeeds once the
+batch is applied; the running server notices it by itself. A cleanup that fails,
+before or after the batch, is a warning and is left to a later run.
 
 - Verified-by: `test:src/sync/run.rs::audio_that_cannot_be_served_is_made_again`
-- Verified-by: `test:src/sync/run.rs::a_deleted_chapter_takes_its_narration_task_along`
+- Verified-by: `test:src/sync/run.rs::a_deleted_chapter_takes_its_narration_job_along`
 - Verified-by: `test:src/sync/run.rs::a_failed_cleanup_does_not_fail_the_sync`
 
 ### req-pb0009: Portable catalog tags

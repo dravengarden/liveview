@@ -1,5 +1,6 @@
 import { Context, Data, type Effect, type Scope, type Stream } from "effect";
 import type { ReadableStore, Store } from "@/_store/store.domain.ts";
+import type { AudioRequest, BookAudio } from "@/audio/book-audio.domain.ts";
 import type { BookAudioPlan } from "@/audio/book-plan.domain.ts";
 import type { AudioReadAlong, AudioTime } from "@/audio/playback.domain.ts";
 import type { AudioCacheState } from "@/audio/preload.domain.ts";
@@ -61,6 +62,15 @@ export class SpeechPolicies extends Context.Service<SpeechPolicies, {
   ) => Effect.Effect<SpeechCatalog | null, SpeechRequestFailed>;
 }>()("liveview/SpeechPolicies") {}
 
+/** The audio that the server makes for each book. */
+export class BookNarration extends Context.Service<BookNarration, {
+  /** Null until something is known, and for a server without the switch. Current
+   *  while it is read. */
+  readonly audio: (slug: string) => ReadableStore<BookAudio | null>;
+  /** Shows at once; a device without a network delivers it later. */
+  readonly request: (slug: string, request: AudioRequest) => Effect.Effect<void>;
+}>()("liveview/BookNarration") {}
+
 /** Audio files on this device: what is cached, and the work that fills the
  *  cache. The scoped Effects run until their scope closes. */
 export class OfflineAudio extends Context.Service<OfflineAudio, {
@@ -81,6 +91,8 @@ export class OfflineAudio extends Context.Service<OfflineAudio, {
   ) => ReadableStore<string | null>;
   /** Try the files whose download failed again. */
   readonly retryFailed: Effect.Effect<void>;
+  /** Download the whole of this book on mobile data too. */
+  readonly allowMobileData: (book: string) => Effect.Effect<void>;
   readonly preload: (plan: BookAudioPlan) => Effect.Effect<never, never, Scope.Scope>;
   readonly syncLibrary: Effect.Effect<never, never, Scope.Scope>;
 }>()("liveview/OfflineAudio") {}
@@ -93,6 +105,7 @@ export class SleepDefault extends Context.Service<SleepDefault, {
 
 export type PlaybackServices =
   | Artwork
+  | BookNarration
   | OfflineAudio
   | Playback
   | SleepDefault

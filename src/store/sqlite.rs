@@ -1,9 +1,8 @@
 //! [`SqliteStore`]: the deployed content store. This module opens it and reads
 //! the catalog, chapters and assets, and keeps the reader's own state. The other
-//! parts are in [`super::publish`], [`super::tasks`], [`super::speech`] and
-//! [`super::preparation`].
+//! parts are in [`super::publish`], [`super::speech`], [`super::jobs`] and
+//! [`super::scripts`].
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -13,18 +12,21 @@ use serde_json::json;
 use super::blobs::put_blob;
 use super::bodies::{self, Body, Packed};
 use super::content::{BlobStore, ContentStore};
-use super::db::{Db, Statement, lists, statement};
+use super::db::{Db, Statement, statement};
 use super::files::{FileStore, create_private_dir};
+use super::jobs::ChapterOf;
 use super::model::{
-    AssetRecord, AudioBake, AudioTaskRollup, BookRecord, ChapterRecord, DagArtwork, DagChapter,
+    AssetRecord, AudioBake, AudioRollup, BookRecord, ChapterRecord, DagArtwork, DagChapter,
     EditionRecord, LegacyAudioAsset, ManifestChapter, ProgressEntry, RenditionRecord,
 };
+use super::scripts;
 use super::speech::{SpeechAsset, SpeechSource};
 use crate::library::{Change, Directory, Library, LibraryError};
 use crate::speech::{Recipe, SpeechConfig, SpeechPolicy};
 
 pub const DATABASE: &str = "liveview.db";
 pub const OBJECTS: &str = "objects";
+pub const SCRIPTS: &str = "scripts";
 
 /// How long a writer waits for the deletion of the object it wants to write.
 const CONDEMNED_WAIT: Duration = Duration::from_secs(10);
@@ -71,6 +73,7 @@ struct StoredChapter {
 pub struct SqliteStore {
     pub(super) db: Db,
     pub(super) files: FileStore,
+    pub(super) scripts: FileStore,
 }
 
 impl SqliteStore {
@@ -85,6 +88,7 @@ impl SqliteStore {
         Ok(Self {
             db: Db::open(&dir.join(database)).await?,
             files: FileStore::open(&dir.join(OBJECTS))?,
+            scripts: FileStore::open(&dir.join(SCRIPTS))?,
         })
     }
 
@@ -234,7 +238,7 @@ impl ContentStore for SqliteStore {
     }
 
     async fn queue_speech(&self, row: &ChapterRecord, recipe: &Recipe) -> Result<(), String> {
-        self.queue_speech_priority(row, recipe, 100).await
+        self.ask_for_speech(row, recipe).await
     }
 
     async fn library_get(&self) -> Result<Library, String> {
@@ -380,16 +384,31 @@ impl ContentStore for SqliteStore {
         }
     }
 
-    async fn load_narration(&self, keys: &[String]) -> Result<HashMap<String, String>, String> {
-        let mut texts = HashMap::new();
-        for list in lists(keys.iter().map(|key| json!(key))) {
-            let rows: Vec<(String, String)> = self
-                .db
-                .rows(statement("narration_texts").bind(list))
-                .await?;
-            texts.extend(rows);
+    async fn speech_script(&self, row: &ChapterRecord) -> Result<Vec<String>, String> {
+        match &row.speech_hash {
+            Some(hash) => scripts::unpack(&self.scripts.get(hash).await?),
+            None => Ok(Vec::new()),
         }
-        Ok(texts)
+    }
+
+    async fn book_pack(&self, book: &str) -> Result<Option<String>, String> {
+        let pack: Option<(Option<String>,)> =
+            self.db.row(statement("book_pack").bind(book)).await?;
+        Ok(pack.and_then(|(hash,)| hash))
+    }
+
+    async fn audio_on(&self, book: &str) -> Result<bool, String> {
+        self.is_audio_on(book).await
+    }
+
+    async fn set_audio(
+        &self,
+        book: &str,
+        on: bool,
+        first: Option<ChapterOf<'_>>,
+        ts: Option<i64>,
+    ) -> Result<(), String> {
+        self.switch_audio(book, on, first, write_time(ts)).await
     }
 
     async fn get_site_tree(&self, rendition: &str) -> Result<Option<String>, String> {
@@ -456,8 +475,8 @@ impl ContentStore for SqliteStore {
         Ok(self.db.execute(put).await? > 0)
     }
 
-    async fn audio_task_rollup(&self) -> Result<Vec<AudioTaskRollup>, String> {
-        self.db.rows(statement("audio_task_rollup")).await
+    async fn audio_rollup(&self) -> Result<Vec<AudioRollup>, String> {
+        self.db.rows(statement("audio_rollup")).await
     }
 
     async fn manifest_root(&self) -> Result<Option<String>, String> {
@@ -495,6 +514,13 @@ pub(crate) fn now_millis() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
         .unwrap_or(0)
+}
+
+/// A name that nobody else has, for a lease.
+pub(super) fn random_token() -> Result<String, String> {
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).map_err(|error| error.to_string())?;
+    Ok(blake3::hash(&random).to_hex().to_string())
 }
 
 #[cfg(test)]

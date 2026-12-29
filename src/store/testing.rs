@@ -4,9 +4,12 @@ use std::ops::Deref;
 
 use super::bodies::Body;
 use super::content::ContentStore;
+use super::migrate::script_of;
 use super::model::ChapterRecord;
 use super::publish::{BookRow, Changes, ChapterRow, Target};
+use super::scripts;
 use super::sqlite::SqliteStore;
+use crate::content::narration::NarrationStore;
 
 pub struct Fixture {
     store: SqliteStore,
@@ -36,6 +39,7 @@ pub fn chapter(book: &str, path: &str, content_hash: &str, text: &str) -> Chapte
         content_hash: content_hash.into(),
         render_version: 1,
         audio_voice: None,
+        speech_hash: None,
     }
 }
 
@@ -84,6 +88,8 @@ impl Fixture {
                 card_backdrop_hash: None,
                 default_rendition: "text".into(),
                 subtree_hash: slug.into(),
+                pack_hash: None,
+                audio_on: true,
             }],
             renditions: vec![(
                 slug.into(),
@@ -100,9 +106,16 @@ impl Fixture {
         .await;
     }
 
-    pub async fn chapter(&self, row: &ChapterRecord) {
+    /// Publish a chapter, and return it as it is stored.
+    pub async fn chapter(&self, row: &ChapterRecord) -> ChapterRecord {
         let body = Body::new(row.html.clone(), row.markdown.clone());
         let hash = self.put_body(&body).await.unwrap();
+        let source = row.markdown.as_deref().unwrap_or_default();
+        let script = script_of(&row.rendition, &row.lang, source, &NarrationStore::empty());
+        let speech_hash = match script {
+            Some(script) => Some(scripts::write(self.scripts(), script).await.unwrap()),
+            None => None,
+        };
         self.apply(Changes {
             chapters: vec![ChapterRow {
                 book_slug: row.book_slug.clone(),
@@ -115,35 +128,51 @@ impl Fixture {
                 body_hash: Some(hash),
                 html_bytes: row.html.as_ref().map(|html| html.len() as i64),
                 asset_hash: None,
+                speech_hash,
             }],
             ..Default::default()
         })
         .await;
+        let key = (&row.book_slug, &row.rendition, &row.lang, &row.rel_path);
+        let stored = self.get_chapter(key.0, key.1, key.2, key.3).await;
+        stored.unwrap().unwrap()
     }
 
-    /// Queue the default narration of a chapter.
-    pub async fn task(&self, book: &str, path: &str, content_hash: &str, voice: &str) {
-        let task = (
-            book.into(),
-            "text".into(),
-            "en".into(),
-            path.into(),
-            content_hash.into(),
-            format!("text:1:tts:{voice}"),
-            voice.into(),
-        );
-        self.apply(Changes {
-            audio_tasks: vec![task],
-            ..Default::default()
-        })
-        .await;
+    /// An English text chapter as it is stored.
+    pub async fn row(&self, book: &str, path: &str) -> ChapterRecord {
+        let row = self.get_chapter(book, "text", "en", path).await;
+        row.unwrap().unwrap()
+    }
+
+    /// Let every claimed job be claimed again.
+    pub async fn end_leases(&self) {
+        sqlx::raw_sql("UPDATE speech_jobs SET lease_until = 1")
+            .execute(self.db().pool())
+            .await
+            .unwrap();
+    }
+
+    pub async fn set_priority(&self, path: &str, priority: i64) {
+        sqlx::query("UPDATE speech_jobs SET priority = ?2 WHERE rel_path = ?1")
+            .bind(path)
+            .bind(priority)
+            .execute(self.db().pool())
+            .await
+            .unwrap();
+    }
+
+    /// Build the pack of every book, as an import does.
+    pub async fn pack_books(&self) {
+        self.pack_all().await.unwrap();
+        self.apply(Changes::default()).await;
     }
 
     /// Give a chapter finished audio, whatever its settings ask for.
     pub async fn bake(&self, book: &str, path: &str, voice: &str) {
         sqlx::query(
             "UPDATE chapters SET audio_hash = 'baked-audio', marks_hash = 'baked-marks',
-                 audio_voice = ?3 WHERE book_slug = ?1 AND rel_path = ?2",
+                 audio_voice = ?3, audio_speech_hash = speech_hash
+             WHERE book_slug = ?1 AND rel_path = ?2",
         )
         .bind(book)
         .bind(path)

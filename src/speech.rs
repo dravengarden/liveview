@@ -72,6 +72,12 @@ pub struct EffectiveSpeech {
 }
 
 impl SpeechOptions {
+    fn without_generation(&self) -> Self {
+        Self {
+            generation: None,
+            ..self.clone()
+        }
+    }
     /// Scheduling never changes the audio recipe or legacy encoding.
     pub fn has_audio_options(&self) -> bool {
         let mut audio = self.clone();
@@ -199,6 +205,27 @@ impl SpeechOptions {
     }
 }
 impl SpeechConfig {
+    /// `generation` came before the audio switch of a book. A declared one
+    /// decides the switch of a new book, and installed readers still send and
+    /// expect it, but no setting that is stored has it.
+    pub fn without_generation(&self) -> Self {
+        let plain = |overrides: &BTreeMap<String, SpeechOverride>| {
+            let kept = overrides.iter().filter_map(|(key, value)| match value {
+                SpeechOverride::Voice(_) => Some((key.clone(), value.clone())),
+                SpeechOverride::Options(options) => {
+                    let options = options.without_generation();
+                    (options != SpeechOptions::default())
+                        .then(|| (key.clone(), SpeechOverride::Options(options)))
+                }
+            });
+            kept.collect()
+        };
+        Self {
+            options: self.options.without_generation(),
+            languages: plain(&self.languages),
+            chapters: plain(&self.chapters),
+        }
+    }
     pub fn validate(&self) -> Result<(), String> {
         self.options.validate()?;
         if self.languages.len() > 128 || self.chapters.len() > 10000 {

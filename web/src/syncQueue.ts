@@ -1,6 +1,7 @@
 // Durable, keyed, last-write-wins OUTBOUND mutation queue for the cross-device
 // state the reader writes back to the server — player settings (rate, sleep,
-// resume pointer, per-book rendition/lang) and reading progress (scroll). Those
+// resume pointer, per-book rendition/lang), reading progress (scroll) and the audio
+// switch of a book. Those
 // writes were raw fire-and-forget `fetch`es: OFFLINE they simply vanished, and
 // nothing replayed them on reconnect, so an offline edit (or any edit made while
 // the network blipped) was silently lost.
@@ -35,7 +36,11 @@ import { createRetryLimits } from "./retry-limits.ts";
 import { serverGate } from "./server-gate.ts";
 import { onServerReachability, SIGN_IN_HEADER } from "./serverReachability.ts";
 import { sessionState } from "./session.ts";
+import { mutationDelivered } from "./signals.ts";
 import { needsSignIn } from "./session.domain.ts";
+
+/** A player setting, the position in a document, or the audio switch of a book. */
+type Namespace = "setting" | "progress" | "audio";
 
 interface Entry {
   value: string;
@@ -202,6 +207,13 @@ async function send(key: string, e: Entry): Promise<Response> {
       body: JSON.stringify({ path: id, scroll: Number(e.value), ts: e.ts }),
     });
   }
+  if (ns === "audio") {
+    return fetch(`/api/audio/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...JSON.parse(e.value) as object, ts: e.ts }),
+    });
+  }
   // default: a /api/settings key
   return fetch("/api/settings", {
     method: "PUT",
@@ -239,6 +251,7 @@ async function deliver(key: string, entry: Entry): Promise<boolean> {
     if (settles(entry, copies.get(key))) copies.delete(key);
   });
   void inDatabase((meta) => deleteRow(meta, key, entry));
+  mutationDelivered.emit(key);
   return true;
 }
 
@@ -280,7 +293,7 @@ export async function flushSyncQueue(): Promise<void> {
  *  time). Re-enqueuing the same key overwrites its slot — only the last value
  *  survives, which is the whole point. */
 export function enqueueMutation(
-  namespace: "setting" | "progress",
+  namespace: Namespace,
   id: string,
   value: string,
   ts: number = Date.now(),
@@ -342,7 +355,7 @@ function ensureStarted(): void {
 
 /** Whether a write for this key is still waiting for delivery. */
 export function hasPendingMutation(
-  namespace: "setting" | "progress",
+  namespace: Namespace,
   id: string,
 ): boolean {
   return pending.has(`${namespace}:${id}`);
@@ -355,7 +368,12 @@ export const startSyncQueue = ensureStarted;
 /** An undelivered preference is newer than a cached startup settings map. The
  * queue is restored by startSyncQueue before React mounts. */
 export function pendingSettingValue(key: string): string | null {
-  return pending.get(`setting:${key}`)?.value ?? null;
+  return pendingValue("setting", key);
+}
+
+/** The value that waits for delivery, if there is one. */
+export function pendingValue(namespace: Namespace, id: string): string | null {
+  return pending.get(`${namespace}:${id}`)?.value ?? null;
 }
 
 /** Test hook: close the app, and let every refused key be tried again. Nothing is

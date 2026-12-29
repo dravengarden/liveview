@@ -26,6 +26,9 @@ const NARRATED = 100;
 /** Books that the second publication changes: enough that a device adopts for
  *  a while and that most lists change. */
 const CHANGED_BOOKS = 160;
+/** Of these, the ones with new words in every chapter: a device fetches such a
+ *  book in one answer. */
+export const REWRITTEN_BOOKS = 40;
 
 const WORDS = (
   "amber basin cedar delta ember fjord grove harbor inlet jetty knoll ledge meadow " +
@@ -101,8 +104,8 @@ function bookFiles(book: number, edition: number): PublishedBody[] {
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><!-- ${slug} ${name} ${words(book, size)} --></svg>`;
   return [
     ...Array.from({ length: CHAPTERS }, (_, chapter) =>
-      // One chapter in four has new words.
-      chapterFiles(book, chapter, chapter % 4 === 0 ? edition : 1)).flat(),
+      // In the other books one chapter in four has new words.
+      chapterFiles(book, chapter, book <= REWRITTEN_BOOKS || chapter % 4 === 0 ? edition : 1)).flat(),
     ...Array.from({ length: IMAGES }, (_, image) => {
       const name = `${String(image).padStart(2, "0")}.svg`;
       return blob(`${slug}/text/en/img/${name}#asset`, "asset", svg(name, 2_500));
@@ -152,4 +155,15 @@ export function library(edition: 1 | 2): Library {
     root: `root-${edition}`,
     files: [...editions.flatMap((of, at) => bookFiles(at + 1, of)), ...listFiles(editions)],
   };
+}
+
+/** What `/api/pack` (every list) or `/api/pack/<slug>` sends, unpacked. */
+export function packLines({ files }: Library, address: string): string | undefined {
+  const slug = address.slice("/api/pack/".length);
+  const held = files.filter(({ kind, path }) =>
+    slug === ""
+      ? kind === "list"
+      : /^(text|spoken|units|marks)$/.test(kind) && path.startsWith(`${slug}/`));
+  if (held.length === 0) return undefined;
+  return held.map(({ hash, kind, body = "" }) => `${JSON.stringify({ hash, kind, digest: digest(body), body })}\n`).join("");
 }

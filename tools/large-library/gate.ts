@@ -9,7 +9,7 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { BOOKS, CHAPTERS, chapterName, slugOf, titleOf } from "./library.ts";
+import { BOOKS, CHAPTERS, chapterName, REWRITTEN_BOOKS, slugOf, titleOf } from "./library.ts";
 import { type LibraryServer, startLibraryServer } from "./server.ts";
 
 /** What an update may add to the time that nine chapters in ten take. */
@@ -130,7 +130,7 @@ const appliedRoot = (page: PageLike): Promise<string> =>
   }, undefined);
 
 /** Whether every chapter, its transcript and units are stored in one version. */
-const whole = (page: PageLike): Promise<readonly string[]> =>
+const whole = (page: PageLike): Promise<string[]> =>
   page.evaluate(async () => {
     const answered = <T>(request: IDBRequest<T>): Promise<T> =>
       new Promise((done, failed) => {
@@ -168,6 +168,8 @@ interface Story {
   readonly updateMs: number;
   readonly longestFrameMs: number;
   readonly wrong: readonly string[];
+  /** How many packs the app asked for. */
+  readonly packs: number;
 }
 
 /** Start the app on the stored library; `update` publishes a new edition first,
@@ -222,7 +224,11 @@ async function story(
     }
     const frames = await page.evaluate(() =>
       (globalThis as unknown as { __gate: { frames: number[] } }).__gate.frames, undefined);
-    return { name, opens, updateMs, longestFrameMs: Math.max(0, ...frames), wrong: await whole(page) };
+    const packs = server.requests.filter((address) => address.startsWith("/api/pack")).length;
+    const wrong = await whole(page);
+    // The lists, and each of the rewritten books.
+    if (update && !cut && packs !== 1 + REWRITTEN_BOOKS) wrong.push(`the app asked for ${packs} packs`);
+    return { name, opens, updateMs, longestFrameMs: Math.max(0, ...frames), wrong, packs };
   } finally {
     await context.close();
     rmSync(run, { recursive: true, force: true });
@@ -240,7 +246,7 @@ try {
     await story("update, network lost", server, profile, { update: true, cut: true }),
   ];
   const usual = (stories[0]?.opens ?? []).map(({ ms }) => ms);
-  for (const { name, opens, updateMs, longestFrameMs, wrong } of stories) {
+  for (const { name, opens, updateMs, longestFrameMs, wrong, packs } of stories) {
     const times = opens.map(({ ms }) => ms);
     const slowest = Math.max(...times);
     const extra = percentile(times, 0.9) - percentile(usual, 0.9);
@@ -254,7 +260,7 @@ try {
     failed ||= problems.length > 0;
     console.log(
       `${problems.length > 0 ? "FAIL" : "ok  "} ${name}: ${opens.length} chapters, median ` +
-        `${percentile(times, 0.5)} ms, nine in ten ${percentile(times, 0.9)} ms, slowest ${slowest} ms; update ${updateMs} ms; longest frame ${longestFrameMs} ms`,
+        `${percentile(times, 0.5)} ms, nine in ten ${percentile(times, 0.9)} ms, slowest ${slowest} ms; update ${updateMs} ms; longest frame ${longestFrameMs} ms; ${packs} packs`,
     );
     for (const problem of problems) console.log(`       ${problem}`);
   }

@@ -49,12 +49,16 @@ import {
 } from "./content.stories.tsx";
 import {
   AllOpen as ContentsAllOpen,
+  AudioFailed as ContentsAudioFailed,
   Empty as ContentsEmpty,
   Huge as ContentsHuge,
   LongLabels as ContentsLongLabels,
+  MakingAudio as ContentsMakingAudio,
   Offline as ContentsOffline,
   Playing as ContentsPlaying,
+  RequestedAudio as ContentsRequestedAudio,
   Short as ContentsShort,
+  WithoutAudio as ContentsWithoutAudio,
 } from "./contents.stories.tsx";
 import {
   AudiobookMissing as NoticeAudiobookMissing,
@@ -151,6 +155,11 @@ export default canvas({
       frame("Contents", ContentsShort, { device: "iphone18Pro" }),
       frame("Contents, dark", ContentsShort, { device: "iphone18Pro", theme: "dark" }),
       frame("Playing", ContentsPlaying, { device: "iphone18Pro" }),
+      frame("No audio yet", ContentsWithoutAudio, { device: "iphone18Pro" }),
+      frame("Audio requested offline", ContentsRequestedAudio, { device: "iphone18Pro" }),
+      frame("Making audio", ContentsMakingAudio, { device: "iphone18Pro" }),
+      frame("Making audio, 中文", ContentsMakingAudio, { device: "iphone18Pro", fixture: "chinese" }),
+      frame("Audio could not be made", ContentsAudioFailed, { device: "iphone18Pro" }),
       frame("Offline chapters", ContentsOffline, { device: "iphone18Pro" }),
       frame("All folders open", ContentsAllOpen, { device: "iphone18Pro" }),
       frame("Contents, empty", ContentsEmpty, { device: "iphone18Pro" }),

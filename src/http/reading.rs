@@ -8,6 +8,12 @@ pub(crate) struct TreeQuery {
 
 /// The sidebar forest for a rendition — the JSON `liveview sync` precomputed
 /// and stored in `site_tree`, returned verbatim. Empty `[]` when absent.
+/// The published chapter tree of every book in one rendition, as stored.
+pub(crate) async fn tree_text(state: &AppState, rendition: &str) -> Result<String, String> {
+    let tree = state.store.get_site_tree(rendition).await?;
+    Ok(tree.unwrap_or_else(|| "[]".to_owned()))
+}
+
 pub(crate) async fn api_tree(
     State(state): State<SharedState>,
     Query(q): Query<TreeQuery>,
@@ -19,12 +25,8 @@ pub(crate) async fn api_tree(
         .unwrap_or(RenditionKind::Text);
     // A store error is a 503, not an empty `[]`: an empty spine is a valid,
     // cacheable answer that the offline replica would keep until the next root.
-    match state.store.get_site_tree(kind.as_str()).await {
-        Ok(json) => (
-            [(header::CONTENT_TYPE, "application/json")],
-            json.unwrap_or_else(|| "[]".to_string()),
-        )
-            .into_response(),
+    match tree_text(&state, kind.as_str()).await {
+        Ok(json) => ([(header::CONTENT_TYPE, "application/json")], json).into_response(),
         Err(error) => store_unavailable("get_site_tree", error),
     }
 }

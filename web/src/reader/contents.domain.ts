@@ -100,13 +100,20 @@ export function contentsNodes(tree: readonly TreeNode[], scope: ContentsScope): 
 export function bookAudioCache(
   audio: ContentsScope["audio"],
   cache: ReadonlyMap<string, AudioCacheState>,
-): { readonly done: number; readonly total: number; readonly failed: boolean } {
+): {
+  readonly done: number;
+  readonly total: number;
+  readonly failed: boolean;
+  /** The rest of the book waits for the reader's word to use mobile data. */
+  readonly waiting: boolean;
+} {
   const states = [...audio.values()]
     .map((info) => info.voice.audio_hash && cache.get(info.voice.audio_hash));
   return {
     done: states.filter((state) => state === "cached").length,
     total: audio.size,
     failed: states.includes("failed"),
+    waiting: states.includes("waiting-consent"),
   };
 }
 

@@ -9,8 +9,8 @@ use serde_json::json;
 
 use super::db::{Statement, lists, statement};
 use super::files::try_lock;
-use super::model::{AudioTask, ChapterState};
-use super::sqlite::{ServerState, SqliteStore, now_millis};
+use super::model::ChapterState;
+use super::sqlite::{ServerState, SqliteStore, now_millis, random_token};
 
 /// A lease ends by itself this long after its last renewal, so a publisher that
 /// was killed does not lock out the next one.
@@ -36,6 +36,10 @@ pub struct BookRow {
     pub card_backdrop_hash: Option<String>,
     pub default_rendition: String,
     pub subtree_hash: String,
+    /// The pack of its texts, or `None` to keep the one it has.
+    pub pack_hash: Option<String>,
+    /// For a book that is new. The switch of any other stays as it is.
+    pub audio_on: bool,
 }
 
 /// A chapter without its audio, which the store keeps or drops itself. The
@@ -62,6 +66,8 @@ pub struct ChapterRow {
     pub html_bytes: Option<i64>,
     #[serde(rename = "a")]
     pub asset_hash: Option<String>,
+    #[serde(rename = "s")]
+    pub speech_hash: Option<String>,
 }
 
 /// Everything that one publish changes.
@@ -76,19 +82,17 @@ pub struct Changes {
     pub drop_renditions: Vec<(String, String)>,
     pub drop_editions: Vec<(String, String, String)>,
     pub drop_chapters: Vec<ChapterKey>,
-    /// (key, kind, language, text)
-    pub narration: Vec<(String, String, String, String)>,
+    /// (book, rendition, language, path, script), for a chapter whose text is
+    /// the same.
+    pub scripts: Vec<(String, String, String, String, Option<String>)>,
     /// (book, rendition or "", JSON)
     pub policies: Vec<(String, String, String)>,
     /// (book, rendition, language, path, profile)
     pub drop_variants: Vec<(String, String, String, String, String)>,
     /// (book, rendition, language, path, audio hash)
     pub clear_audio: Vec<(String, String, String, String, String)>,
-    /// (book, rendition, language, path, voice)
-    pub audio_voices: Vec<(String, String, String, String, String)>,
-    /// (book, rendition, language, path, content hash, leaf kind, voice)
-    pub audio_tasks: Vec<(String, String, String, String, String, String, String)>,
-    pub requeue_audio: Vec<ChapterKey>,
+    /// As `clear_audio`, for audio that plays until it is made again.
+    pub remake_audio: Vec<(String, String, String, String, String)>,
 }
 
 /// The state that a publish leads to.
@@ -128,6 +132,7 @@ impl Changes {
                 &book.cover_hash,
                 &book.backdrop_hash,
                 &book.card_backdrop_hash,
+                &book.pack_hash,
             ]
         });
         let chapters = self
@@ -146,8 +151,11 @@ impl Changes {
         let mut changed: Vec<&str> = self
             .chapters
             .iter()
-            .map(|chapter| chapter.book_slug.as_str())
+            .map(|chapter| &chapter.book_slug)
+            .chain(self.scripts.iter().map(|(book, ..)| book))
+            .map(String::as_str)
             .collect();
+        changed.sort_unstable();
         changed.dedup();
         let mut all = Vec::new();
         let mut send = |name, lists: Vec<String>| {
@@ -166,18 +174,12 @@ impl Changes {
         send("publish_renditions", each(&self.renditions));
         send("publish_editions", each(&self.editions));
         send("publish_chapters", each(&self.chapters));
-        send("publish_drop_stale_variants", each(&changed));
-        send("publish_narration", each(&self.narration));
+        send("publish_scripts", each(&self.scripts));
+        send("publish_drop_stale_jobs", each(&changed));
         send("publish_policies", each(&self.policies));
         send("publish_drop_variants", each(&self.drop_variants));
         send("publish_clear_audio", each(&self.clear_audio));
-        send("publish_audio_voices", each(&self.audio_voices));
-        for list in each(&self.audio_tasks) {
-            all.push(statement("publish_audio_tasks").bind(list).bind(now));
-        }
-        for list in each(&self.requeue_audio) {
-            all.push(statement("publish_requeue_audio").bind(list));
-        }
+        send("publish_remake_audio", each(&self.remake_audio));
         all.push(statement("publish_drop_policies"));
         all
     }
@@ -201,9 +203,7 @@ impl SqliteStore {
         started: Instant,
         lock: Option<std::fs::File>,
     ) -> Result<Lease, String> {
-        let mut random = [0u8; 16];
-        getrandom::fill(&mut random).map_err(|error| error.to_string())?;
-        let token = blake3::hash(&random).to_hex().to_string();
+        let token = random_token()?;
         while !self.try_lease(&token).await? {
             wait(started).await?;
         }
@@ -326,10 +326,6 @@ impl SqliteStore {
     pub async fn edition_keys(&self) -> Result<Vec<(String, String, String)>, String> {
         self.db.rows(statement("publish_edition_keys")).await
     }
-
-    pub async fn all_audio_tasks(&self) -> Result<Vec<AudioTask>, String> {
-        self.db.rows(statement("audio_tasks")).await
-    }
 }
 
 async fn wait(started: Instant) -> Result<(), String> {
@@ -373,6 +369,8 @@ mod tests {
             card_backdrop_hash: None,
             default_rendition: "text".into(),
             subtree_hash: slug.into(),
+            pack_hash: None,
+            audio_on: true,
         }
     }
 
@@ -613,7 +611,13 @@ mod tests {
             (row.audio_hash, row.marks_hash, row.audio_voice)
         };
         assert!(audio().await.0.is_some());
+        // So does an edit after which the chapter says the same.
+        row.content_hash = "one, but bold".into();
+        row.markdown = Some("**one**".into());
+        store.chapter(&row).await;
+        assert!(audio().await.0.is_some());
         row.content_hash = "two".into();
+        row.markdown = Some("two".into());
         store.chapter(&row).await;
         assert_eq!(audio().await, (None, None, None));
     }
@@ -625,11 +629,10 @@ mod tests {
             store.book(slug).await;
             for path in ["01.md", "02.md"] {
                 store.chapter(&chapter(slug, path, "h", "words")).await;
-                store.task(slug, path, "h", "voice").await;
             }
-            let policy = r#"{"generation":"on_demand"}"#;
-            store.configure(slug, policy).await;
+            store.configure(slug, r#"{"bitrate_kbps":128}"#).await;
         }
+        assert_eq!(store.queue_missing(None).await.unwrap(), 4);
         store
             .apply(Changes {
                 drop_chapters: vec![("tide".into(), "text".into(), "en".into(), "01.md".into())],
@@ -637,12 +640,9 @@ mod tests {
                 ..Default::default()
             })
             .await;
-        let tasks = store.all_audio_tasks().await.unwrap();
-        assert_eq!(tasks.len(), 1);
-        assert_eq!(
-            (tasks[0].book_slug.as_str(), tasks[0].rel_path.as_str()),
-            ("tide", "02.md")
-        );
+        let job = store.claim_job(false).await.unwrap().unwrap();
+        assert_eq!((&*job.book_slug, &*job.rel_path), ("tide", "02.md"));
+        assert!(store.claim_job(false).await.unwrap().is_none());
         assert_eq!(store.chapter_states().await.unwrap().len(), 1);
         let config = |slug| store.speech_config(slug, "text");
         assert_ne!(config("tide").await.unwrap(), Default::default());

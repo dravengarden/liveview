@@ -47,7 +47,7 @@ import {
   noteStaleRead,
   serverReachability,
 } from "../serverReachability.ts";
-import { joinRemoteUrl } from "./worker.ts";
+import { joinRemoteUrl } from "./worker-messages.ts";
 
 export interface ReplicaContentFetchOpts {
   cacheFirst?: boolean;

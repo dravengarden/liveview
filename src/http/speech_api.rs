@@ -64,12 +64,13 @@ pub(crate) async fn speech_book(state: &AppState, slug: &str) -> Result<serde_js
         .collect();
     let mut chapters = Vec::new();
     let mut policies = serde_json::Map::new();
+    let audio_on = state.store.audio_on(slug).await?;
     for rendition in ["text", "audio"] {
         let config = state.store.speech_policy(slug, rendition).await?;
-        policies.insert(
-            rendition.into(),
-            serde_json::to_value(&config).map_err(|e| e.to_string())?,
-        );
+        let mut layers = serde_json::to_value(&config).map_err(|e| e.to_string())?;
+        // Installed readers know the switch as this setting of the book.
+        layers["book"]["generation"] = if audio_on { "all" } else { "on_demand" }.into();
+        policies.insert(rendition.into(), layers);
         let legacy = legacy_voice(state, slug, rendition).await;
         for source in sources.iter().filter(|s| s.rendition == rendition) {
             let effective = config.effective(&source.lang, &source.rel_path);
@@ -95,8 +96,8 @@ pub(crate) async fn speech_book(state: &AppState, slug: &str) -> Result<serde_js
                     ("ready",source.audio_hash.as_ref(),source.marks_hash.as_ref(),source.audio_size)
                 } else if let Some(asset) = asset {
                     (asset.status.as_str(),asset.audio_hash.as_ref(),asset.marks_hash.as_ref(),asset.audio_size)
-                } else if source.task_voice.as_deref().and_then(|v|speech::Recipe::decode(v).ok()) == speech::Recipe::decode(recipe).ok() && source.task_status.as_deref().is_some_and(|s|matches!(s,"queued"|"running"|"failed")) {
-                    (source.task_status.as_deref().unwrap_or("available"),None,None,None)
+                } else if voice == &default && let Some(status) = &source.job_status {
+                    (status.as_str(),None,None,None)
                 } else { ("available",None,None,None) };
                 serde_json::json!({"id":voice,"label":label,"status":status,"audio_hash":audio,"marks_hash":marks,"bytes":bytes})
             }).collect();
@@ -105,16 +106,23 @@ pub(crate) async fn speech_book(state: &AppState, slug: &str) -> Result<serde_js
             } else {
                 options.bitrate_kbps.unwrap_or(96)
             };
-            chapters.push(serde_json::json!({"id":format!("{rendition}/{}/{}",source.lang,source.rel_path),"default_voice":default,"voices":choices,"effective":{"default_voice":default,"bitrate_kbps":bitrate,"speed_percent":options.speed_percent.unwrap_or(100),"sources":effective.sources},"encoding":{"container":"caf","codec":"mp3","sample_rate_hz":24000,"channels":1,"bitrate_kbps":bitrate,"speed_percent":options.speed_percent.unwrap_or(100)}}));
+            let mut chapter = serde_json::json!({"id":format!("{rendition}/{}/{}",source.lang,source.rel_path),"default_voice":default,"voices":choices,"effective":{"default_voice":default,"bitrate_kbps":bitrate,"speed_percent":options.speed_percent.unwrap_or(100),"sources":effective.sources},"encoding":{"container":"caf","codec":"mp3","sample_rate_hz":24000,"channels":1,"bitrate_kbps":bitrate,"speed_percent":options.speed_percent.unwrap_or(100)}});
+            if source.silent {
+                chapter["silent"] = true.into();
+            }
+            chapters.push(chapter);
         }
     }
     let mut installed = Vec::new();
     if std::env::var_os("LIVEVIEW_KOKORO_TTS_CMD").is_some() {
         installed.extend(["kokoro:af_heart", "kokoro:af_bella"]);
     }
-    Ok(
-        serde_json::json!({"chapters":chapters,"policies":policies,"installed_voices":installed,"bitrates_kbps":[32,48,64,96,128,160]}),
-    )
+    let mut book = serde_json::json!({"audio_on":audio_on,"chapters":chapters,"policies":policies,"installed_voices":installed,"bitrates_kbps":[32,48,64,96,128,160]});
+    if state.tts_cmd.is_none() {
+        // A reader then offers no audio that nobody would make.
+        book["speech_engine"] = false.into();
+    }
+    Ok(book)
 }
 
 #[derive(serde::Deserialize)]
@@ -189,6 +197,16 @@ pub(crate) async fn api_set_speech(
     if !exists {
         return StatusCode::NOT_FOUND.into_response();
     }
+    // An installed reader switches the audio of a book with this setting.
+    if request.rendition.is_none()
+        && let Some(generation) = request.speech.options.generation
+        && let Err(error) = state
+            .store
+            .set_audio(&slug, generation == speech::Generation::All, None, None)
+            .await
+    {
+        return store_unavailable("audio switch", error);
+    }
     match state
         .store
         .set_speech_scope(
@@ -213,6 +231,51 @@ pub(crate) async fn api_set_speech(
         }
         Err(error) => store_unavailable("speech policy", error),
     }
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct AudioSwitch {
+    on: bool,
+    /// The chapter to begin with, as `<rendition>/<language>/<path>`.
+    #[serde(default)]
+    first: Option<String>,
+    /// When the reader chose, for a request that waited on the device.
+    #[serde(default)]
+    ts: Option<i64>,
+}
+
+/// `PUT /api/audio/<slug>`: whether the server makes audio for this book. On
+/// queues what is missing and what failed; off ends the work and keeps every
+/// recording. Like the other writes of a reader it answers 204 whether it was
+/// stored or lost to a newer choice.
+pub(crate) async fn api_set_audio(
+    State(state): State<SharedState>,
+    axum::extract::Path(slug): axum::extract::Path<String>,
+    Json(request): Json<AudioSwitch>,
+) -> Response {
+    if state.catalog.read().await.book(&slug).is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let mut parts = request.first.as_deref().unwrap_or_default().splitn(3, '/');
+    let first = match (parts.next(), parts.next(), parts.next()) {
+        (Some(rendition), Some(lang), Some(path)) => Some((rendition, lang, path)),
+        _ => None,
+    };
+    if let Err(error) = state
+        .store
+        .set_audio(&slug, request.on, first, request.ts)
+        .await
+    {
+        return store_unavailable("audio switch", error);
+    }
+    let changed = WsMessage::ChapterReady {
+        book: slug,
+        rendition: None,
+        lang: None,
+        path: None,
+    };
+    let _ = state.tx.send(changed.to_frame());
+    StatusCode::NO_CONTENT.into_response()
 }
 
 #[derive(serde::Deserialize)]

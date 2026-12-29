@@ -12,6 +12,7 @@ import { readDrawing } from "./drawing.ts";
 import type { Align, Block, ContainerTag, Inline, InlineTag, ListItem, TableCell, TableRow } from "./model.domain.ts";
 import type { Place, Report } from "./problem.domain.ts";
 import { settleText } from "./settle-text.domain.ts";
+import { lastUpTo } from "./sorted.domain.ts";
 import type { Units } from "./units.ts";
 
 type Element = DefaultTreeAdapterTypes.Element;
@@ -167,7 +168,7 @@ export function createHtmlReader(units: Units, report: Report): HtmlReader {
     const phrasing = (nodes: readonly Node[]): readonly Inline[] => nodes.flatMap(unit);
 
     const unit = (node: Node): readonly Inline[] => {
-      if ("value" in node) return [{ kind: "text", text: node.value.replace(/[ \t\f]*\n\s*/g, "\n") }];
+      if ("value" in node) return [{ kind: "text", text: node.value.replace(/(?<![ \t\f])[ \t\f]*\n\s*/g, "\n") }];
       if (!("tagName" in node)) return [];
       const piece = standing(node);
       if (piece) return piece.kind === "content" ? piece.read() : [];
@@ -447,8 +448,8 @@ const span = (value: string | undefined): number => {
   return count >= 1 && count <= 100 ? count : 1;
 };
 
-/** Every comment and tag. A quoted value may hold `>`. */
-const TAGS = /<!--.*?-->|<(\/?)([a-z][^\s/>]*)(?:"[^"]*"|'[^']*'|[^>"'])*>/gis;
+/** Every comment and tag. A quoted value may hold `>`. One without an end takes the rest. */
+const TAGS = /<!--.*?(?:-->|$)|<(\/?)([a-z][^\s/>]*)(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^>"'])*(?:>|$)/gis;
 
 /** The offset after the tag that starts at `start`. */
 function tagEnd(source: string, start: number): number {
@@ -469,23 +470,28 @@ interface Parsed {
 /** Null if the parser loses a piece, or the nesting is too deep to follow. */
 function parse(pieces: readonly Piece[]): Parsed | null {
   const written = pieces.map((piece) => piece.kind === "html" ? piece.html : "").join("").toLowerCase();
-  let mark = "piece-";
-  while (written.includes(mark)) mark += "x-";
+  // No element of the author has this name.
+  const taken = new Set(Array.from(written.matchAll(/piece-(\d+)-/g), ([, number]) => Number(number)));
+  let free = 0;
+  while (taken.has(free)) free += 1;
+  const mark = `piece-${free}-`;
 
-  const starts: { readonly from: number; readonly piece: Extract<Piece, { readonly kind: "html" }> }[] = [];
+  const starts: number[] = [];
+  const htmlPieces: Extract<Piece, { readonly kind: "html" }>[] = [];
   const between = pieces.some(({ kind }) => kind === "blocks") ? "\n" : "";
   let source = "";
   for (const [index, piece] of pieces.entries()) {
     if (piece.kind === "html") {
-      starts.push({ from: source.length, piece });
+      starts.push(source.length);
+      htmlPieces.push(piece);
       source += piece.html;
     } else source += `<${mark}${index}></${mark}${index}>`;
     // Blocks were on lines of their own.
     source += between;
   }
   const placeOf = (offset: number): Place => {
-    const found = starts.findLast(({ from }) => from <= offset) ?? starts[0];
-    return found ? found.piece.placeOf(offset - found.from) : { line: 1, column: 1 };
+    const index = Math.max(0, lastUpTo(starts, offset));
+    return htmlPieces[index]?.placeOf(offset - (starts[index] ?? 0)) ?? { line: 1, column: 1 };
   };
   const standing = ({ tagName }: Element): Piece | undefined =>
     tagName.startsWith(mark) ? pieces[Number(tagName.slice(mark.length))] : undefined;
@@ -514,7 +520,7 @@ function parse(pieces: readonly Piece[]): Parsed | null {
       if (at.endTag) ends.add(at.endTag.startOffset);
       if (isClosed) closed.push([at.startOffset, at.endOffset]);
       const mustEnd = !inside && !WITHOUT_END.has(tagName) && (isKnown(tagName) || isClosed) && tagName !== "embed";
-      const selfClosed = tagName === "svg" && source.slice(0, tagEnd(source, at.startOffset)).endsWith("/>");
+      const selfClosed = tagName === "svg" && source.startsWith("/>", tagEnd(source, at.startOffset) - 2);
       if (mustEnd && !selfClosed) {
         // Browsers repeat an element that ends too late; the copies share its place.
         const hasEnd = Boolean(at.endTag) || ended.get(at.startOffset)?.hasEnd === true;
@@ -525,11 +531,18 @@ function parse(pieces: readonly Piece[]): Parsed | null {
   }
   if (seen.size !== pieces.filter(({ kind }) => kind !== "html").length) return null;
 
+  closed.sort(([a], [b]) => a - b);
+  let next = 0;
+  let closedUntil = 0;
   const strayEnds = [...source.matchAll(TAGS)].flatMap((match) => {
     const { index: offset, 1: slash, 2: name = "" } = match;
+    for (let part = closed[next]; part && part[0] <= offset; part = closed[next]) {
+      closedUntil = Math.max(closedUntil, part[1]);
+      next += 1;
+    }
     // Browsers read these two as a whole element.
     const isWhole = /^(?:p|br)$/i.test(name);
-    const isLost = slash === "/" && !isWhole && !ends.has(offset) && !closed.some(([from, to]) => from <= offset && offset < to);
+    const isLost = slash === "/" && !isWhole && !ends.has(offset) && offset >= closedUntil;
     return isLost ? [{ name, offset, end: true }] : [];
   });
   const unended = [...ended].flatMap(([offset, { name, hasEnd }]) => hasEnd ? [] : [{ name, offset, end: false }]);

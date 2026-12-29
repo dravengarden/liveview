@@ -18,6 +18,10 @@ const DIGIT = /^\p{N}$/u;
  */
 export function settleText(content: readonly Inline[]): readonly Inline[] {
   const shown = settle(flatten(content));
+  // Most text has nothing to settle and stays the same object.
+  if (shown.size === 0) return content;
+  const changes = shown.entries();
+  let change = changes.next().value;
   let at = 0;
   const rebuild = (inlines: readonly Inline[]): readonly Inline[] =>
     inlines.map((inline): Inline => {
@@ -25,7 +29,14 @@ export function settleText(content: readonly Inline[]): readonly Inline[] {
         case "text": {
           const from = at;
           at += inline.text.length;
-          return { kind: "text", text: shown.slice(from, at).join("") };
+          let text = "";
+          let done = from;
+          while (change !== undefined && change[0] < at) {
+            text += inline.text.slice(done - from, change[0] - from) + change[1];
+            done = change[0] + 1;
+            change = changes.next().value;
+          }
+          return done === from ? inline : { kind: "text", text: text + inline.text.slice(done - from) };
         }
         case "code":
         case "image":
@@ -70,19 +81,19 @@ function flatten(content: readonly Inline[]): string {
   }).join("");
 }
 
-/** What to show for each UTF-16 unit of `flat`. */
-function settle(flat: string): readonly string[] {
-  const shown = flat.split("");
+const CANDIDATE = /[\n"']/g;
+
+/** What to show instead of a UTF-16 unit of `flat`, by its index, in order. */
+function settle(flat: string): ReadonlyMap<number, string> {
+  const shown = new Map<number, string>();
   let double = false;
   let single = false;
-  for (let i = 0; i < flat.length; i++) {
-    const unit = flat[i];
-    if (unit !== "\n" && unit !== '"' && unit !== "'") continue;
+  for (const { index: i, 0: unit } of flat.matchAll(CANDIDATE)) {
     // A quote before this one is already curly, and so tells which way it faces.
-    const before = characterBefore(shown, i);
+    const before = shown.get(i - 1) ?? characterBefore(flat, i);
     const after = characterAt(flat, i + 1);
     if (unit === "\n") {
-      shown[i] = isCjk(before) && isCjk(after) ? "" : " ";
+      shown.set(i, isCjk(before) && isCjk(after) ? "" : " ");
       continue;
     }
     const opens = before === "" || OPENS.test(before);
@@ -91,16 +102,16 @@ function settle(flat: string): readonly string[] {
       // Inches, as in 6" of rain, unless a quotation is open.
       if (!double && closes && DIGIT.test(before)) continue;
       double = opens === closes ? !double : opens;
-      shown[i] = double ? "“" : "”";
+      shown.set(i, double ? "“" : "”");
       continue;
     }
     const inWord = WORD.test(before) && WORD.test(after) && !isCjk(before) && !isCjk(after);
     if (inWord || (opens && !closes && !quotationFollows(flat.slice(i + 1)))) {
-      shown[i] = "’";
+      shown.set(i, "’");
       continue;
     }
     single = opens === closes ? !single : opens;
-    shown[i] = single ? "‘" : "’";
+    shown.set(i, single ? "‘" : "’");
   }
   return shown;
 }
@@ -117,7 +128,7 @@ function characterAt(text: string, index: number): string {
 }
 
 /** The character that ends before `index`, which may take two units. */
-function characterBefore(units: readonly string[], index: number): string {
-  const last = units[index - 1] ?? "";
-  return /^[\uDC00-\uDFFF]$/.test(last) ? `${units[index - 2] ?? ""}${last}` : last;
+function characterBefore(text: string, index: number): string {
+  const last = text[index - 1] ?? "";
+  return /^[\uDC00-\uDFFF]$/.test(last) ? `${text[index - 2] ?? ""}${last}` : last;
 }

@@ -147,21 +147,21 @@ fn virtual_audio_path_maps_back_to_text_chapter() {
 
 #[test]
 fn derived_text_hashes_move_with_renderer_and_overlay() {
-    let v1 = derived_text_hashes("abc", 1, None);
+    let v1 = content::answers::names("abc", 1, None);
     assert_eq!(
         (v1.text.as_str(), v1.spoken.as_str(), v1.units.as_str()),
         ("abc", "abc:spoken", "abc:units")
     );
-    let v2 = derived_text_hashes("abc", 2, None);
+    let v2 = content::answers::names("abc", 2, None);
     assert_eq!(v2.text, "abc:r2");
     assert_eq!(v2.units, "abc:r2:units");
     assert_eq!(
-        derived_text_hashes("abc", 2, Some("ov")).spoken,
+        content::answers::names("abc", 2, Some("ov")).spoken,
         "abc:r2:spoken:ov"
     );
     assert_ne!(
-        derived_text_hashes("abc", 2, Some("ov")).spoken,
-        derived_text_hashes("abc", 2, Some("ov2")).spoken
+        content::answers::names("abc", 2, Some("ov")).spoken,
+        content::answers::names("abc", 2, Some("ov2")).spoken
     );
 }
 
@@ -217,6 +217,7 @@ pub(super) async fn state_with(apm: Option<ApmSink>) -> SharedState {
         catalog: RwLock::new(catalog),
         catalog_load: Default::default(),
         dag_cache: Default::default(),
+        list_pack_cache: Default::default(),
         sizes_cache: Default::default(),
         contents_durations: Default::default(),
         tts_cmd: Some("edge-tts".into()),

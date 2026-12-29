@@ -51,7 +51,7 @@ test("inline elements become the same units as Markdown's", async () => {
   assert.equal(
     await clean('<b>a</b> <i>b</i> <s>c</s> H<sub>2</sub>O <kbd>d</kbd> <a href="e.md">*f*</a> <code>g<b>h</b></code> <q>i</q><br>j'),
     '<p><strong>a</strong> <em>b</em> <del>c</del> H<sub>2</sub>O <kbd>d</kbd> <a href="e.md"><em>f</em></a> ' +
-      "<code>gh</code> “i”<br/>\nj</p>",
+      "<code>gh</code> “i”<br>\nj</p>",
   );
   assert.equal(await clean('<abbr title="a &amp; b">x</abbr> <span class="y">"z"</span><!-- no -->'), '<p><abbr title="a &amp; b">x</abbr> “z”</p>');
   // The ids are those of the same text in Markdown.
@@ -66,7 +66,7 @@ test("blocks may hold Markdown, and the other way round", async () => {
   );
   assert.equal(
     await clean('<p align="center">\n  <img src="a.png" alt="b" width="20">\n</p>'),
-    '<div data-align="center"><p><img src="a.png" alt="b" width="20"/></p></div>',
+    '<div data-align="center"><p><img src="a.png" alt="b" width="20"></p></div>',
   );
   assert.equal(
     await clean("- a\n\n  <blockquote>\n\n  ## b\n\n  </blockquote>"),
@@ -83,7 +83,7 @@ test("blocks may hold Markdown, and the other way round", async () => {
 test("a table in HTML may join cells, and hold Markdown", async () => {
   assert.equal(
     bare((await load('<table><tr><th colspan="2">a</th></tr><tr><td rowspan=900>b</td><td align=right>\n\n**c**\n\n</td></tr></table>')).html),
-    '<div data-table="" data-scroll="" tabindex="0" role="group" aria-label="Table"><table><thead><tr><th colSpan="2">a</th></tr></thead>' +
+    '<div data-table="" data-scroll="" tabindex="0" role="group" aria-label="Table"><table><thead><tr><th colspan="2">a</th></tr></thead>' +
       '<tbody><tr><td>b</td><td data-align="right"><p><strong>c</strong></p></td></tr></tbody></table></div>',
   );
 });
@@ -109,7 +109,7 @@ test("what looks like a tag but is text stays readable, and is an error", async 
   assert.equal(bare(inline.html), "<p>Vec<code>&lt;T&gt;</code> and <code>&lt;RefCell&gt;</code>x<code>&lt;/RefCell&gt;</code></p>");
   const block = await load("<note a='>'>\n\n*b*\n\n</note>\n");
   assert.deepEqual(codes(block), ["unknown-element"]);
-  assert.equal(bare(block.html), "<p><code>&lt;note a=&#x27;&gt;&#x27;&gt;</code></p>\n<p><em>b</em></p>\n<p><code>&lt;/note&gt;</code></p>");
+  assert.equal(bare(block.html), "<p><code>&lt;note a='&gt;'&gt;</code></p>\n<p><em>b</em></p>\n<p><code>&lt;/note&gt;</code></p>");
 });
 
 test("tags that do not match are errors, and no words are lost", async () => {

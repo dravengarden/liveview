@@ -10,7 +10,7 @@ Status surfaces describe different goals; a whole-library progress fraction is n
 
 ### req-ds0001: Download preferences
 
-Downloads are managed in the offline settings, independently of narration generation. Whole-book audio preload is the default; cellular is allowed unless Wi-Fi-only is selected. Retain explicit strategy and network overrides. Respect storage budget and network policy; resume work when permitted.
+Downloads are managed in the offline settings, independently of narration generation. Whole-book audio preload is the default; cellular is allowed unless Wi-Fi-only is selected, for a whole book only on request ([req-cr0015](../domains/cache-retention.md)). Retain explicit strategy and network overrides. Respect storage budget and network policy; resume work when permitted.
 
 - Verified-by: `test:web/src/replica/replica.test.ts::download defaults allow cellular and preserve stored strategy and network overrides`
 - Verified-by: `test:web/src/audio/preload.test.ts::network policy blocks downloads, then resumes; cap reserves in-flight bytes`

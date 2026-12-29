@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { type Element, Window } from "happy-dom";
-import { type RenderResult, render } from "../src/entry.ts";
+import { type RenderResult, render, renderTree, toHtml } from "../src/entry.ts";
 
 const fixture = (name: string): URL => new URL(`../fixtures/${name}`, import.meta.url);
 
@@ -42,8 +42,9 @@ function proseText(root: Element): string {
 }
 
 for (const [name, lang] of [["prose", "en"], ["prose", "zh"], ["parts", "en"], ["parts", "zh"]] as const) {
-  const load = async (): Promise<RenderResult> =>
-    render(await readFile(fixture(`${name}.${lang}.md`), "utf8"), { lang, files: { "leaf.svg": "hash-of-leaf" } });
+  const options = { lang, files: { "leaf.svg": "hash-of-leaf" } };
+  const source = (): Promise<string> => readFile(fixture(`${name}.${lang}.md`), "utf8");
+  const load = async (): Promise<RenderResult> => render(await source(), options);
 
   test(`the ${lang} ${name} fixture has its recorded blocks`, async () => {
     const { blocks, problems } = await load();
@@ -71,6 +72,13 @@ for (const [name, lang] of [["prose", "en"], ["prose", "zh"], ["parts", "en"], [
       const tag = result.blocks.blocks[index]?.tag ?? "";
       assert.ok(root.localName === tag || root.querySelector(tag), `${tag} is in ${root.localName}`);
     }
+  });
+
+  test(`the ${lang} ${name} tree is the page`, async () => {
+    const { html, ...rest } = await load();
+    const { tree, ...others } = await renderTree(await source(), options);
+    assert.equal(toHtml(tree), html);
+    assert.deepEqual(others, rest);
   });
 
   test(`the ${lang} ${name} page is the same on every run`, async () => {

@@ -1,8 +1,8 @@
-//! Objects that hold text: a chapter's body, and a sidebar tree. Both are gzip
-//! JSON.
+//! Objects that hold text: a chapter's body, a sidebar tree, and the pack of a
+//! book ([`super::packs`]). All are gzip JSON.
 //!
 //! A body is named by its **uncompressed** bytes, so another version of the
-//! compressor does not rename it; a tree is named by its stored bytes.
+//! compressor does not rename it; the others are named by their stored bytes.
 
 use std::io::{Read, Write};
 
@@ -10,6 +10,7 @@ use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use serde::{Deserialize, Serialize};
 
 pub const BODY_MIME: &str = "application/vnd.liveview.body+gzip";
+pub const PACK_MIME: &str = "application/vnd.liveview.pack+gzip";
 pub const TREE_MIME: &str = "application/vnd.liveview.tree+gzip";
 
 /// What a chapter says: the rendered HTML that readers show and the source that
@@ -73,7 +74,7 @@ pub fn hash_of(mime: &str, bytes: &[u8]) -> Result<String, String> {
 }
 
 /// The header carries no time or name, so equal text gives equal bytes.
-fn gzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
+pub(super) fn gzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
     encoder
         .write_all(bytes)
@@ -81,7 +82,7 @@ fn gzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
         .map_err(|error| format!("compress: {error}"))
 }
 
-fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
+pub(super) fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut plain = Vec::new();
     GzDecoder::new(bytes)
         .read_to_end(&mut plain)

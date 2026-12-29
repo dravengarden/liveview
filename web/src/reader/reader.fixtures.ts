@@ -1,10 +1,11 @@
-import { composeFixtures, valueFixture } from "@construct/core";
+import { composeFixtures, mergeFixtures, valueFixture } from "@construct/core";
 import { Effect, Stream } from "effect";
 import { memoryStore } from "@/_store/store.domain.ts";
+import type { BookAudio } from "@/audio/book-audio.domain.ts";
 import type { NowPlaying } from "@/audio/playback.domain.ts";
 import type { ChapterVoices, VoiceChoice } from "@/audio/voice-model.domain.ts";
 import type { PlaybackTransport } from "@/playback/playback.domain.ts";
-import { OfflineAudio, Playback } from "@/playback/playback.service.ts";
+import { BookNarration, OfflineAudio, Playback } from "@/playback/playback.service.ts";
 import { DEFAULT_READING_LAYOUT } from "@/settings/settings.domain.ts";
 import { DevicePreferences } from "@/settings/settings.service.ts";
 import { Reachability } from "@/sync/sync.service.ts";
@@ -333,9 +334,13 @@ const NoAudioFiles = valueFixture(OfflineAudio, {
   contents: () => Stream.never,
   voicePreference: () => memoryStore(null),
   retryFailed: Effect.void,
+  allowMobileData: () => Effect.void,
   preload: () => Effect.never,
   syncLibrary: Effect.never,
 });
+/** The server's audio for the open book; null is a server without the switch. */
+const narrating = (audio: BookAudio | null) =>
+  valueFixture(BookNarration, { audio: () => memoryStore(audio), request: () => Effect.void });
 /** `downloaded` is the text on this device while offline; null is online. */
 const reaching = (downloaded: ReadonlySet<string> | null) =>
   valueFixture(Reachability, {
@@ -355,6 +360,7 @@ const contentsOf = (
     OpenableContents(contents),
     player(transport),
     NoAudioFiles,
+    narrating(null),
     reaching(downloaded),
   ]);
 
@@ -369,6 +375,19 @@ export const OfflineContents = contentsOf(
   new Set(["README.md", "shore/tides.md", "shore/birds.md", "shore/shells.md"]
     .map((name) => `${SLUG}/text/en/${name}`)),
 );
+const switched = (on: boolean, counts: Partial<BookAudio["editions"][string]>, waiting = false) =>
+  mergeFixtures(
+    ShortContents,
+    narrating({
+      on,
+      waiting,
+      editions: { "text/en": { total: 45, done: 0, working: 0, failed: 0, ...counts } },
+    }),
+  );
+export const AudioOff = switched(false, {});
+export const AudioRequested = switched(true, {}, true);
+export const AudioInTheMaking = switched(true, { done: 3, working: 42 });
+export const AudioNotMade = switched(true, { done: 43, failed: 2 });
 export const EmptyContents = contentsOf([]);
 export const HugeContents = contentsOf(HUGE_CONTENTS);
 
@@ -572,6 +591,7 @@ const screen = ({ path = OPEN, rendition, chapter = { content: CHAPTER }, conten
     }),
     player(transport),
     NoAudioFiles,
+    narrating(null),
     reaching(downloaded),
   ]);
 export const OnShelf = screen({ path: null });

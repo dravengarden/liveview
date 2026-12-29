@@ -6,7 +6,7 @@ description: How reader TypeScript expresses failures, parsing, dependencies, re
 
 # TypeScript
 
-How to write TypeScript in `web/src/`. The rules apply to new and touched code; they are no reason to rewrite code that works. [Web modules](web-modules.md) owns layers, state and stories, and wins where the two overlap. Rules for authoring components of the shared renderer are designed separately and are out of scope here.
+How to write TypeScript in `web/src/`. The rules apply to new and touched code; they are no reason to rewrite code that works. [Web modules](web-modules.md) owns layers, state and stories, and wins where the two overlap. They also apply to the shared renderer, except what is about React and Effect: its views are plain functions that return a tree, and it has no framework. Rules for authoring its components are designed separately and are out of scope here.
 
 The principles are partly those of [an external TypeScript standard](https://gist.github.com/dmmulroy/9c80f1f499b031aa0b6525b5d9ae25f0), written the way this reader uses Effect. Examples are checked against `effect` 4.2.1. Look APIs up in `node_modules/effect` (`AGENTS.md`, `ai-docs/`, `dist/*.d.ts`), which matches the lockfile; articles about Effect 3 do not.
 

@@ -28,7 +28,7 @@ pub(crate) async fn blob_response(
         .ok()
 }
 
-const ARTWORK_CACHE_CONTROL: &str = "public, max-age=3600";
+const ARTWORK_CACHE_CONTROL: &str = "private, max-age=3600";
 
 /// One of a book's artwork blobs, picked from its catalog entry; 404 with
 /// `missing` when the book, that artwork, or its stored object is absent.

@@ -207,6 +207,7 @@ test("one refresh of the contents lasts as long as the edition is open, and feed
     },
     voicePreference: () => memoryStore(null),
     retryFailed: Effect.void,
+    allowMobileData: () => Effect.void,
     preload: (plan) => Effect.andThen(Effect.sync(() => void plans.push(plan)), Effect.never),
     syncLibrary: Effect.never,
   });
@@ -445,8 +446,10 @@ test("a book's audio is counted by what this device holds", () => {
       new Map([["a", info("1")], ["b", info("2")], ["c", info(null)]]),
       new Map([["1", "cached"], ["2", "failed"]]),
     ),
-    { done: 1, total: 3, failed: true },
+    { done: 1, total: 3, failed: true, waiting: false },
   );
+  const rest = bookAudioCache(new Map([["a", info("1")]]), new Map([["1", "waiting-consent"]]));
+  assert.equal(rest.waiting, true);
 });
 
 test("the update stamp is left out while the book is new", () => {

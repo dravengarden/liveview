@@ -18,7 +18,7 @@ use crate::content::tree::build_virtual_tree;
 use crate::shared::FileType;
 use crate::store::content::{BlobStore, ContentStore};
 use crate::store::model::{
-    AssetRecord, AudioBake, AudioTaskRollup, BookRecord, ChapterRecord, DagArtwork, DagChapter,
+    AssetRecord, AudioBake, AudioRollup, BookRecord, ChapterRecord, DagArtwork, DagChapter,
     EditionRecord, ManifestChapter, ProgressEntry, RenditionRecord,
 };
 
@@ -228,6 +228,7 @@ impl ContentStore for FsStore {
             content_hash: String::new(),
             render_version: 0,
             audio_voice: None,
+            speech_hash: None,
         };
         if matches!(ft, FileType::Image | FileType::Pdf) {
             // Binary: cache the bytes content-addressed; api_raw fetches them via
@@ -270,15 +271,6 @@ impl ContentStore for FsStore {
         // Metadata already rides with the bytes in the blob map (put_if_absent).
         Ok(())
     }
-    async fn load_narration(
-        &self,
-        _keys: &[String],
-    ) -> Result<std::collections::HashMap<String, String>, String> {
-        // The filesystem preview has no narration table — non-prose stays a
-        // silent step-over (preview is for render/chart QA, not listening).
-        Ok(std::collections::HashMap::new())
-    }
-
     async fn get_site_tree(&self, rendition: &str) -> Result<Option<String>, String> {
         Ok(self.trees.get(rendition).cloned())
     }
@@ -314,7 +306,7 @@ impl ContentStore for FsStore {
     ) -> Result<bool, String> {
         Ok(false) // preview keeps no user state
     }
-    async fn audio_task_rollup(&self) -> Result<Vec<AudioTaskRollup>, String> {
+    async fn audio_rollup(&self) -> Result<Vec<AudioRollup>, String> {
         Ok(Vec::new()) // preview has no task queue
     }
     async fn manifest_root(&self) -> Result<Option<String>, String> {

@@ -15,5 +15,7 @@ export type {
 } from "./core/model.domain.ts";
 export type { OutlineEntry } from "./core/placement.domain.ts";
 export type { Place, Problem, ProblemCode } from "./core/problem.domain.ts";
-export { type RenderOptions, type RenderResult, render } from "./core/render.ts";
+export { type RenderOptions, type RenderResult, render, renderTree, type TreeResult } from "./core/render.ts";
+export { toHtml } from "./core/html.ts";
+export type { Attributes, Element, Node, Root, Text } from "./core/tree.domain.ts";
 export type { Files, Resource } from "./core/units.ts";

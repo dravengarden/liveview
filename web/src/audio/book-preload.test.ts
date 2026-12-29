@@ -58,3 +58,34 @@ test("nothing starts where audio cannot be cached", () =>
     bookPreloadDriver(preloader, () => false)(plan("a"))();
     assert.deepEqual(log, []);
   }));
+
+test("a book is downloaded whole on mobile data only once the reader asked for it", () =>
+  withDocument(async () => {
+    const { allowMobileData } = await import("./mobile-data.ts");
+    const orders: string[][] = [];
+    const { preloader } = recorder();
+    const start = bookPreloadDriver({
+      ...preloader,
+      configure: (_jobs, order) => void orders.push(order),
+    }, () => true);
+    const paths = ["tide/1.md", "tide/2.md", "tide/3.md", "tide/4.md", "tide/5.md"];
+    const network = (type: string): void => {
+      const connection = Object.assign(new EventTarget(), { type });
+      Object.defineProperty(navigator, "connection", { value: connection, configurable: true });
+    };
+    network("cellular");
+    const stop = start({ paths, jobs: [], focus: "tide/1.md" });
+    try {
+      assert.deepEqual(orders.at(-1), paths.slice(0, 3));
+      allowMobileData("ebb");
+      assert.equal(orders.at(-1)?.length, 3, "another book");
+      allowMobileData("tide");
+      assert.deepEqual(orders.at(-1), paths);
+    } finally {
+      stop();
+    }
+    localStorage.clear();
+    network("wifi");
+    start({ paths, jobs: [], focus: "tide/1.md" })();
+    assert.deepEqual(orders.at(-1), paths);
+  }));

@@ -1,9 +1,10 @@
 use super::*;
+use crate::store::bodies;
 
 /// `GET /api/tasks` — the audio-generation rollup (per-book + a NULL-slug global
 /// row) the Sync sheet renders: `{done, total, failed, pending}` per book.
 pub(crate) async fn api_tasks(State(state): State<SharedState>) -> impl IntoResponse {
-    match state.store.audio_task_rollup().await {
+    match state.store.audio_rollup().await {
         Ok(rows) => Json(rows).into_response(),
         Err(e) => {
             tracing::warn!(error = %e, "audio task rollup failed");
@@ -25,10 +26,23 @@ pub(crate) async fn api_blob(
     // its row) serves generic bytes with a short, revalidating cache so a wrong
     // content type is never pinned as `immutable`.
     let (mime, cache_control) = match state.store.get_asset(&hash).await {
-        Ok(Some(a)) => (a.mime, "public, max-age=31536000, immutable"),
+        Ok(Some(a)) => (a.mime, "private, max-age=31536000, immutable"),
         Ok(None) => ("application/octet-stream".to_string(), "no-cache"),
         Err(error) => return store_unavailable("get_asset", error),
     };
+    // Text is stored as gzip. The client gets it unpacked, and those are the
+    // bytes that name a body.
+    if mime == bodies::BODY_MIME || mime == bodies::TREE_MIME || mime == bodies::PACK_MIME {
+        let kind = if mime == bodies::PACK_MIME {
+            packs::LINES
+        } else {
+            "application/json"
+        };
+        return match state.obj.get(&hash).await {
+            Ok(bytes) => packs::gzip_response(bytes.into(), kind, cache_control, None),
+            Err(_) => (StatusCode::NOT_FOUND, "blob not found").into_response(),
+        };
+    }
     stored_blob_response(&state, &hash, &headers, &mime, cache_control)
         .await
         .unwrap_or_else(|_| (StatusCode::NOT_FOUND, "blob not found").into_response())
@@ -189,7 +203,7 @@ pub(crate) async fn api_dag(State(state): State<SharedState>, headers: HeaderMap
     let slugs: std::collections::BTreeSet<_> =
         chapters.iter().map(|c| c.book_slug.as_str()).collect();
     match list_resources(&state, &root, slugs).await {
-        Ok(lists) => resources.extend(lists),
+        Ok(lists) => resources.extend(lists.iter().map(ListResource::resource)),
         Err(error) => return store_unavailable("list addresses", error),
     }
     for book in &artwork {
@@ -255,7 +269,7 @@ pub(crate) async fn api_dag(State(state): State<SharedState>, headers: HeaderMap
                         ))
                         .copied()
                 });
-            let hashes = derived_text_hashes(&c.content_hash, c.render_version, overlay);
+            let hashes = content::answers::names(&c.content_hash, c.render_version, overlay);
             resources.push(serde_json::json!({
                 "path": doc, "hash": hashes.text, "kind": "text",
                 "bytes": c.html_bytes.unwrap_or(0), "url": format!("/api/file?{q}"),
@@ -333,18 +347,63 @@ fn list_hash(url: &str, content: &serde_json::Value) -> String {
     format!("list-{}", blake3::hash(named.as_bytes()).to_hex())
 }
 
-fn list_resource(url: String, hash: String) -> serde_json::Value {
-    serde_json::json!({"path": url, "hash": hash, "kind": "list", "bytes": 0, "url": url})
+/// A list of the manifest: where it is, and what it is made from.
+pub(crate) struct ListResource {
+    pub(crate) url: String,
+    pub(crate) hash: String,
+    source: ListSource,
+}
+
+enum ListSource {
+    Shelf,
+    Tree(&'static str),
+    Contents {
+        site: Arc<Vec<serde_json::Value>>,
+        speech: Arc<serde_json::Value>,
+        slug: String,
+        rendition: &'static str,
+    },
+    Speech(Arc<serde_json::Value>),
+    /// A preview only names its lists.
+    Unknown,
+}
+
+impl ListResource {
+    fn resource(&self) -> serde_json::Value {
+        let Self { url, hash, .. } = self;
+        serde_json::json!({"path": url, "hash": hash, "kind": "list", "bytes": 0, "url": url})
+    }
+
+    /// What its URL answers.
+    pub(crate) async fn body(&self, state: &AppState) -> Result<String, String> {
+        let text = |value: serde_json::Result<String>| value.map_err(|error| error.to_string());
+        match &self.source {
+            ListSource::Shelf => text(serde_json::to_string(&reading::books(
+                &*state.catalog.read().await,
+            ))),
+            ListSource::Tree(rendition) => reading::tree_text(state, rendition).await,
+            ListSource::Contents {
+                site,
+                speech,
+                slug,
+                rendition,
+            } => text(serde_json::to_string(
+                &contents::contents_of(state, site, speech, slug, rendition).await,
+            )),
+            ListSource::Speech(speech) => text(serde_json::to_string(speech)),
+            ListSource::Unknown => Err(format!("{} has no deployed version", self.url)),
+        }
+    }
 }
 
 /// The lists without which a downloaded book cannot be found or opened offline:
 /// the shelf, the chapter trees, and each book's contents and voices. The URLs
 /// are exactly the ones the reader asks for.
-async fn list_resources(
+pub(crate) async fn list_resources(
     state: &AppState,
     root: &str,
     slugs: std::collections::BTreeSet<&str>,
-) -> Result<Vec<serde_json::Value>, String> {
+) -> Result<Vec<ListResource>, String> {
     let contents_url = |slug: &str, rendition: &str| {
         format!(
             "/api/contents/{}?rendition={rendition}",
@@ -364,9 +423,10 @@ async fn list_resources(
                     speech_url(slug),
                 ]
             })
-            .map(|url| {
-                let hash = format!(":{url}");
-                list_resource(url, hash)
+            .map(|url| ListResource {
+                hash: format!(":{url}"),
+                url,
+                source: ListSource::Unknown,
             })
             .collect());
     }
@@ -376,64 +436,50 @@ async fn list_resources(
     let shelf = serde_json::to_value(reading::books(&*state.catalog.read().await))
         .map_err(|e| e.to_string())?;
 
-    let text = contents::site_tree(state, "text").await?;
-    let audio = contents::site_tree(state, "audio").await?;
+    let text = Arc::new(contents::site_tree(state, "text").await?);
+    let audio = Arc::new(contents::site_tree(state, "audio").await?);
     let mut lists = Vec::new();
     for slug in slugs {
-        let speech = speech_api::speech_book(state, slug).await?;
+        let speech = Arc::new(speech_api::speech_book(state, slug).await?);
         for (rendition, site) in [("text", &text), ("audio", &audio)] {
             let outline = contents::outline(site, &speech, slug, rendition);
             let url = contents_url(slug, rendition);
-            let hash = list_hash(&url, &serde_json::json!(outline));
-            lists.push(list_resource(url, hash));
+            lists.push(ListResource {
+                hash: list_hash(&url, &serde_json::json!(outline)),
+                url,
+                source: ListSource::Contents {
+                    site: Arc::clone(site),
+                    speech: Arc::clone(&speech),
+                    slug: slug.to_owned(),
+                    rendition,
+                },
+            });
         }
         let url = speech_url(slug);
-        let hash = list_hash(&url, &speech);
-        lists.push(list_resource(url, hash));
+        lists.push(ListResource {
+            hash: list_hash(&url, &speech),
+            url,
+            source: ListSource::Speech(speech),
+        });
     }
-    let (text, audio) = (serde_json::json!(text), serde_json::json!(audio));
-    for (url, content) in [
-        ("/api/books", &shelf),
-        ("/api/tree", &text),
-        ("/api/tree?rendition=text", &text),
-        ("/api/tree?rendition=audio", &audio),
+    let (text, audio) = (serde_json::json!(*text), serde_json::json!(*audio));
+    for (url, content, source) in [
+        ("/api/books", &shelf, ListSource::Shelf),
+        ("/api/tree", &text, ListSource::Tree("text")),
+        ("/api/tree?rendition=text", &text, ListSource::Tree("text")),
+        (
+            "/api/tree?rendition=audio",
+            &audio,
+            ListSource::Tree("audio"),
+        ),
     ] {
-        lists.push(list_resource(url.to_string(), list_hash(url, content)));
+        lists.push(ListResource {
+            url: url.to_owned(),
+            hash: list_hash(url, content),
+            source,
+        });
     }
     Ok(lists)
-}
-
-/// Manifest addresses of a text chapter's rendered body and read-along extras.
-pub(crate) struct DerivedTextHashes {
-    pub(crate) text: String,
-    pub(crate) spoken: String,
-    pub(crate) units: String,
-}
-
-/// The replica keeps a body for as long as its address is unchanged, so each
-/// address folds in everything the served bytes derive from: the source hash,
-/// the renderer version (a re-render of unchanged source must still reach
-/// devices), and for the transcript the `.spoken.md` overlay it narrates.
-/// Version 1 keeps the source hash alone, the address every device already has.
-pub(crate) fn derived_text_hashes(
-    content_hash: &str,
-    render_version: i32,
-    overlay: Option<&str>,
-) -> DerivedTextHashes {
-    let base = if render_version <= 1 {
-        content_hash.to_string()
-    } else {
-        format!("{content_hash}:r{render_version}")
-    };
-    let spoken = match overlay {
-        Some(overlay) => format!("{base}:spoken:{overlay}"),
-        None => format!("{base}:spoken"),
-    };
-    DerivedTextHashes {
-        units: format!("{base}:units"),
-        spoken,
-        text: base,
-    }
 }
 
 pub(crate) fn artwork_resource(

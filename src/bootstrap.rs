@@ -112,7 +112,7 @@ pub(crate) async fn broadcast_tree(state: &AppState) {
 }
 
 /// The adapter command for speech, empty when only the local voices are set up.
-fn speech_command() -> Option<String> {
+pub(crate) fn speech_command() -> Option<String> {
     env_var("LIVEVIEW_EDGE_TTS_CMD")
         .or_else(|| env_var("LIVEVIEW_KOKORO_TTS_CMD").map(|_| String::new()))
 }
@@ -138,6 +138,7 @@ pub(crate) fn app_state(
         catalog: RwLock::new(catalog),
         catalog_load: Default::default(),
         dag_cache: Default::default(),
+        list_pack_cache: Default::default(),
         sizes_cache: Default::default(),
         contents_durations: Default::default(),
         tts_cmd,
@@ -191,10 +192,9 @@ pub(crate) async fn run(
         build_apm_sink(telemetry),
     );
 
-    // Drain the audio task queue only when an operator enabled a speech adapter.
+    // Make the queued audio only when an operator enabled a speech adapter.
     if let Some(command) = state.tts_cmd.clone() {
-        crate::server::speech_worker::spawn(content.clone(), command.clone(), state.tx.clone());
-        crate::server::audio_worker::spawn(content.clone(), command, state.tx.clone());
+        crate::server::speech_worker::spawn(content.clone(), command, state.tx.clone());
     } else {
         tracing::info!("speech synthesis disabled (no adapter is configured)");
     }

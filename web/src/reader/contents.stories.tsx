@@ -4,6 +4,10 @@ import { Verbose } from "@/i18n/i18n.fixtures.ts";
 import preview from "../../.construct/preview.tsx";
 import { ContentsConnector } from "./contents.connector.tsx";
 import {
+  AudioInTheMaking,
+  AudioNotMade,
+  AudioOff,
+  AudioRequested,
   EmptyContents,
   HugeContents,
   OfflineContents,
@@ -35,6 +39,18 @@ export const Playing = meta.story({
 });
 export const Offline = meta.story({
   ...scene({ fixtureName: "offline", fixtures: OfflineContents }),
+});
+export const WithoutAudio = meta.story({
+  ...scene({ fixtureName: "audio-off", fixtures: AudioOff }),
+});
+export const RequestedAudio = meta.story({
+  ...scene({ fixtureName: "audio-requested", fixtures: AudioRequested }),
+});
+export const MakingAudio = meta.story({
+  ...scene({ fixtureName: "audio-making", fixtures: AudioInTheMaking }),
+});
+export const AudioFailed = meta.story({
+  ...scene({ fixtureName: "audio-failed", fixtures: AudioNotMade }),
 });
 export const Empty = meta.story({
   ...scene({ fixtureName: "empty", fixtures: EmptyContents }),

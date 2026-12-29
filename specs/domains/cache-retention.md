@@ -115,4 +115,12 @@ A mark outside the database records that a library was stored. When the database
 
 - Verified-by: `test:web/src/replica/evicted-store.test.ts::a deleted database is noticed once and filled again`
 
+### req-cr0015: A whole book on mobile data
+
+On mobile data, audio beyond the current chapter and the next two MUST wait for Wi-Fi, unless the reader asked for that book. The contents then say so and offer the download; the answer is kept on this device for that book. Opening a chapter or pressing play always loads its audio, text and images are not held back, and the Wi-Fi-only setting still stops every audio download in advance. A browser that does not tell the kind of its network is taken for one without mobile data.
+
+- Verified-by: `test:web/src/audio/preload.test.ts::on mobile data the rest of a book waits until the reader asks for it`
+- Verified-by: `test:web/src/audio/book-preload.test.ts::a book is downloaded whole on mobile data only once the reader asked for it`
+- Verified-by: `test:web/src/reader/reader.test.tsx::a book's audio is counted by what this device holds`
+
 See [updates that take nothing away](../decisions/adr-0013-updates-that-take-nothing-away.md), [retention decision](../decisions/adr-0007-retention-bounded-offline-availability.md) and [server GC decision](../decisions/adr-0008-current-reference-gc-without-snapshot-rollback.md). Server GC is distinct from local quota and cap eviction.

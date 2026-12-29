@@ -1,4 +1,4 @@
-// just renderer-page <file> [--lang <tag>] [--out <file>]
+// just renderer-page <file> [--lang <tag>] [--out <file>] [--base-only] [--css <file>]
 // Renders a Markdown file to one HTML page, by default in the user's cache folder:
 // the temporary folder of a development shell goes with the shell.
 
@@ -12,10 +12,10 @@ import { previewPage } from "./preview-page.ts";
 
 const { values, positionals: [file] } = parseArgs({
   allowPositionals: true,
-  options: { lang: { type: "string" }, out: { type: "string" } },
+  options: { lang: { type: "string" }, out: { type: "string" }, "base-only": { type: "boolean" }, css: { type: "string" } },
 });
 if (file === undefined) {
-  console.error("usage: just renderer-page <file> [--lang <tag>] [--out <file>]");
+  console.error("usage: just renderer-page <file> [--lang <tag>] [--out <file>] [--base-only] [--css <file>]");
   process.exit(2);
 }
 // `book/zh/chapter.md` and `article.zh.md` name their language.
@@ -41,7 +41,8 @@ const out = resolve(
   ),
 );
 await mkdir(dirname(out), { recursive: true });
-await writeFile(out, await previewPage(result, images));
+const hostCss = values.css === undefined ? "" : await readFile(values.css, "utf8");
+await writeFile(out, await previewPage(result, { images, baseOnly: values["base-only"] ?? false, hostCss }));
 
 for (const { level, code, message, line, column } of result.problems) {
   console.error(`${file}:${line}:${column}: ${level}: ${message} (${code})`);

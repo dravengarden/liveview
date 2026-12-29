@@ -13,5 +13,8 @@ export const downloadPolicy = createSignal();
  *  changed (a user choice or a server-pushed value). */
 export const voicePreference = createSignal();
 
+/** The server has dealt with a queued write; the value is its key. */
+export const mutationDelivered = createSignal<string>();
+
 /** The audio preloader wants its driver to run a tick soon. */
 export const audioCacheWake = createSignal();

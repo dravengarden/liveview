@@ -129,8 +129,6 @@ class Backend:
             time.sleep(1)
         else:
             raise RuntimeError("the library's narration was not produced")
-        # The long chapter is read aloud on demand; have its audio ready.
-        self.get(f"/api/audio?path={library.LONG_BOOK}/01-chapter.md&rendition=text&lang=en")
 
     def same_order(self):
         """Load runs changed some books, and the shelf shows changed books first.
@@ -138,8 +136,12 @@ class Backend:
         self.query("update books set created_at = 1, updated_at = 1")
 
     def narrated(self):
-        """(finished, all) audio chapters."""
-        return self.query("select total(status = 'done'), count(*) from audio_tasks")[0]
+        """(finished, all) chapters of the books whose audio is on."""
+        return self.query(
+            "select total(c.audio_hash is not null), count(*) from chapters c"
+            " join books b on b.slug = c.book_slug"
+            " where b.audio_on = 1 and c.speech_hash is not null"
+        )[0]
 
     def forget_reader(self):
         """Drop what readers stored on the server, before each measured run."""

@@ -52,7 +52,10 @@ export function speechForm(
   const raw = scope === "chapter"
     ? policy.rendition.chapters?.[articleOf(target)]
     : policy[scope];
-  const options = typeof raw === "string" ? { default_voice: raw } : raw ?? {};
+  const { generation, ...rest }: SpeechConfig = typeof raw === "string" ? { default_voice: raw } : raw ?? {};
+  // A server with a switch for each book tells it here to older readers as well,
+  // and would take it back from them.
+  const options = catalog.audio_on === undefined && generation ? { ...rest, generation } : rest;
   return {
     options,
     words: Object.entries(options.pronunciations ?? {}).map(([a, b]) => `${a} = ${b}`).join("\n"),

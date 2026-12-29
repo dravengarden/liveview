@@ -1,8 +1,10 @@
 import { Effect, Layer, Queue, Stream } from "effect";
+import { bookAudioStore, requestBookAudio } from "@/audio/book-audio.ts";
 import { startBookPreload } from "@/audio/book-preload.ts";
 import { audioCacheAvailable, audioCacheStates, retryAudioDownloads } from "@/audio/cache.ts";
 import { voicePreferenceStore, watchContents } from "@/audio/contents.ts";
 import { startLibraryAudioSync } from "@/audio/library-sync.ts";
+import { allowMobileData } from "@/audio/mobile-data.ts";
 import { sleepDefaultMinutes } from "@/audio/sleep-default.ts";
 import { loadSpeechPolicies, saveSpeechPolicy } from "@/audio/speech-policies.ts";
 import {
@@ -15,6 +17,7 @@ import type { TreeNode } from "@/types/content.domain.ts";
 import { enginePort } from "./engine-port.ts";
 import {
   Artwork,
+  BookNarration,
   OfflineAudio,
   Playback,
   SleepDefault,
@@ -60,6 +63,7 @@ const OfflineAudioLive = Layer.sync(OfflineAudio, () => ({
     ),
   voicePreference: voicePreferenceStore,
   retryFailed: Effect.sync(retryAudioDownloads),
+  allowMobileData: (book) => Effect.sync(() => allowMobileData(book)),
   preload: (plan) => running(() => startBookPreload(plan)),
   syncLibrary: running(startLibraryAudioSync),
 }));
@@ -74,6 +78,10 @@ export const PlaybackLive = Layer.mergeAll(
     recoverCardBackdrop: recoverCardBackdropImage,
   }),
   Layer.sync(WaitingClock, () => ({ now: waitingClock() })),
+  Layer.succeed(BookNarration, {
+    audio: bookAudioStore,
+    request: (slug, request) => Effect.sync(() => requestBookAudio(slug, request)),
+  }),
   SpeechPoliciesLive,
   OfflineAudioLive,
 );

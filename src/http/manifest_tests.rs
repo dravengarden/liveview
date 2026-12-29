@@ -8,7 +8,7 @@ use crate::speech::SpeechPolicy;
 use crate::store::content::ContentStore;
 use crate::store::fs::FsStore;
 use crate::store::model::{
-    AssetRecord, AudioBake, AudioTaskRollup, BookRecord, DagArtwork, DagChapter, EditionRecord,
+    AssetRecord, AudioBake, AudioRollup, BookRecord, DagArtwork, DagChapter, EditionRecord,
     ManifestChapter, RenditionRecord,
 };
 use crate::store::speech::{SpeechAsset, SpeechSource};
@@ -42,11 +42,10 @@ impl LibraryStore {
         let Some(chapter) = library.books.get(slug) else {
             return Vec::new();
         };
-        let options = library.policy.effective("en", "01.md").options;
-        let recipe = options.recipe(VOICE).encode();
         let mut rows: Vec<_> = ["01.md", "02.md"]
             .into_iter()
             .map(|rel_path| SpeechSource {
+                silent: false,
                 rendition: "text".into(),
                 lang: "en".into(),
                 rel_path: rel_path.into(),
@@ -54,8 +53,7 @@ impl LibraryStore {
                 audio_hash: chapter.audio.map(Into::into),
                 marks_hash: chapter.audio.map(|hash| format!("{hash}-marks")),
                 audio_size: chapter.audio.map(|_| 10),
-                task_voice: chapter.task.map(|_| recipe.clone()),
-                task_status: chapter.task.map(Into::into),
+                job_status: chapter.task.map(Into::into),
             })
             .collect();
         if library.reversed {
@@ -125,9 +123,6 @@ impl ContentStore for LibraryStore {
     async fn upsert_asset(&self, _: &str, _: &str, _: i64) -> Result<(), String> {
         Ok(())
     }
-    async fn load_narration(&self, _: &[String]) -> Result<HashMap<String, String>, String> {
-        Ok(HashMap::new())
-    }
     async fn get_site_tree(&self, rendition: &str) -> Result<Option<String>, String> {
         let library = self.0.lock().unwrap();
         Ok((rendition == "text").then(|| {
@@ -161,7 +156,7 @@ impl ContentStore for LibraryStore {
     async fn settings_set(&self, _: &str, _: &str, _: Option<i64>) -> Result<bool, String> {
         Ok(false)
     }
-    async fn audio_task_rollup(&self) -> Result<Vec<AudioTaskRollup>, String> {
+    async fn audio_rollup(&self) -> Result<Vec<AudioRollup>, String> {
         Ok(Vec::new())
     }
     async fn manifest_root(&self) -> Result<Option<String>, String> {
@@ -480,5 +475,179 @@ mod on_a_real_store {
                 "tide/text/en/01.md#units",
             ]
         );
+    }
+
+    fn inflated(bytes: &[u8]) -> String {
+        let mut text = String::new();
+        let mut gzip = flate2::read::GzDecoder::new(bytes);
+        std::io::Read::read_to_string(&mut gzip, &mut text).unwrap();
+        text
+    }
+
+    /// The lines of a pack, by address. Each carries the digest of its body.
+    async fn pack(app: &Router, url: &str) -> BTreeMap<String, String> {
+        let response = get(app, url, &[]).await;
+        assert_eq!(response.status(), StatusCode::OK, "{url}");
+        let headers = response.headers().clone();
+        assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+        assert_eq!(headers[header::CACHE_CONTROL], "private, no-cache");
+        let lines = inflated(&body_bytes(response).await);
+        let etag = headers[header::ETAG].to_str().unwrap();
+        let known = get(app, url, &[(header::IF_NONE_MATCH, etag)]).await;
+        assert_eq!(known.status(), StatusCode::NOT_MODIFIED);
+        lines
+            .lines()
+            .map(|line| {
+                let line: serde_json::Value = serde_json::from_str(line).unwrap();
+                let part = |name: &str| line[name].as_str().unwrap().to_owned();
+                let digest = blake3::hash(part("body").as_bytes()).to_string();
+                assert_eq!(part("digest"), digest);
+                (part("hash"), part("body"))
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn packs_carry_what_the_single_addresses_answer() {
+        let store = Fixture::new().await;
+        store.book("tide").await;
+        store
+            .chapter(&chapter("tide", "01.md", "a", "One & \"two\". Three."))
+            .await;
+        store.chapter(&chapter("tide", "02.md", "b", "two")).await;
+        let script = chapter("tide", "02.spoken.md", "c", "A script.");
+        store.chapter(&script).await;
+        let marks = store.put_blob(b"[ ]".to_vec(), "application/json").await;
+        let (audio, marks) = (
+            store.put_blob(vec![1], "audio/x-caf").await.unwrap(),
+            marks.unwrap(),
+        );
+        store.queue_missing(None).await.unwrap();
+        let job = store.claim_job(false).await.unwrap().unwrap();
+        assert!(store.finish_job(&job, &audio, &marks).await.unwrap());
+        store.pack_books().await;
+
+        let blobs = Arc::new(store.files().clone());
+        let content = Arc::new(store.reopen().await);
+        let app = app(state_over(content, blobs, Catalog::default(), None));
+        let response = get(&app, "/api/dag", &[]).await;
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&body_bytes(response).await).unwrap();
+        let mut packed = pack(&app, "/api/pack").await;
+        assert!(packed.keys().all(|hash| hash.starts_with("list-")));
+        packed.extend(pack(&app, "/api/pack/tide").await);
+        let mut kinds = std::collections::BTreeSet::new();
+        for resource in manifest["resources"].as_array().unwrap() {
+            let part = |name: &str| resource[name].as_str().unwrap();
+            if part("kind") == "audio" {
+                continue;
+            }
+            kinds.insert(part("kind").to_owned());
+            let single = get(&app, part("url"), &[]).await;
+            let single = String::from_utf8(body_bytes(single).await).unwrap();
+            assert_eq!(
+                packed.remove(part("hash")).as_ref(),
+                Some(&single),
+                "{}",
+                part("url")
+            );
+        }
+        assert!(packed.is_empty(), "nothing that the manifest does not list");
+        let all = ["list", "marks", "spoken", "text", "units"];
+        assert!(kinds.iter().eq(all.iter()));
+        assert_eq!(
+            get(&app, "/api/pack/none", &[]).await.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stored_text_is_served_as_the_bytes_that_name_it() {
+        let store = Fixture::new().await;
+        store.book("tide").await;
+        store.chapter(&chapter("tide", "01.md", "a", "one")).await;
+        let body = store.chapter_states().await.unwrap().remove(0).body_hash;
+        let body = body.unwrap();
+        let blobs = Arc::new(store.files().clone());
+        let content = Arc::new(store.reopen().await);
+        let app = app(state_over(content, blobs, Catalog::default(), None));
+        let response = get(&app, &format!("/api/blob/{body}"), &[]).await;
+        let headers = response.headers().clone();
+        assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+        assert_eq!(headers[header::CONTENT_TYPE], "application/json");
+        assert_eq!(
+            headers[header::CACHE_CONTROL],
+            "private, max-age=31536000, immutable"
+        );
+        let text = inflated(&body_bytes(response).await);
+        assert_eq!(blake3::hash(text.as_bytes()).to_string(), body);
+    }
+
+    #[tokio::test]
+    async fn the_audio_of_a_book_is_switched() {
+        let store = Fixture::new().await;
+        store.book("tide").await;
+        for path in ["01.md", "02.md", "03.md"] {
+            store.chapter(&chapter("tide", path, path, path)).await;
+        }
+        store.chapter(&chapter("tide", "04.md", "h", "---\n")).await;
+        store.queue_missing(None).await.unwrap();
+        let job = store.claim_job(false).await.unwrap().unwrap();
+        let audio = store.put_blob(vec![1], "audio/x-caf").await.unwrap();
+        assert!(store.finish_job(&job, &audio, &audio).await.unwrap());
+        let catalog = Catalog::load(&*store).await.unwrap();
+        let blobs = Arc::new(store.files().clone());
+        let content = Arc::new(store.reopen().await);
+        let app = app(state_over(content, blobs, catalog, None));
+        let put = async |url: &str, body: &str| {
+            let request = axum::http::Request::put(url)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap();
+            let response = tower::ServiceExt::oneshot(app.clone(), request).await;
+            response.unwrap().status()
+        };
+        let voices = async || -> serde_json::Value {
+            let response = get(&app, "/api/speech/tide", &[]).await;
+            serde_json::from_slice(&body_bytes(response).await).unwrap()
+        };
+        let status = async |path: &str| {
+            let url = format!("/api/audio?path=tide/{path}&lang=en&rendition=text");
+            get(&app, &url, &[]).await.status()
+        };
+        let before = addresses(&app).await;
+        assert_eq!(voices().await["audio_on"], true);
+        assert_eq!(voices().await["speech_engine"], false);
+        // A chapter in which nothing is spoken counts for nobody.
+        let chapters = voices().await["chapters"].as_array().unwrap().clone();
+        let silent = chapters.iter().map(|chapter| chapter["silent"] == true);
+        assert_eq!(silent.collect::<Vec<_>>(), [false, false, false, true]);
+        assert_eq!(
+            put("/api/audio/tide", r#"{"on":false}"#).await,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(voices().await["audio_on"], false);
+        let after = addresses(&app).await;
+        assert_ne!(before["/api/speech/tide"], after["/api/speech/tide"]);
+        // What is there plays, and nothing else is made for a request.
+        assert_eq!(status("01.md").await, StatusCode::OK);
+        assert_eq!(status("02.md").await, StatusCode::NOT_FOUND);
+        assert_eq!(store.queue_missing(None).await.unwrap(), 0);
+        // Installed readers use the setting that was there before the switch.
+        for (generation, on) in [("all", true), ("on_demand", false)] {
+            let setting = format!(r#"{{"speech":{{"generation":"{generation}"}}}}"#);
+            assert!(put("/api/speech/tide", &setting).await.is_success());
+            let lists = voices().await;
+            assert_eq!(lists["audio_on"], on);
+            assert_eq!(lists["policies"]["text"]["book"]["generation"], generation);
+        }
+        let first = r#"{"on":true,"first":"text/en/03.md"}"#;
+        let late = r#"{"on":false,"ts":1000}"#;
+        assert_eq!(put("/api/audio/tide", first).await, StatusCode::NO_CONTENT);
+        assert_eq!(put("/api/audio/tide", late).await, StatusCode::NO_CONTENT);
+        assert_eq!(voices().await["audio_on"], true);
+        let job = store.claim_job(true).await.unwrap().unwrap();
+        assert_eq!(job.rel_path, "03.md");
+        assert_eq!(put("/api/audio/none", first).await, StatusCode::NOT_FOUND);
     }
 }

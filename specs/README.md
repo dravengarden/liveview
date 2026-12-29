@@ -36,6 +36,7 @@ Run `nix develop -c just spec-check` to validate the specification and documenta
 - [ADR 0012: Optional sign-in with Cardea](decisions/adr-0012-optional-cardea-sign-in.md) — Sign in with Cardea v4 inside LiveView, with server-side sessions in a separate SQLite file.
 - [ADR 0013: Updates that take nothing away](decisions/adr-0013-updates-that-take-nothing-away.md) — Decision to keep serving stored versions until their replacements are stored, and to bound retries.
 - [ADR 0014: SQLite and plain files instead of PostgreSQL and S3](decisions/adr-0014-sqlite-and-plain-files.md) — Decision to keep the server's content and reader state in one SQLite file and plain object files.
+- [ADR 0015: Audio by choice](decisions/adr-0015-audio-by-choice.md) — Decision to make audio only for chosen books, from narration scripts, through one queue.
 
 ## specs/domains
 

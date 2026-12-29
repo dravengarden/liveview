@@ -20,6 +20,9 @@ retry/recovery and stale-result guards. Automatic preparation scans
 incrementally; interactive requests receive priority. Keep the legacy
 single-flight HTTP synthesis fallback for compatibility.
 
+[ADR 0015](adr-0015-audio-by-choice.md) replaces the two tables and the scan with
+one queue. The decision to work through a durable queue stands.
+
 ## Alternatives
 
 Blocking sync on all speech generation would delay the corpus and couple
@@ -34,4 +37,4 @@ pending and failed jobs. Independent variants require policy validation,
 lease management and GC retention of current references. Completion
 notifications and manifest invalidation allow clients to discover new
 resources. See [speech and narration](../domains/speech-narration.md) and
-`src/server/audio_worker.rs`, `src/server/speech_worker.rs`.
+`src/server/speech_worker.rs`.

@@ -71,7 +71,7 @@ pub(crate) async fn run_sync(args: cli::SyncArgs) -> Result<(), String> {
     );
     let root_short = &report.root[..report.root.len().min(12)];
     println!(
-        "sync: {} books, {} put, {} audio queued, {} skipped, {} stale-audio re-baked, {} missing-audio re-baked, {} deleted, {} gc'd, {} check warnings, root {root_short}",
+        "sync: {} books, {} put, {} audio queued, {} skipped, {} stale audio, {} missing audio, {} deleted, {} gc'd, {} check warnings, root {root_short}",
         report.books,
         report.put,
         report.enqueued,
@@ -105,14 +105,11 @@ pub(crate) async fn run_audio_optimize(args: cli::AudioOptimizeArgs) -> Result<(
 pub(crate) async fn run_tasks(args: cli::TasksArgs) -> Result<(), String> {
     let store = SqliteStore::open(&args.store.dir).await?;
     if args.retry {
-        let n = store
-            .retry_failed_audio_tasks(args.book.as_deref())
-            .await
-            .map_err(|e| e.to_string())?;
+        let n = store.retry_jobs(args.book.as_deref()).await?;
         println!("tasks: re-queued {n} failed task(s)");
         return Ok(());
     }
-    let mut rows = store.audio_task_rollup().await.map_err(|e| e.to_string())?;
+    let mut rows = store.audio_rollup().await.map_err(|e| e.to_string())?;
     rows.sort_by(|a, z| a.book_slug.cmp(&z.book_slug));
     for r in &rows {
         let who = r.book_slug.as_deref().unwrap_or("(global)");
@@ -133,62 +130,38 @@ pub(crate) async fn run_import_store(args: cli::ImportStoreArgs) -> Result<(), S
         store: &args.store.dir,
         export: &args.export,
         objects: args.objects.as_deref(),
+        audio: &args.audio,
     })
     .await?;
     if let Some(file) = &args.dag {
-        compare_dag(imported.store(), file).await?;
+        let lists = compare_dag(imported.store(), file).await?;
+        println!(
+            "import-store: /api/dag is the same, except for the addresses of {lists} lists of \
+             voices and contents, which also depend on the audio switches and the environment"
+        );
     }
     println!("import-store: {}", imported.finish().await?);
     Ok(())
 }
 
-/// Compare what a server over `store` answers to `/api/dag` with the answer of
-/// the earlier server in `file`. The order of the resources means nothing.
-async fn compare_dag(store: &SqliteStore, file: &Path) -> Result<(), String> {
-    let sorted = |bytes: &[u8]| -> Result<serde_json::Value, String> {
-        let mut dag: serde_json::Value =
-            serde_json::from_slice(bytes).map_err(|e| format!("/api/dag: {e}"))?;
-        let resources = dag["resources"].as_array_mut();
-        resources
-            .ok_or("/api/dag: no resources")?
-            .sort_by_cached_key(ToString::to_string);
-        Ok(dag)
-    };
+/// Compare what a server over `store` and with this environment answers to
+/// `/api/dag` with the answer of the earlier server in `file`. Returns how many
+/// lists may have another address.
+async fn compare_dag(store: &SqliteStore, file: &Path) -> Result<usize, String> {
     let before = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let catalog = Catalog::load(store).await?;
     let state = app_state(
         Arc::new(store.clone()),
         Arc::new(store.files().clone()),
         catalog,
-        None,
+        speech_command(),
         None,
     );
     let response = api_dag(axum::extract::State(state), HeaderMap::new()).await;
     let after = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .map_err(|e| e.to_string())?;
-    let (before, after) = (sorted(&before)?, sorted(&after)?);
-    if before == after {
-        return Ok(());
-    }
-    let list = |dag: &serde_json::Value| -> std::collections::BTreeSet<String> {
-        let resources = dag["resources"].as_array().into_iter().flatten();
-        resources.map(ToString::to_string).collect()
-    };
-    let (old, new) = (list(&before), list(&after));
-    let mut text = format!(
-        "the new store answers another /api/dag: root {} instead of {}",
-        after["root"], before["root"]
-    );
-    for (sign, resource) in old
-        .difference(&new)
-        .map(|resource| ('-', resource))
-        .chain(new.difference(&old).map(|resource| ('+', resource)))
-        .take(20)
-    {
-        text.push_str(&format!("\n  {sign} {resource}"));
-    }
-    Err(text)
+    dag_check::compare(&before, &after)
 }
 
 /// `liveview export-reader` entry point.

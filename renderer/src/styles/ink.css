@@ -1,5 +1,5 @@
 /* A host whose look is far from the default: warm paper, serif text, ink outlines
-   and uneven corners. It sets tokens and nothing else, as every host does. */
+   and uneven corners. It sets tokens and nothing else. */
 
 [data-theme="ink"] {
   --doc-page: #fff9ec;
