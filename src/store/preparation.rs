@@ -351,9 +351,9 @@ mod tests {
 
     async fn set_status(pg: &PgStore, slug: &str, rel_path: &str, status: &str) {
         for table in ["audio_tasks", "speech_audio"] {
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "UPDATE {table} SET status=$3 WHERE book_slug=$1 AND rel_path=$2"
-            ))
+            )))
             .bind(slug)
             .bind(rel_path)
             .bind(status)
