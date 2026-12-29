@@ -94,6 +94,9 @@ export interface ReaderLocation {
   readonly lang: string;
   /** The rendition shown (text or audio). */
   readonly rendition: string;
+  /** The id of the section that a link opened the chapter at. It belongs to that
+   *  one move: neither the URL nor the resume slot keeps it. */
+  readonly section?: string;
 }
 
 export const ON_SHELF: ReaderLocation = { path: null, lang: "", rendition: "text" };

@@ -195,5 +195,6 @@ Before using a module that is neither here nor in `web/src/`, such as `effect/ht
 | Layers and their imports | `construct-authoring`, in `just check` |
 | Pure domain modules, no import cycles | `web/src/moduleBoundaries.test.ts`, in `just test` |
 | Every Service that a story reads is provided | `just stories` |
+| No `any`, no `@ts-ignore`, no empty `catch` without its reason, no `Brand` or `Schema.TaggedError` of Effect, no new `export *` barrel | `oxlint` with `web/.oxlintrc.json`, in `just check` |
 
-Everything else on this page is guidance for the author and the reviewer. `oxlint` runs its default rules as warnings; it does not check `any`, `!`, casts or barrels.
+Everything else on this page is guidance for the author and the reviewer. `oxlint` runs its default rules as warnings; it does not check `!`, casts or barrels that name what they export.

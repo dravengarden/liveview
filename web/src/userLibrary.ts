@@ -1,3 +1,4 @@
+import { Schema } from "effect";
 import { memoryStore, type ReadableStore } from "./_store/store.domain.ts";
 import { remoteUrl } from "./apiBase.ts";
 import type { LibraryOperation, UserLibrary } from "./libraryOrganization.domain.ts";
@@ -19,6 +20,25 @@ export interface UserLibraryClient {
   readonly undo: () => Promise<void>;
 }
 
+const decodeUserLibrary = Schema.decodeUnknownSync(Schema.Struct({
+  revision: Schema.Number,
+  directories: Schema.mutable(Schema.Array(Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+    parent: Schema.NullOr(Schema.String),
+  }))),
+  placements: Schema.Record(Schema.String, Schema.String),
+}));
+
+/** The folders in an answer of the server. Throws when they are not there. */
+function parseUserLibrary(answer: unknown): UserLibrary {
+  try {
+    return decodeUserLibrary(answer);
+  } catch (cause) {
+    throw new Error("Library organization unavailable", { cause });
+  }
+}
+
 /** Metadata reads use the replica; mutations require an acknowledged server revision. */
 export function userLibraryClient(): UserLibraryClient {
   const library = memoryStore<UserLibrary | null>(null);
@@ -38,11 +58,12 @@ export function userLibraryClient(): UserLibraryClient {
     try {
       const response = await contentFetch("/api/library", { fresh: true });
       if (!response.ok) throw new Error("Library organization unavailable");
-      const next: UserLibrary = await response.json();
+      const next = parseUserLibrary(await response.json());
       if (acknowledged !== null && next.revision > acknowledged) setUndo(null);
       acknowledged = Math.max(acknowledged ?? 0, next.revision);
       library.set((previous) => previous && previous.revision >= next.revision ? previous : next);
-    } catch { /* Keep the last acknowledged tree during an outage. */ }
+    } catch { /* Keep the last acknowledged tree during an outage, or when a page
+      that is not the library answers. */ }
   };
 
   const watch = (): () => void => {
@@ -90,8 +111,10 @@ export function userLibraryClient(): UserLibraryClient {
         if (response.status === 409) await refresh();
         throw new Error(await response.text());
       }
-      const next: UserLibrary = await response.json();
-      await cacheReplicaMetadata("/api/library", next);
+      const answer: unknown = await response.json();
+      const next = parseUserLibrary(answer);
+      // As it came: a newer reader may know more of it than this one.
+      await cacheReplicaMetadata("/api/library", answer);
       if ((acknowledged ?? 0) <= next.revision) {
         acknowledged = next.revision;
         setUndo(undo_revision === undefined ? base.revision : null);

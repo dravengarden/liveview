@@ -12,7 +12,7 @@ declare global {
     };
     mermaid?: {
       initialize: (config: Record<string, unknown>) => void;
-      run: (config: { nodes: NodeListOf<Element> }) => Promise<void>;
+      run: (config: { nodes: ArrayLike<Element> }) => Promise<void>;
       /** Present only after the vendored ELK layout loader registers itself. */
       registerLayoutLoaders?: (loaders: unknown) => void;
     };
@@ -86,6 +86,8 @@ function mermaidConfig(isDark: boolean): Record<string, unknown> {
   return {
     theme: isDark ? "dark" : "default",
     startOnLoad: false,
+    // drawDiagrams shows the source instead of Mermaid's error graphic.
+    suppressErrorRendering: true,
     fontFamily: MERMAID_FONT_FAMILY,
     // A CONSTANT base size: the font-size setting is applied by scaling the
     // rendered SVG width (--lv-chart-scale), not by re-baking mermaid (which
@@ -117,6 +119,41 @@ function mermaidConfig(isDark: boolean): Record<string, unknown> {
     },
     sequence: { useMaxWidth: true, wrap: true },
   };
+}
+
+/** The diagram as its author wrote it, where Mermaid cannot draw it. The element
+ *  keeps its stashed source, so a theme change tries again. */
+function showSource(div: HTMLElement): void {
+  const code = document.createElement("code");
+  code.textContent = div.dataset["mermaidSrc"] ?? "";
+  const pre = document.createElement("pre");
+  pre.append(code);
+  div.replaceChildren(pre);
+}
+
+let drawing: Promise<void> = Promise.resolve();
+let latestDrawing = 0;
+
+/** Draw `divs` from their stashed source, one by one: one that Mermaid rejects
+ *  must not cost the others anything. A later call takes over, once the diagram
+ *  under way is finished: two at a time would write into the same elements. */
+function drawDiagrams(divs: readonly HTMLElement[]): Promise<void> {
+  const mine = ++latestDrawing;
+  drawing = drawing.then(async () => {
+    for (const div of divs) {
+      if (mine !== latestDrawing || !window.mermaid) return;
+      if (!div.isConnected) continue;
+      div.textContent = div.dataset["mermaidSrc"] ?? "";
+      div.removeAttribute("data-processed");
+      try {
+        await window.mermaid.run({ nodes: [div] });
+      } catch {
+        // Not a diagram to Mermaid. Its source still tells the reader something.
+        showSource(div);
+      }
+    }
+  });
+  return drawing;
 }
 
 /** Resolves once the browser has painted what the document shows now. */
@@ -218,11 +255,11 @@ export function enrichArticle(container: HTMLElement, diagramsDrawn: () => void)
             holder.replaceWith(div);
           });
           // Re-wire the lightbox gallery once the SVGs exist (run() is async).
-          const divs = container.querySelectorAll<Element>(
+          const divs = [...container.querySelectorAll<HTMLElement>(
             ".mermaid:not([data-processed])",
-          );
+          )];
           if (divs.length > 0) {
-            void window.mermaid.run({ nodes: divs }).then(() => {
+            void drawDiagrams(divs).then(() => {
               adaptMermaidLabelContrast(divs);
               diagramsDrawn();
             });
@@ -325,16 +362,16 @@ export function followRootTheme(container: HTMLElement, diagramsDrawn: () => voi
     if (scheme === lastScheme) return;
     lastScheme = scheme;
     if (!window.mermaid) return;
-    const divs = container.querySelectorAll<HTMLElement>(
+    const divs = [...container.querySelectorAll<HTMLElement>(
       ".mermaid[data-mermaid-src]",
-    );
+    )];
     if (divs.length === 0) return;
     divs.forEach((div) => {
       div.textContent = div.dataset["mermaidSrc"] ?? "";
       div.removeAttribute("data-processed");
     });
     window.mermaid.initialize(mermaidConfig(isDarkScheme()));
-    void window.mermaid.run({ nodes: divs }).then(() => {
+    void drawDiagrams(divs).then(() => {
       adaptMermaidLabelContrast(divs);
       diagramsDrawn();
     });

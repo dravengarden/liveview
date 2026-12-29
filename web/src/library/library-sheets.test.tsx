@@ -37,7 +37,7 @@ test("the organizer files titles, keeps the selection when refused, and clears i
       placements: { tides: "coast" },
     });
     const received: (readonly LibraryOperation[])[] = [];
-    let refuse = true;
+    let answer: "refuse" | "interrupt" | "accept" = "refuse";
     const registry = seededRegistry(Layer.mergeAll(
       mergeFixtures(English, Shelved),
       valueFixture(UserOrganization, {
@@ -46,9 +46,10 @@ test("the organizer files titles, keeps the selection when refused, and clears i
         change: (operations) =>
           Effect.suspend(() => {
             received.push(operations);
-            return refuse
-              ? Effect.fail(new OrganizationRejected({ message: "Folder is full" }))
-              : Effect.void;
+            if (answer === "accept") return Effect.void;
+            return answer === "interrupt"
+              ? Effect.interrupt
+              : Effect.fail(new OrganizationRejected({ message: "Folder is full" }));
           }),
         undo: Effect.void,
       }),
@@ -73,9 +74,15 @@ test("the organizer files titles, keeps the selection when refused, and clears i
     assert.match(document.querySelector('[role="alert"]')!.textContent!, /Folder is full/);
     assert.equal(box().checked, true);
 
-    refuse = false;
+    // Not a success, and not an empty message either.
+    answer = "interrupt";
     await act(async () => buttonNamed("Move selected content").click());
-    assert.equal(received.length, 2);
+    assert.ok(document.querySelector('[role="alert"]')?.textContent);
+    assert.equal(box().checked, true);
+
+    answer = "accept";
+    await act(async () => buttonNamed("Move selected content").click());
+    assert.equal(received.length, 3);
     assert.equal(box().checked, false);
     assert.equal(document.querySelector('[role="alert"]'), null);
     await act(async () => root.unmount());

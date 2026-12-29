@@ -374,6 +374,21 @@ test("document links resolve against the chapter that contains them", () => {
   assert.deepEqual(linkTarget("book/a.md", "#top"), { kind: "anchor", id: "top" });
   assert.deepEqual(linkTarget("book/a.md", "b.md"), { kind: "chapter", path: "book/b.md" });
   assert.deepEqual(linkTarget("book/a.md", "b.zip"), { kind: "none" });
+  assert.deepEqual(linkTarget("book/a.md", "b.zip#x.md"), { kind: "none" });
+  const section = { kind: "chapter", path: "book/b.md", section: "low-tide" };
+  assert.deepEqual(linkTarget("book/a.md", "b.md#low-tide"), section);
+  assert.deepEqual(linkTarget("book/part/a.md", "../b.markdown#low-tide"), {
+    ...section,
+    path: "book/b.markdown",
+  });
+  assert.deepEqual(linkTarget("book/a.md", "b.md#"), { kind: "chapter", path: "book/b.md" });
+  // As the renderer writes a link to a Chinese heading, and one with a lone "%".
+  const encoded = "#%E4%BD%8E%E6%BD%AE";
+  assert.deepEqual(linkTarget("book/a.md", encoded), { kind: "anchor", id: "低潮" });
+  assert.deepEqual(linkTarget("book/a.md", `b.md${encoded}`), { ...section, section: "低潮" });
+  assert.deepEqual(linkTarget("book/a.md", "b.md#50%"), { ...section, section: "50%" });
+  // The chapter on the page is not opened again.
+  assert.deepEqual(linkTarget("book/a.md", "a.md#low-tide"), { kind: "anchor", id: "low-tide" });
 });
 
 test("Interactive View fences become placeholders and give their JSON back", () => {

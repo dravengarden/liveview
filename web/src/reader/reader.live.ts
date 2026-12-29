@@ -74,7 +74,7 @@ const Reader = Layer.unwrap(Effect.sync(() => {
     savedScroll: progress.savedScroll,
     watchPosition: progress.watchPosition,
     saveScroll: progress.save,
-    openChapter: (path) => navigation.openChapter(path, "link"),
+    openChapter: (path, section) => navigation.openChapter(path, "link", section),
     readAlong,
   });
   return Layer.mergeAll(

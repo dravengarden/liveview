@@ -20,7 +20,7 @@ import {
   resolveRendition,
   resumeTextPath,
 } from "./entry.domain.ts";
-import { historyMode } from "./history.domain.ts";
+import { historyMode, type NavSource } from "./history.domain.ts";
 import {
   bookSlugOf,
   hashTokens,
@@ -48,8 +48,9 @@ export function createReaderNavigation(
   { catalog, prefs, progress, offline, noAudiobook }: NavigationDeps,
 ): ReaderNavigation {
   const location = memoryStore<ReaderLocation>(ON_SHELF);
-  const move = (next: Partial<ReaderLocation>): void =>
-    location.set((prev) => ({ ...prev, ...next }));
+  /** Change the path only. The section belonged to the page being left. */
+  const move = (path: string | null): void =>
+    location.set(({ lang, rendition }) => ({ path, lang, rendition }));
   // The reading location saved on this device, read ONCE here — before `start`
   // clears it on the shelf — so the cold-relaunch resume sees it.
   const initialResume = readResume();
@@ -80,8 +81,8 @@ export function createReaderNavigation(
 
   // Show a page. Its path, language and rendition change together: between two
   // changes the new rendition would show the old chapter.
-  const show = (path: string, lang: string, rendition: string): void => {
-    location.set({ path, lang, rendition });
+  const show = (path: string, lang: string, rendition: string, section?: string): void => {
+    location.set({ path, lang, rendition, ...(section === undefined ? {} : { section }) });
     // The audio rendition renders in the player off the location, so it needs no
     // /api/file fetch. The text read before is dropped: the next text page would
     // show it until its own has loaded.
@@ -91,7 +92,13 @@ export function createReaderNavigation(
     } else loadBody(path, lang, rendition);
   };
 
-  const openFile: ReaderNavigation["openFile"] = (path, lang, rendition, source) => {
+  const open = (
+    path: string,
+    lang: string,
+    rendition: string,
+    source: NavSource,
+    section?: string,
+  ): void => {
     // Playback advancing on the page being left must not undo Back.
     if (source === "engine" && leaving()) return;
     const replace = historyMode(source, location.get().path === null) === "replace";
@@ -100,15 +107,18 @@ export function createReaderNavigation(
     // the language is always pinned and only a default rendition is omitted.
     const tokens = hashTokens(lang, rendition, bookOf(path));
     writeHash(path, tokens.lang, tokens.rendition, replace);
-    show(path, lang, rendition);
+    show(path, lang, rendition, section);
     // Another device may have read on. The chapter does not wait for the answer;
     // the article takes it in while the reader has not moved.
     if (rendition !== "audio") void progress.loadBook(bookSlugOf(path), path);
   };
 
-  const openChapter: ReaderNavigation["openChapter"] = (path, source) => {
+  const openFile: ReaderNavigation["openFile"] = (path, lang, rendition, source) =>
+    open(path, lang, rendition, source);
+
+  const openChapter: ReaderNavigation["openChapter"] = (path, source, section) => {
     const { lang, rendition } = location.get();
-    openFile(path, lang, rendition, source);
+    open(path, lang, rendition, source, section);
   };
 
   // Open a book's AUDIO rendition INLINE (a normal page with the audio spine in
@@ -195,7 +205,7 @@ export function createReaderNavigation(
 
   const showShelf = (): void => {
     epoch += 1;
-    move({ path: null });
+    move(null);
     chapter.reset();
   };
 
@@ -322,7 +332,7 @@ export function createReaderNavigation(
     followAudioChapter: (path) => {
       if (leaving()) return; // as in openFile
       const { lang, rendition } = location.get();
-      move({ path });
+      move(path);
       chapter.clearUntranslated();
       const tokens = hashTokens(lang, rendition, bookOf(path));
       writeHash(path, tokens.lang, tokens.rendition, true);
