@@ -179,6 +179,28 @@ A loading reader is never the last word. A read of the stored copy that has no a
 - Verified-by: `test:web/src/reader/chapter.test.ts::storage that does not answer is told from a chapter that is not downloaded`
 - Verified-by: `test:web/src/reader/navigation.test.ts::a chapter that failed opens by itself once the slow library is in use`
 
+### req-rp0017: Many bodies in one answer
+
+When more than 20 lists are missing, the download worker MUST ask for them in one answer (`/api/pack`). It MUST do the same for a book (`/api/pack/<slug>`) of which more than 20 texts, transcripts and units are missing, unless these are less than a quarter of what the library lists for the book: a pack is always the whole book. What a pack holds is described in [server storage](server-storage.md). Packs come one after the other, the lists first, card backdrops before the books and large images after them.
+
+Each line MUST be checked by itself, against its digest and against the shape of its kind, and only a body that the manifest lists and the device lacks is stored. It is stored as soon as its line is complete, by the same short transactions as any other download, and the transfer waits for the storage. Wherever the answer ends, what arrived before stays. A transfer that stands still for a minute has ended.
+
+A pack is a shortcut and never a condition. What a pack did not bring, for whatever reason, is asked for by its own address in the same batch, and so is a body that failed before. A pack that failed waits like any other address (req-cn0011), but the reader is not told of it. Three packs refused in a row mean a server without packs, and end their use for the batch. The fallback on the main thread asks for no packs, because reading one would hold up the page.
+
+- Verified-by: `test:web/src/replica/packs.test.ts::one answer fills a book, and each body is reported once`
+- Verified-by: `test:web/src/replica/packs.test.ts::whatever arrived before the connection broke is kept, at any byte`
+- Verified-by: `test:web/src/replica/packs.test.ts::a pack that ends early without an error leaves nothing out`
+- Verified-by: `test:web/src/replica/packs.test.ts::a line that is not what it says is not stored from the pack`
+- Verified-by: `test:web/src/replica/packs.test.ts::a server without packs is asked for each body instead`
+- Verified-by: `test:web/src/replica/packs.test.ts::a session that ended stops the batch, and no body counts as failed`
+- Verified-by: `test:web/src/replica/packs.test.ts::a full device stops the transfer`
+- Verified-by: `test:web/src/replica/packs.test.ts::without a worker the page asks for no pack`
+- Verified-by: `test:web/src/replica/packs.test.ts::a pack is for more than twenty bodies that make up a good part of the book`
+- Verified-by: `test:web/src/replica/packs.test.ts::what failed before, and a pack that has to wait, are asked for one by one`
+- Verified-by: `test:web/src/replica/packs.test.ts::the way into the books comes first, large pictures last`
+
+`just library-gate` updates a library with 41 packs and holds it to the limits of req-rp0016.
+
 ## Known Implementation Deviations
 
 - S01 — A list, a rendered chapter, a transcript and units are named by hashes derived from source and render metadata, so [the check of a downloaded body](../../web/src/replica/body-check.ts) can only tell that the response has the right form, not that it is the listed version.

@@ -129,3 +129,10 @@ export const downloadLimits = createRetryLimits(
   "lv.download.failures.v1",
   () => globalThis.localStorage,
 );
+
+/** The limits of the packs, by address. A pack is a shortcut: while one waits,
+ *  its bodies are asked for one by one, so the reader is not told of it. */
+export const packLimits = createRetryLimits(
+  "lv.pack.failures.v1",
+  () => globalThis.localStorage,
+);

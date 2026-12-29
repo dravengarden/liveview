@@ -2,7 +2,7 @@
 // browser that library as an installed app holds it.
 
 import { join, normalize } from "node:path";
-import { type Library, library, type PublishedBody } from "./library.ts";
+import { type Library, library, packLines, type PublishedBody } from "./library.ts";
 
 const SEED_PACK = 400;
 
@@ -132,6 +132,13 @@ ${seeding("")}.then(() => { document.title = "seeded"; }, (error) => { document.
       if (server.held) return new Response("later", { status: 503, headers: open });
       if (address === "/api/root") return json(JSON.stringify({ protocol_version: 1, root: published.root }));
       if (address === "/api/dag") return json(dag);
+      if (address === "/api/pack" || address.startsWith("/api/pack/")) {
+        const lines = packLines(published, address);
+        if (lines === undefined) return new Response("no pack", { status: 404, headers: open });
+        return new Response(Bun.gzipSync(lines), {
+          headers: { "content-type": "application/x-ndjson", "content-encoding": "gzip", ...open },
+        });
+      }
       const file = byUrl.get(address);
       if (file?.body !== undefined) return json(file.body);
       if (/^\/api\/(progress|tasks)/.test(address)) return json("[]");

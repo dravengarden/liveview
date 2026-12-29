@@ -109,6 +109,17 @@ export function withLists(root: string, files: readonly PublishedFile[]): Publis
   ];
 }
 
+/** A pack as the server sends it, unpacked: a line for each of the files. */
+export const packOf = (files: readonly PublishedFile[]): Uint8Array<ArrayBuffer> =>
+  new TextEncoder().encode(
+    files.map(({ hash, kind, body }) => `${JSON.stringify({ hash, kind, digest: digest(body), body })}\n`).join(""),
+  );
+
+const inPack = (address: string) => ({ kind, path }: PublishedFile): boolean =>
+  address === "/api/pack"
+    ? kind === "list"
+    : /^(text|spoken|units|marks)$/.test(kind) && `/api/pack/${path.split("/")[0]}` === address;
+
 export const manifestOf = (root: string, files: readonly PublishedFile[]): Manifest => ({
   protocol_version: 1,
   root,
@@ -126,6 +137,8 @@ export interface LibraryServer {
   bodies: BodyAnswer;
   /** Overrides `bodies` for one resource; return undefined to keep it. */
   answer: ((file: PublishedFile) => BodyAnswer | Response | undefined) | undefined;
+  /** Sends a pack. Without it the server has none, as before they existed. */
+  pack: ((lines: Uint8Array<ArrayBuffer>, address: string) => Response) | undefined;
   publish(root: string, files: readonly PublishedFile[]): void;
   readonly files: readonly PublishedFile[];
   install(): () => void;
@@ -179,6 +192,7 @@ export function libraryServer(): LibraryServer {
     cut: false,
     bodies: "serve",
     answer: undefined,
+    pack: undefined,
     get files() {
       return files;
     },
@@ -194,6 +208,7 @@ export function libraryServer(): LibraryServer {
         if (server.cut) throw new TypeError("network is down");
         if (url === "/api/root") return Response.json({ protocol_version: 1, root });
         if (url === "/api/dag") return Response.json(manifestOf(root, files));
+        if (server.pack && url.startsWith("/api/pack")) return server.pack(packOf(files.filter(inPack(url))), url);
         const file = files.find((entry) => normalized(entry.url) === url || url === `/api/blob/${entry.hash}`);
         if (!file) return new Response("missing", { status: 404 });
         const how = server.answer?.(file) ?? server.bodies;

@@ -3,7 +3,7 @@ import { sessionState } from "../session.ts";
 import { onSessionToken } from "../session-token.ts";
 import { readAgg } from "./agg.ts";
 import { pwaDownloadsEnabled, pwaNetworkAvailable, pwaOfflineAvailable } from "../pwa.ts";
-import { downloadLimits } from "../retry-limits.ts";
+import { downloadLimits, packLimits } from "../retry-limits.ts";
 import { serverGate } from "../server-gate.ts";
 import { resetAdoption, scheduleAdoption } from "./adopt.ts";
 import { audioRows, deleteBlob, getBlobRecord, hasBlob } from "./blobs.ts";
@@ -16,6 +16,7 @@ import {
   nativeAudioCacheAvailable,
 } from "./media-bridge.ts";
 import { replicaIsOffline } from "./offline-probe.ts";
+import { type FillStep, fillSteps, isChapterBody, type ReplicaWorkerFillItem } from "./packs.domain.ts";
 import { allPathRecords, pathRecordForHash, pathRecords } from "./path-index.ts";
 import {
   currentReplicaPolicy,
@@ -39,15 +40,8 @@ import {
   withWorklistLock,
 } from "./worklist.ts";
 import { AGG_AUDIO, isAudioKind } from "./schema.domain.ts";
-import {
-  joinRemoteUrl,
-  type ReplicaWorkerFill,
-  type ReplicaWorkerFillItem,
-  type ReplicaWorkerOut,
-  runWithTimeBudget,
-  replicaWorkerSessionMessage,
-  spawnReplicaWorker,
-} from "./worker.ts";
+import { runWithTimeBudget, replicaWorkerSessionMessage, spawnReplicaWorker } from "./worker.ts";
+import { joinRemoteUrl, type ReplicaWorkerFill, type ReplicaWorkerOut } from "./worker-messages.ts";
 
 let remoteBase = "";
 let origins: string[] = [];
@@ -91,6 +85,8 @@ export function absoluteReplicaUrl(pathOrUrl: string): string {
 const inFlight = new Map<string, number>();
 /** A worker message that never arrives must not wedge the pump forever. */
 export const IN_FLIGHT_STALE_MS = 120_000;
+/** When the worker last said something: a long batch is not a lost one. */
+let workerHeardAt = 0;
 /** Hashes posted by replayWorklist; only those live on the persisted worklist. */
 const replayPosted = new Set<string>();
 let pullRunning: Promise<void> | null = null;
@@ -133,7 +129,7 @@ function settle(hash: string): void {
 
 function pruneStaleInFlight(now: number): void {
   for (const [hash, started] of inFlight) {
-    if (now - started > IN_FLIGHT_STALE_MS) inFlight.delete(hash);
+    if (now - Math.max(started, workerHeardAt) > IN_FLIGHT_STALE_MS) inFlight.delete(hash);
   }
 }
 
@@ -247,6 +243,7 @@ async function dropFromWorklist(hash: string): Promise<void> {
 }
 
 async function onWorkerMessage(msg: ReplicaWorkerOut): Promise<void> {
+  workerHeardAt = Date.now();
   if (browserDownloadsPaused()) return;
   switch (msg.type) {
     case "ready":
@@ -268,6 +265,12 @@ async function onWorkerMessage(msg: ReplicaWorkerOut): Promise<void> {
       else serverGate.failed(Date.now(), msg.retryAfterMs);
       downloadLimits.failed(msg.hash, msg.failure, Date.now());
       settle(msg.hash);
+      return;
+    case "pack":
+      if (msg.failure === "unanswered") serverGate.failed(Date.now(), msg.retryAfterMs);
+      else serverGate.answered();
+      if (msg.failure) packLimits.failed(msg.pack, msg.failure, Date.now());
+      else packLimits.succeeded(msg.pack);
       return;
     case "full":
       try {
@@ -310,10 +313,10 @@ function ensureWorker(): Worker | null {
   return worker;
 }
 
-function fillMessage(items: ReplicaWorkerFillItem[]): ReplicaWorkerFill {
+function fillMessage(steps: readonly FillStep[]): ReplicaWorkerFill {
   return {
     type: "fill",
-    items,
+    steps,
     persistFullSizeArtwork: currentReplicaPolicy().persistFullSizeArtwork,
   };
 }
@@ -338,16 +341,20 @@ export async function storedTextPaths(): Promise<Set<string> | null> {
   return out;
 }
 
-/** What a reader needs first: the way into a book, its card, its text. */
-const FILL_ORDER = ["list", "card-backdrop", "text", "spoken", "units"];
-function fillRank(kind: string): number {
-  const at = FILL_ORDER.indexOf(kind);
-  return at < 0 ? FILL_ORDER.length : at;
+/** Listed bodies that are not stored, in the order of the manifest. */
+export async function missingTextArt(): Promise<ReplicaWorkerFillItem[]> {
+  return (await missingBodies()).missing;
 }
 
-/** Listed bodies that are not stored, in the order to fetch them. */
-export async function missingTextArt(): Promise<ReplicaWorkerFillItem[]> {
-  const out: ReplicaWorkerFillItem[] = [];
+interface MissingBodies {
+  readonly missing: ReplicaWorkerFillItem[];
+  /** The chapter bodies that the library lists for each book, stored or not. */
+  readonly listed: ReadonlyMap<string, number>;
+}
+
+async function missingBodies(): Promise<MissingBodies> {
+  const missing: ReplicaWorkerFillItem[] = [];
+  const listed = new Map<string, number>();
   const seen = new Set<string>();
   // What tells the older versions in the statistics.
   await seedKnownBodies();
@@ -358,9 +365,11 @@ export async function missingTextArt(): Promise<ReplicaWorkerFillItem[]> {
     if (isAudioKind(kind) || seen.has(hash)) continue;
     if (!persistBodyForKind(kind)) continue;
     seen.add(hash);
-    if (!present.has(hash)) out.push({ hash, url, kind, bytes });
+    const book = kind === "list" ? undefined : rec.path.slice(0, rec.path.indexOf("/"));
+    if (book && isChapterBody(kind)) listed.set(book, (listed.get(book) ?? 0) + 1);
+    if (!present.has(hash)) missing.push({ hash, url, kind, bytes, ...(book ? { book } : {}) });
   }
-  return out.sort((a, b) => fillRank(a.kind) - fillRank(b.kind));
+  return { missing, listed };
 }
 
 async function presentAudioHashes(): Promise<Set<string>> {
@@ -439,6 +448,7 @@ export function pullMissingTextArt(): Promise<void> {
 /** The reader asked for the downloads again: nothing has to wait any longer. */
 export function retryFill(): void {
   downloadLimits.clear();
+  packLimits.clear();
   serverGate.expectAnswer(Date.now());
   refusedAt = undefined;
   forgetFullDevice();
@@ -459,7 +469,7 @@ async function runPull(): Promise<void> {
     schedulePull(waitForRoomMs(now));
     return;
   }
-  const missing = await missingTextArt();
+  const { missing, listed } = await missingBodies();
   // Bodies may have arrived in another tab, or before the app was closed.
   scheduleAdoption();
   const items = missing.filter((item) => downloadLimits.mayTry(item.hash, now));
@@ -470,7 +480,11 @@ async function runPull(): Promise<void> {
     return;
   }
   const w = ensureWorker();
-  let batch = items;
+  let steps = fillSteps(items, {
+    listed: (book) => listed.get(book) ?? 0,
+    mayTry: (pack) => w !== null && packLimits.mayTry(pack, now),
+    failedBefore: (hash) => downloadLimits.retryAt(hash) !== undefined,
+  });
   if (serverGate.resting(now)) {
     // The gate does not see the worker's requests, so the batch asks for them.
     if (serverGate.nextAt(now) > now || (w && !serverGate.admit(now))) {
@@ -478,10 +492,11 @@ async function runPull(): Promise<void> {
       return;
     }
     // A resting server gets a single request.
-    batch = items.slice(0, 1);
+    steps = [{ items: steps[0]?.items.slice(0, 1) ?? [] }];
   }
+  const batch = steps.flatMap((step) => step.items);
   for (const item of batch) inFlight.set(item.hash, now);
-  if (w) w.postMessage(fillMessage(batch));
+  if (w) w.postMessage(fillMessage(steps));
   else await fillOnMainThreadAndDrain(batch);
 }
 
@@ -525,7 +540,7 @@ export async function replayWorklist(): Promise<void> {
     const w = ensureWorker();
     if (w) {
       for (const item of items) replayPosted.add(item.hash);
-      w.postMessage(fillMessage(items));
+      w.postMessage(fillMessage([{ items }]));
       return;
     }
     const policy = currentReplicaPolicy();

@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  joinRemoteUrl,
-  replicaWorkerInitMessage,
-  runWithTimeBudget,
-} from "./worker.ts";
+import { replicaWorkerInitMessage, runWithTimeBudget } from "./worker.ts";
+import { joinRemoteUrl } from "./worker-messages.ts";
 
 test("worker constructor payload includes remoteBase and origins", () => {
   const msg = replicaWorkerInitMessage("https://example.test", [

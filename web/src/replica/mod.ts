@@ -46,7 +46,7 @@ import {
   setReplicaRemote,
 } from "./sync.ts";
 import { listedVersion } from "./update.domain.ts";
-import { joinRemoteUrl } from "./worker.ts";
+import { joinRemoteUrl } from "./worker-messages.ts";
 import { installReplicaSpike } from "./spike.ts";
 
 export { applyDag, getBlob, hasBlob, joinRemoteUrl, putBlob };
