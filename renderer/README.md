@@ -148,7 +148,16 @@ Fences and indented blocks keep their text. For a title and marked lines, write 
 
 The theme shows numbers for five lines or more, for a listing with marked lines, or when the fence asks for them with `ts line-numbers`. The theme counts lines with CSS and gives each number an empty spoken alternative. The `line:n` targets are always present. A host can show numbers on all listings with `.doc [data-code] [data-target]::before { display: inline-block; }` or hide them all with `.doc [data-code] [data-target]::before { display: none; }`.
 
-`render` and `renderTree` take an optional `languages` array. It replaces the [defaults](src/languages/defaults.ts). Import `languages` and the `CodeLanguage` type from `liveview-renderer/languages` to extend them. Each entry supplies a name, aliases, display label, licence and a lazy TextMate grammar with the same name. Include notices for the grammar and its dependencies in `THIRD-PARTY-NOTICES`. An unknown name stays on plain code and gets one information report per occurrence. An unnamed block stays plain silently.
+`render` and `renderTree` take an optional `languages` array. It replaces the [defaults](src/languages/defaults.ts). Import `languages` and the `CodeLanguage` type from `liveview-renderer/languages` to extend them. Each entry supplies a name, aliases, display label, licence and a lazy TextMate grammar with the same name. Include notices for the grammar and its dependencies in `THIRD-PARTY-NOTICES`. An unknown name stays on plain code and gets one information report per occurrence. An unnamed block and the case-insensitive names `text`, `txt`, `plain` and `plaintext` stay plain silently. The SSH grammar also accepts `sshd-config`, `sshd_config`, `sshdconfig` and `ssh_config`.
+
+Set `codeLabels` to change captions at publication. Use lowercase keys. A fence spelling wins over its registered language name. A title in the source stays the title. This changes neither the code nor its block id.
+
+```ts
+const page = await render(source, {
+  lang: "en",
+  codeLabels: { shellscript: "terminal", zsh: "Z shell", "": "Example" },
+});
+```
 
 Publish with Shiki's JavaScript engine. Each worker compiles an immutable language entry once, on first use, including simultaneous requests. Each has an isolated grammar registry so another page cannot add injections. Each block starts with fresh lexer state. Lines of 4,096 UTF-16 units or more stay plain to bound grammar work. Pages without registered code never load Shiki.
 
@@ -172,6 +181,22 @@ CommonMark, with GitHub's tables, strikethrough, task items and bare addresses, 
 - A bare web address stops at `（）。，；：！？、「」『』【】《》`. Use an explicit Markdown link or angle brackets when the punctuation is part of the address.
 - An image comes from a relative address. One that stands alone in its paragraph is a block, and its `alt` is the text.
 - Front matter is `---` on the first line, keys, and `---` again. It is taken off and returned as text: the renderer needs none of it, and which keys exist is for the host to decide. A document that starts with a rule keeps it.
+
+### Footnotes
+
+Use a label without spaces. Indent further paragraphs, lists or code fences by four spaces.
+
+```md
+Check the gauge.[^level] Read it again at dusk.[^level]
+
+[^level]: Use the lower edge of the pointer.
+
+    Record the time beside the reading.
+```
+
+References are numbered by first use. The ordered list at the end links back to every occurrence. The list and links work in print and without scripts. Labels follow `lang` (Chinese for `zh` and its subtags, English otherwise). A call inside a link label follows the link so both remain usable. A missing note stays visible as typed.
+
+IDs use a digest of the document by default. When combining documents, pass a unique `namespace` per mount, especially for identical sources. For example, use `render(source, { lang: "en", namespace: "left" })` and `"right"` for the other copy. The namespace does not change block records.
 
 ### Heading fragments
 
@@ -203,6 +228,8 @@ Each has a `level`, a stable `code`, a `message`, `line` and `column` from 1, an
 |---|---|---|
 | `unsupported` | error | Content beyond a [limit](#performance) |
 | `component`, `component-syntax` | error | A component failed or the container structure is invalid. Definitions may add their own codes |
+| `missing-footnote` | error | A reference has no definition |
+| `unused-footnote` | information | No reference reaches this definition |
 | `unknown-language` | information | An unregistered fence name |
 | `DIAGRAM_NOT_READ`, `DIAGRAM_NOT_DRAWN` | error | An invalid diagram or unsupported diagram kind. Other diagram errors report differences between the source and drawing |
 | `invalid-formula` | error | KaTeX could not read a formula. The location is its opening dollar sign |
@@ -227,13 +254,33 @@ Each has a `level`, a stable `code`, a `message`, `line` and `column` from 1, an
 - Contract 3 gives code kind `code`, tag `pre`, and the Markdown body with LF line endings, without fence delimiters or the newline separating the closing fence. Spaces, tabs and blank lines count. As elsewhere, an empty body has no record. A line has target `line:3`, and a range such as `line:3-5` includes both ends. Like table cells these are implicit, absent from `targets`. Language, title and marks are outside the digest.
 - Contract 4 gives alerts and details component titles and their own ids. The body follows as ordinary blocks. Unchanged text retains its digest.
 - Contract 4 adds component targets and inline values. A component's description provides its text. Its slots follow in order as separate blocks. Only the initial text of a value contributes to the digest.
+- Each call contributes its displayed number to canonical text. A calling block has `footnoteCalls` in reading order. Each entry gives the note's `number` from 1 and `at`, the zero-based UTF-16 position of its first digit. Every block in that note has `footnote` equal to that number. A narrator can follow a call or read all notes at the end. Return links are chrome. These optional fields sit outside the digest.
 - Every table record has `headerRows`, outside the digest. Markdown contributes one header row. HTML may have none, one or several. `row:n` and `cell:r,c` count body rows from 1, skipping all header rows. For example, with two header rows, `cell:1,2` is the second cell of the third row in the canonical text. Columns count cells from 1 in source order. `col:c` includes header cells. Pass the record to `locate(root, record, target)` to use its count. The id form reads the count from the rendered table.
 - Call `announce(root, { block: id, target })` before scrolling. It opens enclosing details and dispatches one `place` event. Pass null at the end. Then `locate(root, id, target)` returns visible matches for `block`, a code line or range, `row:1`, `col:2`, `cell:1,2` (header excluded from row numbers), or a component key. Changed blocks resolve as a whole. Stale ids match nothing.
 - The id is the digest of kind, text and inline formulas, then `.2`, `.3` for repeated content. Moving a block keeps its id.
-- In the page, `data-block`, `data-kind` and `data-line` are on the element. Text inside a nested `data-block`, such as a list in a list item, belongs to that block alone.
+- By default, `data-block`, `data-kind` and `data-line` are on the element. Text inside a nested `data-block`, such as a list in a list item, belongs to that block alone.
 - A change of ids, text or grammar raises `CONTRACT` and is a breaking release.
 
 ## Styles
+
+### Send just the styles a page uses
+
+The complete imports above still work. For a static site, collect the ordered module names below when building the page and pass them to the host's CSS bundler. Include the result before the first paint. The selector runs at publication only.
+
+```ts
+import { render } from "liveview-renderer";
+import { stylesFor } from "liveview-renderer/styles";
+
+const page = await render(source, { lang: "en", sourceLines: false, compact: true });
+const sheets = stylesFor(page.html, "theme");
+```
+
+Use `"none"` for no sheets, `"base"` for sizing or `"theme"` for both layers with Inter. For example, a page with just prose and a diagram selects `base/core.css`, `base/diagram.css`, `theme/core.css`, `fonts/inter.css` and `theme/diagram.css`, each under `liveview-renderer/`. Keep relative font URLs intact. Include KaTeX when the page contains formulas. Add external components' own sheets yourself.
+
+For direct imports, `base/{chart,diagram,figure,tabs}.css` and `theme/{callout,chart,diagram,explore,figure,listing,results,steps,tabs,walkthrough}.css` are separate entries. `theme/parts.css` supplies shared headers, slots, icons and disclosures, including fold. Walkthrough uses the steps sheet too. Add `variants.css` after the theme or pick the groups you use from `variants/{labels,cards,code,wide,headings,tabs}.css` in that order. The code group includes the header and line number options. The tabs group includes joined bars.
+
+`sourceLines: false` omits `data-line` and `data-sourcepos` for hosts without editor links. Source lines remain in the block list. `compact: true` on `render` shortens safe HTML data attributes, including empty values. The parsed DOM keeps their values. Use selectors rather than matching quote characters in serialized markup. `toHtml(tree, true)` gives the same compact spelling for a tree. Both options leave block ids, heading anchors and line targets intact.
+
 
 The page is complete semantic HTML without any stylesheet. The following styles are optional:
 
@@ -391,10 +438,12 @@ Speed is part of the contract. `just renderer-check` fails when one of these doe
 | Diagram styles, font declaration and imports after gzip | 3,200 bytes | 2,785 |
 | Component styles after gzip | 2,700 bytes | 2,551 |
 | Inter WOFF2 | 50,000 bytes | 48,256 |
-| The package's own code, minified, after gzip | 54,000 bytes | 52,640 |
-| Language registry with grammars, minified and gzipped | 170,000 bytes | 159,807 |
+| The package's own code, minified, after gzip | 54,500 bytes | 54,035 |
+| Language registry with grammars, minified and gzipped | 170,000 bytes | 159,819 |
 | Reader script, minified and gzipped | 15,000 bytes | 14,205 |
 | Contract with DOM lookup, minified and gzipped | 2,200 bytes | 1,229 |
+
+Footnote parsing, localised links, narration offsets and compact output add 500 bytes to the publishing budget. The reader budget stays unchanged.
 
 Responsive tick selection, reference labels and control placement add 2,000 bytes to the publishing budget, 1,000 to the reader and 200 to the component styles. The shared expression kernel, control bindings and live SVG updates add 9,300 bytes to the full reader limit. Publishing controls, readouts and chart geometry adds 4,000 bytes to the own-code limit and their styles add 500 bytes to the component limit.
 

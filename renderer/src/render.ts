@@ -8,7 +8,7 @@ const defaults: Options["defaults"] = {
   load: async tree => (await import("./catalog/defaults.ts")).forPage(tree),
 };
 
-export type RenderOptions = Omit<Options, "languages" | "defaults"> & Partial<Pick<Options, "languages">>;
+export type RenderOptions = Omit<Options, "languages" | "defaults"> & Partial<Pick<Options, "languages">> & { readonly compact?: boolean };
 
 export function renderTree(source: string, options: RenderOptions): Promise<TreeResult> {
   return build(source, { languages, defaults, ...options });
@@ -17,5 +17,5 @@ export function renderTree(source: string, options: RenderOptions): Promise<Tree
 /** The same source and version give the same bytes. */
 export async function render(source: string, options: RenderOptions): Promise<RenderResult> {
   const { tree, components: _components, ...rest } = await renderTree(source, options);
-  return { html: toHtml(tree), ...rest };
+  return { html: toHtml(tree, options.compact), ...rest };
 }

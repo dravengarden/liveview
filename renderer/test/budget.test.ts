@@ -12,7 +12,7 @@ const SIZES: Readonly<Record<string, number>> = {
   "base.css": 700,
   "theme.css": 3000,
   "variants.css": 1800,
-  "own code": 54_000,
+  "own code": 54_500,
   contract: 2200,
   languages: 170_000,
   diagramStyles: 3200,

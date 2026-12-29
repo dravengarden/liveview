@@ -16,6 +16,10 @@ import type { Files, Resource } from "./units.ts";
 export interface RenderOptions {
   /** Language of the document, as a BCP 47 tag such as `en` or `zh-CN`. */
   readonly lang: string;
+  /** Distinguishes footnotes when the host mounts the same text more than once. */
+  readonly namespace?: string;
+  readonly sourceLines?: boolean;
+  readonly codeLabels?: Readonly<Record<string, string>>;
   /**
    * File hashes or image metadata supplied by the host, by path from the document.
    * With it, an image whose file is not there is an error.
@@ -42,9 +46,9 @@ export interface RenderResult {
 }
 
 const LABELS = {
-  en: { open: "To do", done: "Done", table: "Table", drawing: "Drawing", math: "Formula",
+  en: { notes: "Footnotes", back: "Back to reference", open: "To do", done: "Done", table: "Table", drawing: "Drawing", math: "Formula",
     code: "Code", copy: "Copy", copied: "Copied", failed: "Copy failed" },
-  zh: { open: "未完成", done: "已完成", table: "表格", drawing: "图", math: "公式",
+  zh: { notes: "脚注", back: "返回引用", open: "未完成", done: "已完成", table: "表格", drawing: "图", math: "公式",
     code: "代码", copy: "复制", copied: "已复制", failed: "复制失败" },
 } satisfies Record<string, Labels>;
 
@@ -54,8 +58,8 @@ export interface TreeResult extends Omit<RenderResult, "html"> {
   readonly components?: Readonly<Record<string, ComponentData>>;
 }
 
-async function read(source: string, { files, catalog, defaults, lang }: RenderOptions) {
-  const parsed = parseMarkdown(source, files, catalog ?? defaults);
+async function read(source: string, { files, catalog, defaults, lang, namespace }: RenderOptions) {
+  const parsed = parseMarkdown(source, files, catalog ?? defaults, namespace, lang);
   if (!catalog && !parsed.hasRawBlocks) {
     const problems: Problem[] = [];
     // SAFETY: the parser records every raw block, even inside quotes, tables and lists.
@@ -74,9 +78,9 @@ export async function renderTree(source: string, options: RenderOptions): Promis
   const { lang, languages } = options;
   const { parsed, blocks, components, problems, resources, listings, equations } = await read(source, options);
   const { report, frontMatter } = parsed;
-  const { title, outline, list, roots } = placeBlocks(blocks, lang, components);
+  const { title, outline, list, roots } = placeBlocks(blocks, lang, components, options.sourceLines);
   const formulas: Formulas = equations.length ? (await import("./typeset.ts")).typeset(equations, report) : new Map();
-  const styles = listings.length ? await prepareCode(listings, languages, report) : new Map();
+  const styles = listings.length ? await prepareCode(listings, languages, report, options.codeLabels) : new Map();
   const labels = /^zh(?:-|$)/i.test(lang) ? LABELS.zh : LABELS.en;
   const tags = new Map<string, string>();
   const page = { roots, labels, formulas, styles, components, tags, problems };

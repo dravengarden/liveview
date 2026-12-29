@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { mathResources } from "../src/core/math-resources.ts";
 import type { RenderResult } from "../src/core/render.ts";
 import { interResources } from "../src/fonts/entry.ts";
+import { stylesFor } from "../src/styles/entry.ts";
 import { clientScript } from "./client.ts";
 
 const styles = new URL("../src/styles/", import.meta.url);
@@ -43,46 +44,18 @@ export async function previewPage(
   result: RenderResult,
   { images = new Map(), baseOnly = false, hostCss = "" }: PreviewOptions = {},
 ): Promise<string> {
-  const names = baseOnly ? ["base.css"] : ["base.css", "theme.css", "ink.css"];
-  const css = await Promise.all(names.map((name) => readFile(new URL(name, styles), "utf8")));
   const { html, title, blocks, problems } = result;
-  if (html.includes('data-component="figure@1"')) {
-    css.push(await readFile(new URL("../components/figure/base.css", styles), "utf8"));
-    if (!baseOnly) css.push(await readFile(new URL("../components/figure/theme.css", styles), "utf8"));
-  }
-  if (!baseOnly && html.includes('data-component="listing@1"')) {
-    css.push(await readFile(new URL("../components/listing/theme.css", styles), "utf8"));
-  }
-  if (!baseOnly && /data-(?:steps|guide)=/.test(html)) {
-    css.push(await readFile(new URL("../components/steps/theme.css", styles), "utf8"));
-    if (html.includes('data-component="walkthrough@1"')) css.push(await readFile(new URL("../components/walkthrough/theme.css", styles), "utf8"));
-  }
-  if (html.includes('data-component="tabs@1"')) {
-    css.push(await readFile(new URL("../components/tabs/base.css", styles), "utf8"));
-    if (!baseOnly) css.push(await readFile(new URL("../components/tabs/theme.css", styles), "utf8"));
-  }
-  if (!baseOnly && /data-(?:tone|disclosure|header)=/.test(html)) {
-    css.push(await readFile(new URL("../parts/theme.css", styles), "utf8"));
-    css.push(await readFile(new URL("../components/callout/theme.css", styles), "utf8"));
-  }
-  if (html.includes('data-component="chart@1"')) {
-    css.push(await readFile(new URL("../components/chart/base.css", styles), "utf8"));
-  }
-  for (const name of ["explore", "results", "chart"]) {
-    if (!baseOnly && html.includes('data-component="' + name + '@1"')) {
-      css.push(await readFile(new URL("../components/" + name + "/theme.css", styles), "utf8"));
-    }
-  }
-  if (html.includes('data-component="diagram@1"')) {
-    const diagram = new URL("../src/components/diagram/", import.meta.url);
-    css.push(await readFile(new URL("base.css", diagram), "utf8"));
-    if (!baseOnly) {
+  const sheets = stylesFor(html, baseOnly ? "base" : "theme");
+  const css: string[] = [];
+  for (const sheet of sheets) {
+    if (sheet === interResources[0]) {
+      if (!sheets.includes("liveview-renderer/theme/diagram.css")) continue;
       const font = await readFile(new URL(import.meta.resolve(interResources[1])));
-      const face = await readFile(new URL(import.meta.resolve(interResources[0])), "utf8");
+      const face = await readFile(new URL(import.meta.resolve(sheet)), "utf8");
       css.push(face.replace("./inter-latin-wght-normal.woff2", "data:font/woff2;base64," + font.toString("base64")));
-      css.push(await readFile(new URL("theme.css", diagram), "utf8"));
-    }
+    } else css.push(await readFile(new URL(import.meta.resolve(sheet)), "utf8"));
   }
+  if (!baseOnly) css.push(await readFile(new URL("ink.css", styles), "utf8"));
   if (html.includes("data-formula=")) css.push(await mathCss());
   return `<!doctype html>
 <html lang="${escapeHtml(blocks.lang)}" data-theme="default" data-color-scheme="light">
@@ -99,7 +72,7 @@ ${html.replace(/(<img src=")([^"]*)/g, (_, tag: string, src: string) => tag + (i
       `<li>${escapeHtml(`${level}, line ${line}, column ${column}: ${message} (${code})`)}</li>`
     ).join("")
   }</ul></aside>
-<script>${PAGE_SCRIPT}</script>${/data-(?:copy-code|component)=/.test(html) ? `<script type="module">${await clientScript(html)} enhance(document.querySelector(".doc"));</script>` : ""}
+<script>${PAGE_SCRIPT}</script>${/data-(?:copy-code|component)[ =>]/.test(html) ? `<script type="module">${await clientScript(html)} enhance(document.querySelector(".doc"));</script>` : ""}
 </html>
 `;
 }

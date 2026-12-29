@@ -6,6 +6,7 @@ export {
   type BlockRecord,
   CONTRACT,
   type Formula,
+  type FootnoteCall,
   type Target,
 } from "./blocks.domain.ts";
 export { blockDigest, blockIds, textDigest } from "./digest.domain.ts";

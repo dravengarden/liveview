@@ -50,6 +50,7 @@ export type Inline =
     readonly kind: "link";
     /** Checked and percent-encoded; relative addresses are for the host to resolve. */
     readonly href: string;
+    readonly call?: { readonly id: string; readonly number: number };
     readonly title?: string;
     /** The text is the address itself, so nothing may change in it. */
     readonly bare: boolean;
@@ -86,6 +87,7 @@ export type Block<Extra = never> =
     readonly line: number;
     /** Number of the first item, or null for a list without numbers. */
     readonly start: number | null;
+    readonly notes?: boolean;
     readonly items: readonly ListItem<Extra>[];
   }
   | { readonly kind: "quote"; readonly line: number; readonly blocks: readonly Block<Extra>[] }
@@ -140,6 +142,7 @@ export type TaskState = "open" | "done";
 export interface ListItem<Extra = never> {
   readonly line: number;
   readonly task: TaskState | null;
+  readonly note?: { readonly id: string; readonly number: number; readonly calls: readonly string[] };
   /** The item's own text, in a list without blank lines; otherwise empty. */
   readonly content: readonly Inline[];
   readonly blocks: readonly Block<Extra>[];

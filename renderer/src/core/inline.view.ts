@@ -33,6 +33,9 @@ function unitView(inline: Inline, formulas: Formulas): Child {
     case "image":
       return imageView(inline);
     case "link":
+      if (inline.call) return element("sup", {}, element("a", {
+        id: inline.call.id, role: "doc-noteref", href: inline.href, "aria-label": inline.title,
+      }, inlineView(inline.children, formulas)));
       return element("a", { href: inline.href, title: inline.title }, inlineView(inline.children, formulas));
   }
 }

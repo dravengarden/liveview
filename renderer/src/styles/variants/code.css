@@ -1,0 +1,37 @@
+/* The scope ends at the listing. Inline code and charts keep the page palette. */
+:where(.doc[data-doc-code="dark"]) figure:where([data-code]) { color-scheme: dark; }
+:where(.doc[data-doc-code="light"]) figure:where([data-code]) { color-scheme: light; }
+:where(.doc[data-doc-code]) figure:where([data-code]) {
+  --doc-surface: light-dark(#fffdf9, #1a1d26);
+  --doc-line: light-dark(#e2ddd5, #383e4a);
+  --doc-muted: light-dark(#6b666e, #c2c6d0);
+  --doc-code-variable: light-dark(#883351, #f5a9be);
+  --doc-code-entity: light-dark(#244f97, #96c6ff);
+  --doc-code-constant: light-dark(#914112, #f6bc82);
+  --doc-code-string: light-dark(#116044, #8bdcb4);
+  --doc-code-keyword: light-dark(#80348a, #d9a9fc);
+  --doc-code-comment: light-dark(#605d66, #b9b6c1);
+  --doc-code-mark: light-dark(#f3ede4, #282c39);
+  color: var(--doc-code-fg, light-dark(#242129, #f2efe9));
+  background: var(--doc-code-bg, var(--doc-surface));
+  border: 1px solid var(--doc-line);
+}
+:where(.doc[data-doc-code] [data-code]) figcaption {
+  background: var(--doc-code-head, transparent);
+  border-bottom: 1px solid var(--doc-line);
+  border-radius: inherit;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+:where(.doc[data-doc-code] [data-code]) button { border: 1px solid var(--doc-line); }
+:where(.doc[data-doc-header="marked"] [data-code] > figcaption)::before {
+  content: "";
+  width: .65em;
+  height: .65em;
+  border-radius: 50%;
+  background: #fa6a57;
+  box-shadow: 1.1em 0 #f4bd41, 2.2em 0 #72bd5b;
+  margin-inline-end: 2.2em;
+}
+:where(.doc[data-doc-lines="on"] [data-code] [data-target])::before { display: inline-block; }
+:where(.doc[data-doc-lines="off"] [data-code] [data-target])::before { display: none; }

@@ -1,0 +1,25 @@
+@media screen {
+  :where(.doc[data-doc-tabs="pills"]) div:where([role=tablist]) { gap: .5em; border: 0; }
+  :where(.doc[data-doc-tabs="pills"]) button:where([role=tab]) {
+    background: var(--doc-surface);
+    border: 1px solid var(--doc-line);
+    color: var(--doc-text);
+    border-radius: 99em;
+    padding-inline: 1em;
+  }
+  :where(.doc[data-doc-tabs="pills"]) button:where([role=tab][aria-selected=true]) {
+    background: var(--doc-accent);
+    color: var(--doc-tab-ink, var(--doc-page));
+    border-color: transparent;
+  }
+  :where(.doc[data-doc-join] [data-tabs]:has(> [data-slot] > [data-panel]:not([data-inactive]) > [data-slot] > [data-code]:first-child)) > div:where([role=tablist]) {
+    background: var(--doc-tab-bar, var(--doc-surface));
+    padding: .4em .6em;
+    border-radius: var(--doc-corner-xs) var(--doc-corner-xs) 0 0;
+  }
+  :where(.doc[data-doc-join]) section:where([role=tabpanel]:has(> [data-slot] > [data-code]:first-child)) { margin-block-start: 0; }
+  :where(.doc[data-doc-join] [role=tabpanel] > [data-slot]) > figure:where([data-code]:first-child) {
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
+  }
+}

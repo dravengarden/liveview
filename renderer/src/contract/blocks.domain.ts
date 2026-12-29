@@ -19,6 +19,12 @@ export interface Formula {
   readonly tex: string;
 }
 
+export interface FootnoteCall {
+  readonly number: number;
+  /** UTF-16 position of the printed reference in the caller’s canonical text. */
+  readonly at: number;
+}
+
 export interface BlockRecord {
   /** The hash, or `hash.2` for the second block with the same content. */
   readonly id: string;
@@ -42,6 +48,9 @@ export interface BlockRecord {
   readonly spoken?: string;
   /** Tables only. Leading rows excluded from row and cell targets, including zero. Outside the digest. */
   readonly headerRows?: number;
+  /** Number of the endnote containing this block. */
+  readonly footnote?: number;
+  readonly footnoteCalls?: readonly FootnoteCall[];
   readonly formulas: readonly Formula[];
   /** The parts a component declares. Lines, rows and cells need no entry. */
   readonly targets: readonly Target[];

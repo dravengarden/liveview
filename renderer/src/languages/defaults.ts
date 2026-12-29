@@ -54,7 +54,7 @@ export const languages: readonly CodeLanguage[] = [
     grammar: async () => (await import("@shikijs/langs/move")).default },
   { name: "haskell", label: "Haskell", aliases: ["hs"], licence: "BSD-3-Clause",
     grammar: async () => (await import("@shikijs/langs/haskell")).default },
-  { name: "ssh-config", label: "SSH config", aliases: ["sshconfig"], licence: "ISC",
+  { name: "ssh-config", label: "SSH config", aliases: ["sshconfig", "ssh_config", "sshdconfig", "sshd_config", "sshd-config"], licence: "ISC",
     grammar: async () => (await import("@shikijs/langs/ssh-config")).default },
   { name: "graphql", label: "GraphQL", aliases: ["gql"], licence: "MIT",
     grammar: async () => (await import("@shikijs/langs/graphql")).default },

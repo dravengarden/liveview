@@ -22,7 +22,7 @@ function add(nodes: Node[], children: readonly Child[]): void {
 const VOID = new Set(["br", "hr", "img", "input"]);
 
 /** Every text and value is escaped here, so no view has to think of it. */
-export function toHtml({ children }: { readonly children: readonly Node[] }): string {
+export function toHtml({ children }: { readonly children: readonly Node[] }, compact = false): string {
   let html = "";
   for (const node of children) {
     if (node.type === "text") {
@@ -33,9 +33,15 @@ export function toHtml({ children }: { readonly children: readonly Node[] }): st
     for (const name in node.properties) {
       const value = node.properties[name];
       if (value === undefined || value === false) continue;
-      html += value === true ? ` ${name}=""` : ` ${name}="${escape(String(value))}"`;
+      // Unquoted values are safe only for a narrow alphabet. Restrict this
+      // to data attributes so that SVG and browser controls stay unchanged.
+      const raw = value === true ? "" : String(value);
+      html += " " + name;
+      if (compact && name.startsWith("data-") && /^[\w.:@-]*$/.test(raw)) {
+        if (raw) html += "=" + raw;
+      } else html += `="${escape(raw)}"`;
     }
-    html += VOID.has(node.tagName) ? ">" : `>${toHtml(node)}</${node.tagName}>`;
+    html += VOID.has(node.tagName) ? ">" : `>${toHtml(node, compact)}</${node.tagName}>`;
   }
   return html;
 }
