@@ -5,7 +5,7 @@ import { readAgg } from "./agg.ts";
 import { pwaDownloadsEnabled, pwaNetworkAvailable, pwaOfflineAvailable } from "../pwa.ts";
 import { downloadLimits } from "../retry-limits.ts";
 import { serverGate } from "../server-gate.ts";
-import { cancelAdoption, scheduleAdoption } from "./adopt.ts";
+import { resetAdoption, scheduleAdoption } from "./adopt.ts";
 import { deleteBlob, getBlobRecord, hasBlob } from "./blobs.ts";
 import { fetchBody } from "./fetch-body.ts";
 import { bodyKnownPresent, noteBodyPresent, seedKnownBodies } from "./known-bodies.ts";
@@ -151,7 +151,7 @@ export function resetFillState(): void {
   clearTimeout(pullTimer);
   pullDueAt = Infinity;
   refusedAt = undefined;
-  cancelAdoption();
+  resetAdoption();
 }
 
 export function fillInFlightCount(): number {

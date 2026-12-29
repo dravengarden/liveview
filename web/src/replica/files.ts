@@ -4,6 +4,7 @@
 
 import { getBlobRecord, noteBlobAccess } from "./blobs.ts";
 import { documentPath } from "./chapter-images.domain.ts";
+import { rereadStaleIndex } from "./manifest.ts";
 import { pathRecord, pathRecords } from "./path-index.ts";
 import { replicaUsable } from "./policy.ts";
 import { rereadRecord } from "./reread.ts";
@@ -62,11 +63,6 @@ function recordsFor(path: string, edition: Edition | undefined): PathRecord[] {
   return paths.flatMap((known) => pathRecord(known) ?? []);
 }
 
-/** Whether the manifest lists the file, so that a stored copy may exist. */
-export function listsFile(path: string): boolean {
-  return replicaUsable() && listed(path).length > 0;
-}
-
 async function fileOf(rec: PathRecord): Promise<Blob | undefined> {
   for (const version of rec.next ? [rec, rec.next] : [rec]) {
     const row = await getBlobRecord(version.hash);
@@ -81,6 +77,8 @@ async function fileOf(rec: PathRecord): Promise<Blob | undefined> {
 export async function storedFile(path: string, edition?: Edition): Promise<Blob | undefined> {
   if (!replicaUsable()) return undefined;
   try {
+    // A path this tab never heard of may be from a manifest that another applied.
+    if (listed(path).length === 0 && !await rereadStaleIndex()) return undefined;
     const records = recordsFor(path, edition);
     for (const rec of records) {
       const file = await fileOf(rec);

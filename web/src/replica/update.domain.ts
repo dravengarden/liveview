@@ -78,9 +78,9 @@ export function transcriptHash(
 export interface SettleOptions {
   /** This device downloads everything the server lists. */
   readonly complete: boolean;
-  /** The images that a stored chapter text names; undefined while it is not
-   *  known, and then the chapter waits. */
-  readonly images: (hash: string) => readonly string[] | undefined;
+  /** The images that the stored text of the chapter at `path` names; undefined
+   *  while it is not known, and then the chapter waits. */
+  readonly images: (path: string, hash: string) => readonly string[] | undefined;
   /** Whether waiting for a body is pointless: the server keeps failing to give
    *  it, while it does answer. */
   readonly givenUp: (hash: string) => boolean;
@@ -167,7 +167,7 @@ function imagesHere(
   { images, givenUp }: SettleOptions,
 ): boolean {
   if (files.size === 0) return true;
-  return images(hash)?.every((image) => {
+  return images(path, hash)?.every((image) => {
     const listed = imageRecords(files, path, image);
     return listed.length === 0 || listed.some((rec) =>
       stored(rec.hash) || stored(listedVersion(rec).hash) || givenUp(listedVersion(rec).hash)

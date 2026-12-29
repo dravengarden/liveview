@@ -9,7 +9,8 @@ import type { ExcalidrawData } from "@/components/viewers/excalidraw.domain.ts";
 import type { Typeset } from "@/components/viewers/latex.domain.ts";
 import { readingOffline } from "@/connectivity.ts";
 import { ensureScript, ensureStyle, publicAsset } from "@/ensureAsset";
-import { fileType, listsFile, storedFile } from "@/replica/mod.ts";
+import { fileType, storedFile } from "@/replica/mod.ts";
+import { replicaUsable } from "@/replica/policy.ts";
 import { elementsLackSession, sessionBlobUrl } from "@/session-media.ts";
 import type { Attach } from "./dom-host.ts";
 import { FileUnavailable, type OpenFile } from "./reader.service.ts";
@@ -51,7 +52,7 @@ export function openFile(
   const signedIn = elementsLackSession();
   // A blob is shown apart from the page, and a browser's PDF viewer refuses to
   // run there. Only an image is always as good from this device.
-  const fromDevice = listsFile(path) &&
+  const fromDevice = replicaUsable() &&
     (signedIn || readingOffline() || fileType(path).startsWith("image/"));
   if (!signedIn && !fromDevice) return Effect.succeed({ url: fileUrl(path), blob: false });
   return Effect.acquireRelease(

@@ -84,6 +84,9 @@ export async function startDevice(): Promise<Device> {
       resetPathIndex();
       resetKnownBodies();
       resetFillState();
+      // A new run knows nothing of the server.
+      resetServerReachability();
+      serverGate.answered();
       await initReplica("eager");
     },
     async close() {

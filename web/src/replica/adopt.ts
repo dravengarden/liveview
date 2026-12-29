@@ -2,8 +2,10 @@
 // stored, and delete what they replaced.
 
 import { applyCachedDelta } from "./agg.ts";
+import { pwaNetworkAvailable } from "../pwa.ts";
 import { downloadLimits } from "../retry-limits.ts";
 import { serverGate } from "../server-gate.ts";
+import { serverReachability } from "../serverReachability.ts";
 import { audioInUse, noteAudioInUse } from "./audio-in-use.ts";
 import { presentHashesIn } from "./blobs.ts";
 import { storedImages } from "./chapter-images.domain.ts";
@@ -55,7 +57,10 @@ function firstBatch(changes: readonly PathChange[]): readonly PathChange[] {
   return changes.slice(0, end);
 }
 
-/** The images that stored chapter texts name, by the text's hash. */
+/** Chapters with the same words in other places name other files. */
+const textKey = (path: string, hash: string): string => `${path}\0${hash}`;
+
+/** The images that stored chapter texts name, by {@link textKey}. */
 let imagesOf: ReadonlyMap<string, readonly string[]> = new Map();
 
 /** Read what the chapters of the update name. Not in the transaction that adopts:
@@ -69,21 +74,34 @@ async function readImages(): Promise<void> {
     const blobs = txn.objectStore(STORE_BLOBS);
     const present = await presentHashesIn(blobs);
     for (const { path, hash } of texts) {
-      const before = known.get(hash);
-      if (before) images.set(hash, before);
+      const key = textKey(path, hash);
+      const before = known.get(key);
+      if (before) images.set(key, before);
       if (before || !present.has(hash)) continue;
       const row = await idbRequest(blobs.get(hash) as IDBRequest<BlobRecord | undefined>);
-      if (row?.data) images.set(hash, storedImages(path, row.data));
+      if (row?.data) images.set(key, storedImages(path, row.data));
     }
   });
   imagesOf = images;
 }
 
+/** Whether the library server itself answered since the app started. */
+let libraryAnswered = false;
+
+/** The server said what it publishes. What waited only for a sign of life from it
+ *  may go on. */
+export function noteLibraryAnswered(): void {
+  libraryAnswered = true;
+  scheduleAdoption();
+}
+
 /** A failure only counts against a body while the server is there: a device
- *  without a network must keep the chapter that is complete. */
+ *  without a network must keep the chapter that is complete. In a browser the
+ *  replica's offline probe never tells, and at the start nobody does. */
 function givenUp(hash: string): boolean {
   const now = Date.now();
-  return !replicaIsOffline() && !serverGate.resting(now) && downloadLimits.hopeless(hash, now);
+  return libraryAnswered && serverReachability() === "reachable" &&
+    !replicaIsOffline() && pwaNetworkAvailable() && !serverGate.resting(now) && downloadLimits.hopeless(hash, now);
 }
 
 type Step = "stale" | "done" | "more";
@@ -104,7 +122,7 @@ async function adoptBatch(): Promise<Step> {
       const present = await presentHashesIn(blobs);
       const changes = settle(pathRecords(), (hash) => present.has(hash), {
         complete,
-        images: (hash) => imagesOf.get(hash),
+        images: (path, hash) => imagesOf.get(textKey(path, hash)),
         givenUp,
         inUse: audioInUse(),
       }).changes;
@@ -182,7 +200,9 @@ export function scheduleAdoption(): void {
   }, ADOPT_DELAY_MS);
 }
 
-export function cancelAdoption(): void {
+/** Test seam: the app is closed. */
+export function resetAdoption(): void {
+  libraryAnswered = false;
   clearTimeout(timer);
   timer = undefined;
 }

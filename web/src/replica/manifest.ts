@@ -4,7 +4,7 @@ import { forEachCursor, idbRequest, withTxn } from "./idb.ts";
 import { mutateWorklistInTxn, withWorklistLock } from "./worklist.ts";
 import { forgetKnownBodies } from "./known-bodies.ts";
 import { nativeAudioCacheAvailable } from "./media-bridge.ts";
-import { adoptPathIndex } from "./path-index.ts";
+import { adoptPathIndex, indexedRoot } from "./path-index.ts";
 import { currentReplicaPolicy } from "./policy.ts";
 import {
   type BlobRecord,
@@ -300,6 +300,24 @@ export async function hydratePathIndex(): Promise<void> {
     return await readRootFrom(txn.objectStore(STORE_META));
   });
   adoptPathIndex(records, root);
+}
+
+let rereading: Promise<boolean> | undefined;
+
+/** Read the index again when another tab applied a manifest since. Whether it
+ *  did; shared, because every image of a chapter may ask at once. */
+export function rereadStaleIndex(): Promise<boolean> {
+  rereading ??= (async () => {
+    if (await readRoot() === indexedRoot()) return false;
+    // Not while a manifest is being applied here: its index is the newer one.
+    return await withWorklistLock(async () => {
+      if (await readRoot() !== indexedRoot()) await hydratePathIndex();
+      return true;
+    });
+  })().finally(() => {
+    rereading = undefined;
+  });
+  return rereading;
 }
 
 export async function readRoot(): Promise<string | null> {

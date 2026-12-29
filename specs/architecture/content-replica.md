@@ -34,7 +34,7 @@ A DAG application MUST update paths, blob metadata, totals, root and dropped-nat
 
 A path whose new body is not stored MUST keep serving the stored one. The path row keeps the served version in `hash` and names the listed one in `next`; the served version moves, and the old body goes, only once the new one is stored. A chapter's text, transcript, units, narration and marks move together, so a chapter is always of one version. A chapter also waits for the images it names and the manifest lists, of its own edition where there are several; the picture it had serves until then, and an older version of the same picture is enough. A chapter that moved keeps its old place until its new one is stored, on a device that downloads the library. A version that is stored completely is taken over before the next manifest is applied, and so is one whose predecessor is no longer stored. Interrupting an update at any point, by a cut network, a closed app or a failed write, leaves every resource that opened before able to open offline.
 
-An image, a transcript or units that the server keeps failing to give MUST NOT hold a chapter's text back for ever. The text is taken over without it once the server refused it (4xx) three times within a day, or once it failed ten times in a row, which takes more than eight hours; and only while the server answers, so a device without a network keeps the chapter that is complete. The missing body stays on the list of downloads. A full device is no such failure: it keeps the complete old chapter until there is room. A server lists a transcript and units for markdown only; the replica ignores those that an earlier server lists for HTML chapters.
+An image, a transcript or units that the server keeps failing to give MUST NOT hold a chapter's text back for ever. The text is taken over without it once the server refused it (4xx) three times within a day, or once it failed ten times in a row, which takes more than eight hours; and only while the server answers. That needs a library root or manifest from the server since the app started, no failed request after it, and no sign from the shell or the browser that the network is gone: offline, or not yet known, keeps the chapter that is complete. The missing body stays on the list of downloads. A full device is no such failure: it keeps the complete old chapter until there is room. A server lists a transcript and units for markdown only; the replica ignores those that an earlier server lists for HTML chapters.
 
 `root` stays the last complete one while bodies other than audio are outstanding, and `root:pending` records the manifest that is under way. An earlier reader bundle ignores both additions: it finds the served version in `hash`, applies the manifest again, and can be replaced by this one again without loss.
 
@@ -44,10 +44,13 @@ An image, a transcript or units that the server keeps failing to give MUST NOT h
 - Verified-by: `test:web/src/replica/interrupted-update.test.ts::a chapter that moved within its book opens at its old place until the new one is stored`
 - Verified-by: `test:web/src/replica/interrupted-update.test.ts::a chapter waits for the images it names, and keeps its old ones until then`
 - Verified-by: `test:web/src/replica/interrupted-update.test.ts::an image that the server keeps refusing holds its chapter back for three tries`
+- Verified-by: `test:web/src/replica/interrupted-update.test.ts::an app that starts without a network keeps the chapter whose image was refused before`
+- Verified-by: `test:web/src/replica/interrupted-update.test.ts::two chapters with the same words wait for the images of their own directory`
 - Verified-by: `test:web/src/replica/interrupted-update.test.ts::a chapter that moved keeps its old place until its images are here too`
 - Verified-by: `test:web/src/replica/interrupted-update.test.ts::an HTML chapter is updated although it has no transcript and no units`
 - Verified-by: `test:web/src/replica/interrupted-update.test.ts::the only readable version of a chapter outlives the next update`
 - Verified-by: `test:web/src/replica/local-read.test.ts::a device that downloads nothing by itself gets an update with its images when it is read`
+- Verified-by: `test:web/src/replica/local-read.test.ts::one reading is enough to fetch an update with its images, however slowly it is stored`
 - Verified-by: `test:web/src/retry-limits.test.ts::nothing waits for an address after three refusals, or ten failures in a row`
 - Verified-by: `test:src/http/manifest_tests.rs::an_html_chapter_is_listed_without_a_transcript_or_units`
 - Verified-by: `test:web/src/replica/interrupted-update.test.ts::a write that fails half-way through an update changes nothing`
@@ -147,11 +150,12 @@ A response MUST be stored under a manifest hash only when it can be that body. W
 
 ### req-rp0015: Images of a chapter come from the device
 
-A chapter names its images by path. The reader MUST look the path up in the manifest and show the stored copy, of the shown edition where there are several, without a request, also when another tab stored it. Only a file the device does not have is asked for at `/api/raw`.
+A chapter names its images by path. The reader MUST look the path up in the manifest and show the stored copy, of the shown edition where there are several, without a request, also when another tab stored it: for a path that its index does not have, a tab compares its root with the stored one and reads the index again once when they differ. Only a file the device does not have is asked for at `/api/raw`.
 
 - Verified-by: `test:web/src/replica/offline-start.test.ts::a chapter's images come from this device, with their type`
 - Verified-by: `test:web/src/replica/offline-start.test.ts::an image of the shown edition is preferred to another edition's`
 - Verified-by: `test:web/src/replica/offline-start.test.ts::an image that another tab updated is found`
+- Verified-by: `test:web/src/reader/figures.test.ts::an image at a path that only another tab knows of comes from this device`
 - Verified-by: `test:web/src/reader/figures.test.ts::an image of a downloaded chapter comes from this device, without a request`
 
 ## Known Implementation Deviations

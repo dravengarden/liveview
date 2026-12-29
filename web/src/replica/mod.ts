@@ -74,7 +74,7 @@ export {
   removeKeptAudio,
   scheduleEvictUnpinnedAudioToFit,
 } from "./gc.ts";
-export { type Edition, fileType, listsFile, storedFile } from "./files.ts";
+export { type Edition, fileType, storedFile } from "./files.ts";
 export { libraryEvicted } from "./evicted.ts";
 export { storageFull } from "./storage.ts";
 export {

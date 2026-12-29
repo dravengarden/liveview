@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { listsFile, storedFile } from "./files.ts";
+import { storedFile } from "./files.ts";
 import { idbRequest, withTxn } from "./idb.ts";
 import { putBlob } from "./blobs.ts";
 import { replicaContentFetch, resetReplica } from "./mod.ts";
@@ -55,11 +55,9 @@ test("a chapter's images come from this device, with their type", async () => {
   await device.fill("root-1", FIRST);
   device.server.cut = true;
   await device.relaunch();
-  assert.equal(listsFile("harbour/img/map.svg"), true);
   const image = await storedFile("harbour/img/map.svg", { lang: "en", rendition: "text" });
   assert.equal(image?.type, "image/svg+xml");
   assert.equal(await image?.text(), "<svg><!-- harbour early --></svg>");
-  assert.equal(listsFile("harbour/img/none.svg"), false);
   assert.equal(await storedFile("harbour/img/none.svg"), undefined);
 });
 

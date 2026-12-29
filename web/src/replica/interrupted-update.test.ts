@@ -9,7 +9,7 @@ import { getBlobRecord } from "./blobs.ts";
 import { storedFile } from "./files.ts";
 import { closeReplicaDb, idbRequest, withTxn } from "./idb.ts";
 import { applyDag, parseManifest } from "./manifest.ts";
-import { refreshReplicaManifest, replicaAppliedRoot } from "./mod.ts";
+import { refreshReplicaManifest, replicaAppliedRoot, setReplicaOfflineProbe } from "./mod.ts";
 import type { BlobRecord, MetaRecord, PathRecord } from "./schema.domain.ts";
 import { assertOpens, type Device, download, read, startDevice } from "./testing/device.ts";
 import {
@@ -452,4 +452,62 @@ test("a manifest is applied as published when nothing was stored", async () => {
   assert.equal(await storedRoot(), "root-2");
   await download();
   await assertOpens(SECOND.filter((file) => file.kind !== "audio"));
+});
+
+test("an app that starts without a network keeps the chapter whose image was refused before", async () => {
+  const redrawn = illustrated("root-2", "The first tide, redrawn.", "new.png");
+  await device.fill("root-1", DRAWN);
+  device.server.answer = (file) =>
+    file.path.includes("new.png") ? new Response(null, { status: 404 }) : undefined;
+  await device.update("root-2", redrawn);
+  const image = fileAt(redrawn, "harbour/text/en/img/new.png#asset");
+  const { url, path } = fileAt(DRAWN, "harbour/text/en/01.md");
+  for (let tries = 1; tries < REFUSALS_PER_DAY; tries++) downloadLimits.failed(image.hash, "refused", Date.now());
+
+  device.server.cut = true;
+  // As a browser reports it: the replica's own probe tells of native apps only.
+  setReplicaOfflineProbe(() => false);
+  await device.relaunch();
+  await adoptStoredUpdates();
+  assert.equal(await read(url), fileAt(DRAWN, path).body, "nothing is known of the server yet");
+  assert.equal(await imageBody("img/old.png"), "picture old.png");
+  await refreshReplicaManifest();
+  await adoptStoredUpdates();
+  assert.equal(await read(url), fileAt(DRAWN, path).body, "the server does not answer");
+
+  device.server.cut = false;
+  await refreshReplicaManifest();
+  const navigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { onLine: false } });
+  try {
+    await adoptStoredUpdates();
+    assert.equal(await read(url), fileAt(DRAWN, path).body, "the browser lost its network");
+  } finally {
+    if (navigator) Object.defineProperty(globalThis, "navigator", navigator);
+    else Reflect.deleteProperty(globalThis, "navigator");
+  }
+  await adoptStoredUpdates();
+  assert.equal(await read(url), fileAt(redrawn, path).body);
+});
+
+test("two chapters with the same words wait for the images of their own directory", async () => {
+  const twins = (root: string, words: string, image: string): PublishedFile[] =>
+    withLists(root, [
+      ...harbour({
+        "a/01.md": { text: `${words} <img src="${image}">` },
+        "b/01.md": { text: `${words} <img src="${image}">` },
+      }),
+      imageFile("harbour", `a/${image}`, `a ${image}`),
+      imageFile("harbour", `b/${image}`, `b ${image}`),
+    ]);
+  const [before, after] = [twins("root-1", "Tide.", "old.png"), twins("root-2", "Ebb.", "new.png")];
+  await device.fill("root-1", before);
+  device.server.answer = (file) => file.path.includes("b/new.png") ? "fail" : "serve";
+  await device.update("root-2", after);
+  device.server.cut = true;
+  const [a, b] = ["a", "b"].map((dir) => `harbour/text/en/${dir}/01.md`) as [string, string];
+  // One body serves both, with the path of one of them.
+  assert.match(String(await read(fileAt(after, a).url)), /Ebb/);
+  assert.match(String(await read(fileAt(before, b).url)), /Tide/);
+  assert.equal(await imageBody("b/old.png"), "b old.png");
 });

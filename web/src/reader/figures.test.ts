@@ -84,3 +84,37 @@ test("an image of a downloaded chapter comes from this device, without a request
       await device.close();
     }
   }));
+
+test("an image at a path that only another tab knows of comes from this device", () =>
+  withDocument(async () => {
+    const { startDevice } = await import("@/replica/testing/device.ts");
+    const { bookFiles, imageFile, withLists } = await import("@/replica/testing/library.ts");
+    const { adoptPathIndex, allPathRecords, indexedRoot } = await import("@/replica/path-index.ts");
+    const device = await startDevice();
+    const stored: Blob[] = [];
+    URL.createObjectURL = (blob) => `blob:reader/${stored.push(blob as Blob)}`;
+    URL.revokeObjectURL = () => undefined;
+    try {
+      const book = bookFiles("harbour", { "01.md": { text: "Tide." } });
+      await device.fill("root-1", withLists("root-1", book));
+      const older = allPathRecords();
+      const root = indexedRoot();
+      await device.fill("root-2", withLists("root-2", [...book, imageFile("harbour", "img/new.png", "new")]));
+      // This tab still has the index it had before the other one's update.
+      adoptPathIndex(older, root);
+      device.server.cut = true;
+      const body = document.createElement("div");
+      // Shown in another edition than the one that has the file.
+      body.innerHTML = '<p><img src="img/new.png"><img src="img/none.png"></p>';
+      const images = createChapterImages({ lang: "fr", rendition: "text" });
+      wireFigures(body, "harbour/01.md", images, () => {});
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const [added, none] = body.querySelectorAll("img");
+      assert.equal(added?.getAttribute("src"), "blob:reader/1");
+      assert.equal(await stored[0]?.text(), "new");
+      assert.equal(none?.getAttribute("src"), "/api/raw?path=harbour%2Fimg%2Fnone.png");
+      images.dispose();
+    } finally {
+      await device.close();
+    }
+  }));

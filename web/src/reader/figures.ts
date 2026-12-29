@@ -2,7 +2,8 @@
 // SVGs, sized for the column and collected into one lightbox gallery.
 
 import { remoteUrl } from "@/apiBase.ts";
-import { type Edition, listsFile, storedFile } from "@/replica/mod.ts";
+import { type Edition, storedFile } from "@/replica/mod.ts";
+import { replicaUsable } from "@/replica/policy.ts";
 import { elementsLackSession, sessionBlobUrl } from "@/session-media.ts";
 import { chapterImage, type ChapterImage, type Figure } from "./article.domain.ts";
 
@@ -190,7 +191,7 @@ export function createChapterImages(edition?: Edition): ChapterImages {
   return {
     has: (img) => shown.has(img),
     show: (img, image) => {
-      if (!elementsLackSession() && !listsFile(image.path)) return false;
+      if (!elementsLackSession() && !replicaUsable()) return false;
       shown.add(img);
       img.removeAttribute("src");
       const ask = (): void => {

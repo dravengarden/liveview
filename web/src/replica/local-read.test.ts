@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { adoptStoredUpdates } from "./adopt.ts";
 import { storedFile } from "./files.ts";
+import { downloadLimits } from "../retry-limits.ts";
 import { gatedFetch, serverGate } from "../server-gate.ts";
 import { loadPolicy, refreshReplicaManifest, replicaContentFetch, resetReplica } from "./mod.ts";
 import { REPLICA_FRESH_GRACE_MS } from "./schema.domain.ts";
@@ -103,4 +104,31 @@ test("a device that downloads nothing by itself gets an update with its images w
   device.server.cut = true;
   assert.equal(await (await replicaContentFetch(old.url)).text(), late.body);
   assert.equal(await (await storedFile("harbour/img/new.png"))?.text(), "new.png");
+});
+
+test("one reading is enough to fetch an update with its images, however slowly it is stored", async () => {
+  const drawn = (root: string, words: string, image: string) =>
+    withLists(root, [
+      ...bookFiles("harbour", { "01.md": { text: `${words} <img src="img/${image}">` } }),
+      imageFile("harbour", `img/${image}`, image),
+    ]);
+  const [before, after] = [drawn("root-1", "Early.", "old.png"), drawn("root-2", "Late.", "new.png")];
+  await device.fill("root-1", before);
+  // The download of the first library looks for more once it is through.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  loadPolicy("lazy");
+  device.server.publish("root-2", after);
+  // Only the text is left of the group, so nothing else gives it time.
+  device.server.answer = (file) => file.kind === "spoken" || file.kind === "units" ? "fail" : undefined;
+  await refreshReplicaManifest();
+  for (const file of after) {
+    if (file.kind === "spoken" || file.kind === "units") downloadLimits.failed(file.hash, "unanswered", Date.now());
+  }
+  const text = before.find((file) => file.kind === "text");
+  const image = after.find((file) => file.path.includes("new.png"));
+  assert.ok(text && image);
+  device.server.calls.length = 0;
+  await replicaContentFetch(text.url);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.ok(device.server.calls.includes(image.url), String(device.server.calls));
 });

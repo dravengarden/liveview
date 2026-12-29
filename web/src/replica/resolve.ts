@@ -2,7 +2,7 @@ import { ingestDag } from "../audioMediaIndex.ts";
 import { contentReplicaStats } from "./agg.ts";
 import { downloadLimits } from "../retry-limits.ts";
 import { serverGate } from "../server-gate.ts";
-import { scheduleAdoption } from "./adopt.ts";
+import { noteLibraryAnswered, scheduleAdoption } from "./adopt.ts";
 import { getBlob, getBlobRecord, noteBlobAccess } from "./blobs.ts";
 import { isAnswerTo, isBodyOf, isJsonBody, opensAsJson } from "./body-check.ts";
 import { imageRecords, listedFiles, storedImages } from "./chapter-images.domain.ts";
@@ -456,7 +456,9 @@ async function fetchUpdate(rec: PathRecord): Promise<void> {
   for (const path of groupPaths(rec)) await fetchListed(path);
   const text = pathRecord(rec.path);
   if (text?.kind !== "text" || !text.next) return;
-  // The new text is taken over with the images it names.
+  // The new text is taken over with the images it names. It may have come just
+  // now, and is stored a moment after it came.
+  await keptReads();
   const data = (await localRecord(text.next.hash))?.data;
   if (!data) return;
   const files = listedFiles(pathRecords());
@@ -662,7 +664,9 @@ export async function fetchServerRoot(): Promise<string | null> {
   try {
     const { response, data } = await fetchAbsolute(absoluteUrl("/api/root"), budget);
     if (!response.ok) return null;
-    return parseRoot(new TextDecoder().decode(data)).root;
+    const { root } = parseRoot(new TextDecoder().decode(data));
+    noteLibraryAnswered();
+    return root;
   } catch {
     return null;
   }
@@ -699,7 +703,7 @@ async function runManifestRefresh(): Promise<string> {
     const manifest = parseManifest(new TextDecoder().decode(data));
     await applyDag(manifest);
     // What an earlier update brought may be all that this one needs.
-    scheduleAdoption();
+    noteLibraryAnswered();
     ingestDag(manifest.resources);
     return manifest.root;
   } catch {
