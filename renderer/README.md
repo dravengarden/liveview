@@ -88,5 +88,6 @@ just renderer-page chapter.md       # one HTML page in both themes; prints its p
 The code follows the repository's [TypeScript guideline](../specs/architecture/typescript.md). Problems are data and nothing here has a lifetime, so it uses plain functions and no Effect. Also:
 
 - `src/contract/` imports nothing. `src/core/` never imports components, a catalog or code languages; they will be arguments.
+- `src/expression/` imports nothing either. It is the expression language and state kernel of LiveView's Interactive View, offered as `liveview-renderer/expression`.
 - Only `entry.ts` files re-export, and only other packages import them.
 - Write fixtures yourself. Never copy a text from a book or a site. After a deliberate change, record the block lists again with `UPDATE_FIXTURES=1 bun run test`.

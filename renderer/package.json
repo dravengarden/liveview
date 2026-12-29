@@ -7,10 +7,12 @@
   "exports": {
     ".": "./src/entry.ts",
     "./contract": "./src/contract/entry.ts",
+    "./expression": "./src/expression/entry.ts",
     "./styles.css": "./src/styles/document.css"
   },
   "files": [
     "src",
+    "!src/**/*.test.ts",
     "fixtures",
     "CHANGELOG.md"
   ],
@@ -18,7 +20,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint src test tools",
     "authoring": "construct-authoring --root src --tsconfig tsconfig.json",
-    "test": "bun test test"
+    "test": "bun test test src"
   },
   "dependencies": {
     "mdast-util-from-markdown": "2.1.0",

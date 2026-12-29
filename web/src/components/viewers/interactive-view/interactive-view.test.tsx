@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { BlocksView } from "./blocks.view.tsx";
 import { mountDocument } from "./interactive-view.model.ts";
 import { parseInteractiveDocument, type ResolvedBlock } from "./resolve.domain.ts";
-import type { Block, Document } from "./types.domain.ts";
+import type { Block, Document } from "liveview-renderer/expression";
 
 const document = (view: Block[]): Document => ({
   interactiveView: 1,

@@ -25,7 +25,7 @@ import {
   Typography,
 } from "@mui/material";
 import { Add as AddIcon, Remove as RemoveIcon } from "@mui/icons-material";
-import type { InteractiveAction } from "./kernel.domain.ts";
+import type { InteractiveAction } from "liveview-renderer/expression";
 import type { WidgetValue } from "./resolve.domain.ts";
 
 export interface WidgetViewProps {

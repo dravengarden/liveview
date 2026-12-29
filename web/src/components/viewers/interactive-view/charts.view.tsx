@@ -38,7 +38,7 @@ import {
   ZAxis,
 } from "recharts";
 import type { AxisDomain, Candle, Plot, PlotOverlay, Series } from "./charts.domain.ts";
-import type { InteractiveAction } from "./kernel.domain.ts";
+import type { InteractiveAction } from "liveview-renderer/expression";
 import type { Dock, MetricValue } from "./resolve.domain.ts";
 import { WidgetView } from "./widgets.view.tsx";
 

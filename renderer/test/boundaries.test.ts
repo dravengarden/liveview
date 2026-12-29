@@ -36,7 +36,8 @@ const DEFAULTS = ["src/components/", "src/catalog/", "src/languages/"];
 
 /** Names that would tie a rule to a browser, a process or a moment. */
 const AMBIENT = new Set([
-  "document", "window", "navigator", "localStorage", "indexedDB", "fetch", "process", "Bun", "Date", "crypto",
+  "document", "window", "navigator", "location", "localStorage", "sessionStorage", "indexedDB", "globalThis", "fetch",
+  "WebSocket", "XMLHttpRequest", "requestAnimationFrame", "process", "Bun", "Date", "performance", "crypto",
 ]);
 
 interface Import {
@@ -67,7 +68,7 @@ function read(path: string, text: string): Source {
       // An address that is computed cannot be checked, so it never passes.
       const specifier = argument && ts.isStringLiteralLike(argument) ? argument.text : "(computed)";
       imports.push({ specifier, typeOnly: false });
-    } else if (ts.isIdentifier(node) && AMBIENT.has(node.text) && !isMemberName(node)) {
+    } else if (ts.isIdentifier(node) && AMBIENT.has(node.text) && !isMemberName(node) && !isGivenDate(node)) {
       ambient.push(node.text);
     }
     ts.forEachChild(node, visit);
@@ -81,6 +82,16 @@ const isMemberName = ({ parent, text }: ts.Identifier): boolean =>
   (ts.isPropertyAccessExpression(parent) && parent.name.text === text) ||
   ((ts.isPropertyAssignment(parent) || ts.isPropertySignature(parent)) && parent.name.getText() === text);
 
+/** `new Date(text)` reads what it is given; only without an argument is it the present. */
+const isGivenDate = ({ parent, text }: ts.Identifier): boolean =>
+  text === "Date" && ts.isNewExpression(parent) && (parent.arguments?.length ?? 0) > 0;
+
+/** Folders that import nothing from outside, so that any host can use them alone. */
+const ALONE = [
+  { folder: "src/contract/", why: "the contract has no dependencies" },
+  { folder: "src/expression/", why: "the expression language has no dependencies" },
+];
+
 const packageOf = (specifier: string): string =>
   specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/");
 
@@ -88,11 +99,12 @@ const packageOf = (specifier: string): string =>
 function violations(source: Source, known: ReadonlySet<string>): readonly string[] {
   const { path } = source;
   const isDomain = path.endsWith(".domain.ts");
+  const alone = ALONE.find(({ folder }) => path.startsWith(folder));
   return [
     ...source.imports.flatMap(({ specifier, typeOnly }) => {
       const say = (why: string): string => `${path} imports ${specifier}: ${why}`;
       if (!specifier.startsWith(".")) {
-        if (path.startsWith("src/contract/")) return [say("the contract has no dependencies")];
+        if (alone) return [say(alone.why)];
         if (isDomain) return [say("a domain module imports only domain modules")];
         const name = packageOf(specifier);
         return ALLOWED.includes(name) || (typeOnly && TYPES_ONLY.has(name)) ? [] : [say("not a declared dependency")];
@@ -102,9 +114,7 @@ function violations(source: Source, known: ReadonlySet<string>): readonly string
       return [
         ...(target.endsWith("entry.ts") ? [say("entry files are for other packages")] : []),
         ...(isDomain && !target.endsWith(".domain.ts") ? [say("a domain module imports only domain modules")] : []),
-        ...(path.startsWith("src/contract/") && !target.startsWith("src/contract/")
-          ? [say("the contract has no dependencies")]
-          : []),
+        ...(alone && !target.startsWith(alone.folder) ? [say(alone.why)] : []),
         ...(path.startsWith("src/core/") && DEFAULTS.some((folder) => target.startsWith(folder))
           ? [say("the core takes its defaults as arguments")]
           : []),
@@ -134,14 +144,14 @@ function inCycles(sources: readonly Source[]): readonly string[] {
 
 async function sources(): Promise<readonly Source[]> {
   const paths = (await readdir(join(ROOT, "src"), { recursive: true }))
-    .filter((path) => /\.tsx?$/.test(path)).map((path) => `src/${path}`).sort();
+    .filter((path) => /(?<!\.test)\.tsx?$/.test(path)).map((path) => `src/${path}`).sort();
   return Promise.all(paths.map(async (path) => read(path, await readFile(join(ROOT, path), "utf8"))));
 }
 
 test("the source imports only itself and declared public packages", async () => {
   const all = await sources();
   const known = new Set(all.map(({ path }) => path));
-  assert.ok(known.has("src/core/render.ts") && known.has("src/contract/entry.ts"));
+  assert.ok(known.has("src/core/render.ts") && known.has("src/contract/entry.ts") && known.has("src/expression/entry.ts"));
   assert.deepEqual(all.flatMap((source) => violations(source, known)), []);
   assert.deepEqual(inCycles(all), []);
 });
@@ -163,9 +173,10 @@ test("the lock file names no registry of the machine that wrote it", async () =>
 });
 
 test("the checks detect each kind of violation", () => {
-  const known = new Set(["src/core/a.ts", "src/core/a.domain.ts", "src/entry.ts", "src/languages/rust.ts"]);
+  const known = new Set(["src/core/a.ts", "src/core/a.domain.ts", "src/expression/a.domain.ts", "src/entry.ts", "src/languages/rust.ts"]);
   const count = (path: string, text: string): number => violations(read(path, text), known).length;
   assert.equal(count("src/core/b.ts", 'import type { Text } from "mdast";\nimport "react-dom/server";\nimport "./a.ts";'), 0);
+  assert.equal(count("src/expression/b.domain.ts", 'import "./a.domain.ts"; new Date("2020-01-01");'), 0);
   assert.equal(count("src/core/b.ts", "const { document } = page; page.fetch(); const x = { process: 1 };"), 1);
   for (
     const [path, text] of [
@@ -182,6 +193,11 @@ test("the checks detect each kind of violation", () => {
       ["src/contract/b.ts", 'import "react";'],
       ["src/contract/b.ts", 'import type { A } from "../core/a.domain.ts";'],
       ["src/core/b.ts", "Date.now();"],
+      ["src/core/b.ts", "new Date();"],
+      ["src/expression/b.ts", 'import { useState } from "react";'],
+      ["src/expression/b.ts", 'import type { Block } from "../core/a.domain.ts";'],
+      ["src/expression/b.domain.ts", 'document.querySelector("a");'],
+      ["src/expression/b.domain.ts", 'globalThis["fetch"]("a");'],
     ] as const
   ) {
     assert.equal(count(path, text), 1, text);

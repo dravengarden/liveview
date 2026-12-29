@@ -23,7 +23,7 @@ import type { AlertColor } from "@mui/material";
 import type { ChartEnvironment } from "./charts.view.tsx";
 import type { Inline, ProseLine } from "./prose.domain.ts";
 import type { MetricValue, ResolvedBlock } from "./resolve.domain.ts";
-import type { CalloutKind } from "./types.domain.ts";
+import type { CalloutKind } from "liveview-renderer/expression";
 import { WidgetView } from "./widgets.view.tsx";
 
 // recharts is heavy — code-split it so only chapters with a chart pull the chunk.
