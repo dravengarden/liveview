@@ -23,7 +23,9 @@ export class ShelfPreferences extends Context.Service<ShelfPreferences, {
 
 /** The server did not accept a change; the last acknowledged folders stand. */
 export class OrganizationRejected extends Data.TaggedError("OrganizationRejected")<{
+  /** Why, in words for the reader. */
   readonly message: string;
+  readonly cause?: unknown;
 }> {}
 
 /** The reader's own folders. Reads come from the replica when offline; a

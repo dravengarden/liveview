@@ -102,7 +102,9 @@ function OrganizerSheet(): ReactNode {
   const [busy, setBusy] = useState(false);
   const error = AsyncResult.isFailure(attempt) && !attempt.waiting
     ? Option.match(Cause.findErrorOption(attempt.cause), {
-      onNone: () => "",
+      // Interrupted, and so not known to be made. A defect does not get here:
+      // `useConstructResult` throws it.
+      onNone: () => t("landing.organizationUnavailable"),
       onSome: (rejected) => rejected.message,
     })
     : "";
