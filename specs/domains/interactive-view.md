@@ -68,10 +68,10 @@ signals from the committed snapshot using bounded fixpoint evaluation,
 and pass the updated kernel to dependent widgets and charts. Reset restores
 initial base values. Derived filters enable cross-filtering; unavailable
 values propagate without presenting nonfinite numbers as valid data.
-See `web/src/components/viewers/interactive-view/kernel.ts`.
+See `renderer/src/expression/kernel.domain.ts`.
 
-- Verified-by: `test:web/src/components/viewers/interactive-view/expr.test.ts::with stores absent cells as null, never the UNAVAILABLE symbol`
-- Verified-by: `test:web/src/components/viewers/interactive-view/expr.test.ts::with does not mutate the input rows`
+- Verified-by: `test:renderer/src/expression/expr.test.ts::with stores absent cells as null, never the UNAVAILABLE symbol`
+- Verified-by: `test:renderer/src/expression/expr.test.ts::with does not mutate the input rows`
 
 ### req-1v0006: Layout and binding validation
 

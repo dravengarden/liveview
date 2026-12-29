@@ -3,12 +3,12 @@ import {
   applyAction,
   buildSpec,
   computeValues,
+  type Document,
   initialState,
   type InteractiveAction,
   kernelOf,
-} from "./kernel.domain.ts";
+} from "liveview-renderer/expression";
 import { type ResolvedBlock, resolveDocument } from "./resolve.domain.ts";
-import type { Document } from "./types.domain.ts";
 
 export interface MountedDocument {
   readonly blocks: Atom.Atom<readonly ResolvedBlock[]>;

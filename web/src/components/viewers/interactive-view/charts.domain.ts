@@ -3,10 +3,19 @@
 // View adds only theme colours and geometry. Unavailable or empty data resolves
 // to an `empty` plot, never a throw.
 
-import { isUnavailable } from "./expr.domain.ts";
-import type { Kernel, Selection, SignalReader } from "./kernel.domain.ts";
-import { cellNumber, clampBins, numericExtent } from "./numeric.domain.ts";
-import type { ChartField, GroupChart, Overlay, Signal } from "./types.domain.ts";
+import {
+  cellNumber,
+  type ChartField,
+  clampBins,
+  type GroupChart,
+  isUnavailable,
+  type Kernel,
+  numericExtent,
+  type Overlay,
+  type Selection,
+  type Signal,
+  type SignalReader,
+} from "liveview-renderer/expression";
 
 type Row = Record<string, unknown>;
 export type AxisDomain = readonly [number, number] | readonly ["auto", "auto"];
