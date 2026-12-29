@@ -193,7 +193,7 @@ function opening(
     let mounted = "";
     let detach = (): void => undefined;
     const render = (): void => {
-      const { path } = navigation.location.get();
+      const path = navigation.chapter.get().owner?.path ?? null;
       const { content } = navigation.chapter.get();
       const next = path === null || content === null ? "" : `${path} ${content}`;
       if (next === mounted) return;
@@ -368,7 +368,7 @@ test("scrolling the previous text is not a position in the next chapter", () =>
     assert.deepEqual(kept(), {});
     await advance(1_000);
     assert.equal(scroller.scrollTop, 0);
-    assert.deepEqual(kept(), {});
+    assert.deepEqual(kept(), { [TWO]: 0.75 });
   }));
 
 test("this device's own position is restored at once and stays", () =>

@@ -176,7 +176,9 @@ before loading a module. A chapter uses the renderer's CSS and client from
 its own publication. Opening it MUST NOT fetch the optional block index or
 run legacy enrichment.
 
-The reader MUST save outgoing positions before removing the chapter. Conversion
+The displayed chapter MUST own its edition, position and read-along target
+until the replacement body commits. Save pending progress against the
+outgoing layout before removing either representation. Conversion
 and persistence of scroll shares MUST wait for final block heights. Back owns
 navigation until the restored page arrives, even if narration advances.
 The reader MUST retain scroll share alongside local block positions and

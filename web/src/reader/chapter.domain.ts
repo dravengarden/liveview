@@ -20,6 +20,7 @@ export type ChapterOutcome =
   | { kind: "loaded"; data: FileContent; untranslated: UntranslatedNotice | null };
 
 export interface ChapterRequest {
+  section?: string | undefined;
   path: string;
   lang: string;
   rendition: string;
@@ -33,6 +34,8 @@ export function chapterUrl({ path, lang, rendition }: ChapterRequest): string {
 
 /** What the reader currently has of the open chapter. */
 export interface ChapterState {
+  /** Committed with the body, independent of a pending navigation. */
+  readonly owner?: ChapterRequest | undefined;
   readonly published?: import("./article.domain.ts").Published | undefined;
   readonly fileType: FileType;
   /** Rendered body; null while the first chapter is loading. */

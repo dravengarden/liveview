@@ -51,9 +51,6 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
   // Bumped when the diagrams are drawn or the column changes width: they are
   // measured and collected again then.
   let drawing = 0;
-  // The chapter whose text is on the page. The path changes first: until the next
-  // text has loaded, scrolling moves the previous chapter's.
-  let shown: { readonly path: string; readonly html: string } | null = null;
   // Showing a chapter is not reading it. Only a scroll away from where the page
   // was put is a position; `placed` is that place, or the last one saved.
   let flush: ((node: HTMLElement) => void) | undefined;
@@ -75,7 +72,8 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
     const startsAtTop = !moved && !unsaved && placed === 0 && !restoring;
     const root = published ? el.querySelector<HTMLElement>(".doc") : null;
     if (root && published) insertPublished(root, published, html);
-    const attached = (): boolean => !root || (root.isConnected && el.contains(root));
+    const body = root ?? el.querySelector(".markdown-body");
+    const attached = (): boolean => !body || (body.isConnected && el.contains(body));
     const staged = (): boolean => !!root && painting(root);
     const position = `lv.block:${edition.rendition}:${edition.lang}:${path}`;
     const find = (id: string): Element | null =>
@@ -89,7 +87,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
     const offset = (): number => Math.max(0, el.scrollTop);
     // Runs on scroll events, but reads the layout only until the reader has moved.
     const noteScroll = (): void => {
-      if (unsaved || !attached() || scroller.current !== el || shown?.path !== path) return;
+      if (unsaved || !attached() || scroller.current !== el) return;
       if ((restoring && gestureAt <= restoredAt) || Math.abs(offset() - placed) <= 1) return;
       moved = true;
       unsaved = true;
@@ -99,7 +97,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
     // The section that the link to this chapter named, until the reader moves on
     // from it. Null while the previous chapter's text is still on the page.
     const namedSection = (): Element | null =>
-      section !== undefined && !moved && shown?.path === path
+      section !== undefined && !moved
         ? find(section)
         : null;
     // Read-along owns the scroll while it is narrating this chapter and following.
@@ -173,7 +171,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
     // time, so it also does no work on display frames.
     const savePosition = (): void => {
       noteScroll();
-      if (!unsaved || !attached() || staged() || scroller.current !== el || shown?.path !== path) return;
+      if (!unsaved || !attached() || staged() || scroller.current !== el) return;
       const max = el.scrollHeight - el.clientHeight;
       if (max <= 0) return;
       placed = offset();
@@ -186,12 +184,20 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
 
     effects.settle([
       {
-        on: [published],
+        on: [path, edition.lang, edition.rendition, published],
+        run: () => {
+          moved = false;
+          unsaved = false;
+          placed = root ? 0 : offset();
+        },
+      },
+      {
+        on: [body, published],
         run: () => root && published?.staged ? paintChapter(root, el, (before, after) => {
           // Settling content above a saved block is not reading progress.
           if (!unsaved && Math.abs(before - placed) <= 1) placed = after;
         }, () => {
-          if (scroller.current !== el || !attached() || shown?.path !== path) return;
+          if (scroller.current !== el || !attached()) return;
           noteScroll();
           if (unsaved) savePosition();
           else if (!moved && !(input?.narrated && deps.readAlong.following.get())) restore();
@@ -201,9 +207,9 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
       // the screen for minutes.
       { on: [], run: holdWakeLock },
       { on: [], run: () => deps.readAlong.attach(el) },
-      { on: [html, published], run: () => published ? mountPublished(el, published, path) : enrichArticle(el, redraw) },
+      { on: [body, html, published], run: () => published ? mountPublished(el, published, path) : enrichArticle(el, redraw) },
       {
-        on: [html, fences],
+        on: [body, html, fences],
         run: () => {
           embeds.set(fences.flatMap((json, i) => {
             const element = el.querySelector<HTMLElement>(`[data-iv-slot="${i}"]`);
@@ -211,10 +217,10 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
           }));
         },
       },
-      { on: [published], run: () => published ? undefined : followRootTheme(el, redraw) },
+      { on: [body, published], run: () => published ? undefined : followRootTheme(el, redraw) },
       {
         // As long as the text itself: a redraw must not load its images again.
-        on: [html],
+        on: [body, html],
         run: () => {
           images = createChapterImages(edition);
           return images.dispose;
@@ -252,12 +258,14 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
         // Progress persistence is deliberately NOT part of the display-frame
         // path: modern WebKit emits `scrollend`, so the hot scroll path stays
         // entirely native. Older engines get a small trailing debounce.
-        on: [path, published],
+        on: [body, path, published],
         run: () => {
           let timer: number | undefined;
           flush = (node) => {
-            if (node !== root || !attached() || !unsaved) return;
-            finishPainting(node);
+            if (node !== body || !attached()) return;
+            noteScroll();
+            if (!unsaved) return;
+            if (root) finishPainting(node);
             savePosition();
           };
           const fallbackScroll = (): void => {
@@ -277,7 +285,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
             el.removeEventListener(event, listener);
             clearTimeout(timer);
             flush = undefined;
-            if (!root) savePosition();
+            if (!body) savePosition();
           };
         },
       },
@@ -296,13 +304,13 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
       {
         // The server may answer long after the chapter has opened. Its position
         // still counts while the reader has not moved, and never moves one who has.
-        on: [path, published],
+        on: [body, path, published],
         run: () => {
           let timer: ReturnType<typeof setTimeout> | undefined;
           const arrive = (): void => {
             clearTimeout(timer);
             noteScroll();
-            if (moved || shown?.path !== path) return;
+            if (moved) return;
             if (input?.narrated && deps.readAlong.following.get()) return;
             if (gestureUnderWay()) timer = setTimeout(arrive, GESTURE_LANDS_MS);
             else restore();
@@ -326,14 +334,8 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
       },
       {
         // Restore the saved position when a document opens.
-        on: [html, path, section, published],
+        on: [body, html, path, section, published],
         run: () => {
-          if (shown?.path !== path && (published || shown?.html !== html)) {
-            moved = false;
-            unsaved = false;
-            placed = root ? 0 : offset();
-          }
-          if (published || shown?.path === path || shown?.html !== html) shown = { path, html };
           // Read-along owns the scroll while it's narrating THIS chapter and
           // following: don't fight it by restoring a saved mid-chapter ratio.
           // When playback carries the view into a NEW chapter, the follow centres
@@ -341,12 +343,12 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
           // the top instead of a stale saved position. A manual scroll flips
           // following off, after which a normal open restores again. Not an input
           // of this effect, so toggling follow never yanks a reader back.
-          if (shown?.path === path && !followsVoice()) restore();
+          if (!followsVoice()) restore();
           return () => stopRestoring();
         },
       },
       {
-        on: [path, published],
+        on: [body, path, published],
         run: () => {
           const onClick = (e: MouseEvent): void => {
             const href = (e.target as HTMLElement).closest("a")?.getAttribute("href");
@@ -402,7 +404,6 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
         scroller.current = null;
         input = null;
         effects.dispose();
-        shown = null;
         effects = createReactions();
         embeds.set(NO_EMBEDS);
         figures.set(NO_FIGURES);

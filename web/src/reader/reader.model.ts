@@ -168,13 +168,14 @@ export const onPlayingPage = Atom.make((get) =>
 );
 
 /** The engine is reading the open text chapter aloud, playing OR paused. */
-export const readingAloud = Atom.make((get) => narrates(get(nowPlaying), get(openPath)));
+const displayedPath = Atom.make((get) => get(readerChapter).owner?.path ?? null);
+export const readingAloud = Atom.make((get) => narrates(get(nowPlaying), get(displayedPath)));
 
 /** What the in-place highlight follows besides the clock. */
 export const narration = Atom.make((get) => ({
   page: get(readerChapter).published?.hash,
   rate: get(transport).loading || get(transport).buffering ? 0 : get(transport).rate,
-  path: get(openPath),
+  path: get(displayedPath),
   nowPlaying: get(nowPlaying),
   playing: get(transport).playing,
   engineIdx: get(spokenLine).currentIdx,

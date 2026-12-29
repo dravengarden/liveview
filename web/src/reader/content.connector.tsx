@@ -192,7 +192,7 @@ function Lightbox(): ReactNode {
 }
 
 function ArticleConnector(slot: ContentConnectorProps): ReactNode {
-  const { html, published } = useAtomValue(articleHtml);
+  const { html, published, documentKey } = useAtomValue(articleHtml);
   const { t } = useAtomValue(i18n);
   const labels = useMemo(() => ({
     contents: t("reader.inChapter"), search: t("reader.search"), missing: t("reader.noMatch"),
@@ -215,6 +215,7 @@ function ArticleConnector(slot: ContentConnectorProps): ReactNode {
   return (
     <>
       <MarkdownArticle
+        documentKey={documentKey}
         html={html}
         published={published}
         labels={labels}

@@ -155,7 +155,7 @@ const showing = (
 ) =>
   valueFixture(ReaderNavigation, {
     location: memoryStore({ path, lang: "en", rendition }),
-    chapter: memoryStore<ChapterState>({ ...NO_CHAPTER, ...chapter }),
+    chapter: memoryStore<ChapterState>({ ...NO_CHAPTER, owner: path ? { path, lang: "en", rendition } : undefined, ...chapter }),
     openFile: inert,
     openChapter: inert,
     retry: inert,

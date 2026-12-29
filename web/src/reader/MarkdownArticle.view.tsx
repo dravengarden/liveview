@@ -5,6 +5,7 @@ export interface MarkdownArticleProps {
   readonly labels?: { readonly contents: string; readonly search: string; readonly missing: string };
   readonly published?: import("./article.domain.ts").Published | undefined;
   /** Server-rendered markdown. Empty shows an empty page. */
+  readonly documentKey?: string;
   readonly html: string;
   /** Fixed comfortable column cap in px (centred). */
   readonly columnWidth: number;
@@ -32,6 +33,7 @@ export interface MarkdownArticleProps {
  *  write it again, or it would wipe what `mountArticle` drew into it. */
 export const MarkdownArticle = memo(function MarkdownArticle({
   html,
+  documentKey,
   published,
   labels,
   columnWidth,
@@ -196,8 +198,8 @@ export const MarkdownArticle = memo(function MarkdownArticle({
           </Box>
         )}
         <Box
-          key={published?.hash}
-          ref={published ? mountDocument : undefined}
+          key={documentKey ?? published?.hash}
+          ref={mountDocument}
           className={published ? "doc" : "markdown-body"}
           lang={published?.lang}
           sx={published ? { ...innerSx, "--doc-leading": String(lineHeight), "--doc-font": "var(--lv-reading-font, system-ui)",
