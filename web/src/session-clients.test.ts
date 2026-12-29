@@ -101,7 +101,7 @@ test("a tab that opened signed out catches up when another signs it in", () =>
 
 test("the app's images and files arrive with its session", () =>
   inBrowser(async () => {
-    const { createSessionImages, wireFigures } = await import("./reader/figures.ts");
+    const { createChapterImages, wireFigures } = await import("./reader/figures.ts");
     const { setSessionToken } = await import("./session-token.ts");
     const { recoverCoverImage } = await import("./native-sync.ts");
     const asked: string[] = [];
@@ -116,7 +116,7 @@ test("the app's images and files arrive with its session", () =>
     }, async () => {
       const body = document.createElement("div");
       body.innerHTML = '<p><img src="map.png" alt="Map"></p>';
-      const images = createSessionImages();
+      const images = createChapterImages();
       const { gallery } = wireFigures(body, "book/chapter.md", images, () => undefined);
       await new Promise((resolve) => setTimeout(resolve, 5));
       assert.deepEqual(asked, ["/api/raw?path=book%2Fmap.png"]);
@@ -170,7 +170,7 @@ test("a redrawn chapter keeps the images it has, and gives them up when it close
       const scroller = document.body.appendChild(document.createElement("div"));
       scroller.innerHTML = '<div class="markdown-body"><img src="map.png#only-light"></div>';
       const img = scroller.querySelector("img");
-      const close = host.mount({ html: "a", fences: [], path: "book/a.md", narrated: false })(
+      const close = host.mount({ html: "a", fences: [], path: "book/a.md", edition: { lang: "en", rendition: "text" }, narrated: false })(
         scroller,
       );
       await redraw(); // while the image loads

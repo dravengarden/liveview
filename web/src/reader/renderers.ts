@@ -7,7 +7,9 @@ import type { ComponentType, ReactNode } from "react";
 import { remoteUrl } from "@/apiBase";
 import type { ExcalidrawData } from "@/components/viewers/excalidraw.domain.ts";
 import type { Typeset } from "@/components/viewers/latex.domain.ts";
+import { readingOffline } from "@/connectivity.ts";
 import { ensureScript, ensureStyle, publicAsset } from "@/ensureAsset";
+import { fileType, listsFile, storedFile } from "@/replica/mod.ts";
 import { elementsLackSession, sessionBlobUrl } from "@/session-media.ts";
 import type { Attach } from "./dom-host.ts";
 import { FileUnavailable, type OpenFile } from "./reader.service.ts";
@@ -41,19 +43,30 @@ declare global {
  *  not serve /api/raw. */
 const fileUrl = (path: string): string => remoteUrl(`/api/raw?path=${encodeURIComponent(path)}`);
 
-/** The open file for an element. In an app that signs in, the element cannot ask
- *  for it itself, and the file arrives as a blob. */
+/** The open file for an element: the stored copy, or its address. In an app that
+ *  signs in, the element cannot ask for it itself, and the file arrives as a blob. */
 export function openFile(
   path: string,
 ): Effect.Effect<OpenFile, FileUnavailable, Scope.Scope> {
-  if (!elementsLackSession()) return Effect.succeed({ url: fileUrl(path), blob: false });
+  const signedIn = elementsLackSession();
+  // A blob is shown apart from the page, and a browser's PDF viewer refuses to
+  // run there. Only an image is always as good from this device.
+  const fromDevice = listsFile(path) &&
+    (signedIn || readingOffline() || fileType(path).startsWith("image/"));
+  if (!signedIn && !fromDevice) return Effect.succeed({ url: fileUrl(path), blob: false });
   return Effect.acquireRelease(
     Effect.tryPromise({
-      try: () => sessionBlobUrl(fileUrl(path)),
+      try: async (): Promise<OpenFile> => {
+        const stored = fromDevice ? await storedFile(path) : undefined;
+        if (stored) return { url: URL.createObjectURL(stored), blob: true };
+        return signedIn
+          ? { url: await sessionBlobUrl(fileUrl(path)), blob: true }
+          : { url: fileUrl(path), blob: false };
+      },
       catch: (cause) => new FileUnavailable({ cause }),
     }),
-    (url) => Effect.sync(() => URL.revokeObjectURL(url)),
-  ).pipe(Effect.map((url) => ({ url, blob: true })));
+    ({ url, blob }) => Effect.sync(() => blob && URL.revokeObjectURL(url)),
+  );
 }
 
 /** KaTeX, when it is already on the page. */

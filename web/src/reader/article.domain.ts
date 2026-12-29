@@ -1,6 +1,12 @@
 // The pure parts of showing one markdown chapter: link and image resolution,
 // Interactive View fences, and the figures the lightbox can open.
 
+/** The edition a chapter is shown in. */
+export interface Edition {
+  readonly lang: string;
+  readonly rendition: string;
+}
+
 /** One zoomable figure, in document order. */
 export interface Figure {
   readonly src: string;
@@ -34,7 +40,14 @@ export function resolveDocPath(currentPath: string | null, ref: string): string 
   return normalized.join("/");
 }
 
-/** Where a chapter image is served from.
+export interface ChapterImage {
+  readonly path: string;
+  readonly url: string;
+  /** The `#…` of the reference; the stylesheet picks the image of a theme by it. */
+  readonly fragment: string;
+}
+
+/** The file behind a chapter image, and where the server has it.
  *
  *  Book images are authored relative to the chapter (e.g. "assets/x.jpg").
  *  Against the SPA origin those resolve to /assets/*, which is the embedded
@@ -44,12 +57,13 @@ export function resolveDocPath(currentPath: string | null, ref: string): string 
  *  URIs and existing /api/ paths need no rewrite (null). A trailing
  *  #only-light/#only-dark fragment is kept so the dual-image CSS switch
  *  (markdown.css) still matches on it. */
-export function chapterImageUrl(currentPath: string | null, src: string): string | null {
+export function chapterImage(currentPath: string | null, src: string): ChapterImage | null {
   if (!src || /^(?:https?:|data:|blob:|\/\/|\/api\/)/.test(src)) return null;
   const hash = src.indexOf("#");
   const pathPart = hash >= 0 ? src.slice(0, hash) : src;
   const fragment = hash >= 0 ? src.slice(hash) : "";
-  return `/api/raw?path=${encodeURIComponent(resolveDocPath(currentPath, pathPart))}${fragment}`;
+  const path = resolveDocPath(currentPath, pathPart);
+  return { path, url: `/api/raw?path=${encodeURIComponent(path)}`, fragment };
 }
 
 export type LinkTarget =
@@ -103,6 +117,8 @@ export function splitFences(html: string): ArticleHtml {
 
 export interface ArticleInput extends ArticleHtml {
   readonly path: string;
+  /** Which edition's images belong to the chapter. */
+  readonly edition: Edition;
   /** Read-aloud was on this chapter when the input was made. */
   readonly narrated: boolean;
 }

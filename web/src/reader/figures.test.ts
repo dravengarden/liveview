@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { withDocument } from "@/testing/dom.ts";
-import { createSessionImages, wireFigures } from "./figures.ts";
+import { createChapterImages, wireFigures } from "./figures.ts";
 
 // Reading layout after a write lays the whole chapter out again. One such read
 // per diagram froze a long chapter for several hundred milliseconds as it opened.
@@ -36,7 +36,7 @@ test("every diagram is measured before the first one is resized", () =>
       });
     }
 
-    const { gallery } = wireFigures(body, "book/chapter.md", createSessionImages(), () => {});
+    const { gallery } = wireFigures(body, "book/chapter.md", createChapterImages(), () => {});
 
     assert.deepEqual(steps, [
       "measure",
@@ -53,4 +53,34 @@ test("every diagram is measured before the first one is resized", () =>
     );
     assert.equal(gallery.length, 3);
     assert.equal(body.querySelectorAll(".lv-diagram-scroll > .mermaid").length, 3);
+  }));
+
+test("an image of a downloaded chapter comes from this device, without a request", () =>
+  withDocument(async () => {
+    const { startDevice } = await import("@/replica/testing/device.ts");
+    const { bookFiles, withLists } = await import("@/replica/testing/library.ts");
+    const device = await startDevice();
+    const stored: Blob[] = [];
+    URL.createObjectURL = (blob) => `blob:reader/${stored.push(blob as Blob)}`;
+    URL.revokeObjectURL = () => undefined;
+    try {
+      await device.fill("root-1", withLists("root-1", bookFiles("harbour", { "01.md": { text: "Tide." } })));
+      device.server.cut = true;
+      device.server.calls.length = 0;
+      const body = document.createElement("div");
+      body.innerHTML = '<p><img src="img/map.svg#only-dark"><img src="img/none.png"></p>';
+      const images = createChapterImages({ lang: "en", rendition: "text" });
+      const { gallery } = wireFigures(body, "harbour/01.md", images, () => {});
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const [map, none] = body.querySelectorAll("img");
+      assert.equal(map?.getAttribute("src"), "blob:reader/1#only-dark");
+      assert.equal(gallery[0]?.src, "blob:reader/1#only-dark");
+      assert.equal(stored[0]?.type, "image/svg+xml");
+      // What the library does not list is still the server's to answer.
+      assert.equal(none?.getAttribute("src"), "/api/raw?path=harbour%2Fimg%2Fnone.png");
+      assert.deepEqual(device.server.calls, []);
+      images.dispose();
+    } finally {
+      await device.close();
+    }
   }));

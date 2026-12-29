@@ -196,7 +196,7 @@ function opening(
       detach();
       detach = (): void => undefined;
       if (path === null || content === null) return;
-      detach = host.mount({ html: content, fences: [], path, narrated: false })(scroller) ?? detach;
+      detach = host.mount({ html: content, fences: [], path, edition: { lang: "en", rendition: "text" }, narrated: false })(scroller) ?? detach;
     };
     const stops = [
       progress.start(),

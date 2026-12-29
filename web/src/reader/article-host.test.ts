@@ -18,7 +18,7 @@ test("a position that arrives just after the chapter is still restored", () =>
     const scroller = document.body.appendChild(document.createElement("div"));
     Object.defineProperty(scroller, "scrollHeight", { value: 5000 });
     Object.defineProperty(scroller, "clientHeight", { value: 1000 });
-    const detach = host.mount({ html: "<p>text</p>", fences: [], path: "book/a.md", narrated: false })(
+    const detach = host.mount({ html: "<p>text</p>", fences: [], path: "book/a.md", edition: { lang: "en", rendition: "text" }, narrated: false })(
       scroller,
     );
     assert.equal(scroller.scrollTop, 0);

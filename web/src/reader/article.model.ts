@@ -23,10 +23,12 @@ export const articleHtml = Atom.make((get) => splitFences(get(body)));
 export const articleMount = Atom.make((get) => {
   const { html, fences } = get(articleHtml);
   const open = get(path);
+  const shownIn = get.once(location);
   return get(article).mount({
     html,
     fences,
     path: open ?? "",
+    edition: { lang: shownIn.lang, rendition: shownIn.rendition },
     // As of this chapter: starting or stopping playback must not mount it again.
     narrated: narrates(get.once(transport).nowPlaying, open),
   });

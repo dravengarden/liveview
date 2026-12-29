@@ -7,7 +7,7 @@ import { memoryStore } from "@/_store/store.domain.ts";
 import { type ArticleInput, type Embed, type Figure, linkTarget } from "./article.domain.ts";
 import { createReactions, domHost } from "./dom-host.ts";
 import { enrichArticle, followRootTheme } from "./enrich.ts";
-import { createSessionImages, wireFigures } from "./figures.ts";
+import { createChapterImages, wireFigures } from "./figures.ts";
 import type { ReadAlong } from "./read-along.ts";
 import { holdWakeLock } from "./wake-lock.ts";
 import type { Article } from "./reader.service.ts";
@@ -42,7 +42,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
   };
 
   let effects = createReactions();
-  let images = createSessionImages();
+  let images = createChapterImages();
   let input: ArticleInput | null = null;
   // Bumped when the diagrams are drawn or the column changes width: they are
   // measured and collected again then.
@@ -63,7 +63,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
   const gestureUnderWay = (): boolean => Date.now() - gestureAt < GESTURE_LANDS_MS;
   let stopRestoring = (): void => undefined;
 
-  const update = (el: HTMLElement, { html, fences, path, narrated }: ArticleInput): void => {
+  const update = (el: HTMLElement, { html, fences, path, edition, narrated }: ArticleInput): void => {
     const redraw = (): void => {
       drawing += 1;
       if (scroller.current === el && input) update(el, input);
@@ -153,7 +153,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
         // As long as the text itself: a redraw must not load its images again.
         on: [html],
         run: () => {
-          images = createSessionImages();
+          images = createChapterImages(edition);
           return images.dispose;
         },
       },

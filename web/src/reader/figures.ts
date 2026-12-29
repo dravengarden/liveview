@@ -1,8 +1,10 @@
 // The figures of a rendered chapter: images, mermaid diagrams and standalone
 // SVGs, sized for the column and collected into one lightbox gallery.
 
+import { remoteUrl } from "@/apiBase.ts";
+import { type Edition, listsFile, storedFile } from "@/replica/mod.ts";
 import { elementsLackSession, sessionBlobUrl } from "@/session-media.ts";
-import { chapterImageUrl, type Figure } from "./article.domain.ts";
+import { chapterImage, type ChapterImage, type Figure } from "./article.domain.ts";
 
 // Open a figure (diagram / image) on a real TAP, not a naive `click`. A figure
 // lives inside scrollable content — the page scrolls vertically and wide
@@ -163,36 +165,45 @@ function inlineWidth(svg: SVGSVGElement, body: HTMLElement): number | null {
   );
 }
 
-/** The images of one chapter that were loaded with the app's session. They belong to
- *  the chapter's text rather than to one run of `wireFigures`, which happens again
- *  while they load or are on the page. */
-export interface SessionImages {
+/** The images of one chapter that the page loads itself: from this device, or with the
+ *  app's session. They belong to the chapter's text rather than to one run of
+ *  `wireFigures`, which happens again while they load or are on the page. */
+export interface ChapterImages {
   /** Whether the image is loaded, or being loaded, from here. */
   readonly has: (img: HTMLImageElement) => boolean;
-  readonly show: (img: HTMLImageElement, url: string) => void;
+  /** Take the image over. False when the element can load it as well. */
+  readonly show: (img: HTMLImageElement, image: ChapterImage) => boolean;
   /** The text is gone from the page. */
   readonly dispose: () => void;
 }
 
-export function createSessionImages(): SessionImages {
+export function createChapterImages(edition?: Edition): ChapterImages {
   const shown = new Set<HTMLImageElement>();
   const blobs: string[] = [];
   let disposed = false;
+  /** Null when only the element's own request is left. */
+  const load = async ({ path, url }: ChapterImage): Promise<string | null> => {
+    const stored = await storedFile(path, edition);
+    if (stored) return URL.createObjectURL(stored);
+    return elementsLackSession() ? await sessionBlobUrl(url) : null;
+  };
   return {
     has: (img) => shown.has(img),
-    show: (img, url) => {
+    show: (img, image) => {
+      if (!elementsLackSession() && !listsFile(image.path)) return false;
       shown.add(img);
       img.removeAttribute("src");
-      void sessionBlobUrl(url).then((loaded) => {
+      const ask = (): void => {
+        img.src = remoteUrl(image.url) + image.fragment;
+      };
+      void load(image).then((loaded) => {
+        if (loaded === null) return ask();
         if (disposed) return URL.revokeObjectURL(loaded);
         blobs.push(loaded);
-        // The stylesheet picks the image of a theme by the fragment.
-        const hash = url.indexOf("#");
-        img.src = hash < 0 ? loaded : loaded + url.slice(hash);
-      }).catch(() => {
+        img.src = loaded + image.fragment;
         // As without a session: the browser shows the image as missing.
-        img.src = url;
-      });
+      }).catch(ask);
+      return true;
     },
     dispose: () => {
       disposed = true;
@@ -213,7 +224,7 @@ export function createSessionImages(): SessionImages {
 export function wireFigures(
   body: HTMLElement,
   currentPath: string | null,
-  images: SessionImages,
+  images: ChapterImages,
   open: (index: number) => void,
 ): { gallery: readonly Figure[]; dispose: () => void } {
   const imgs = [...body.querySelectorAll<HTMLImageElement>("img")].filter(
@@ -224,10 +235,11 @@ export function wireFigures(
   const gallery: Figure[] = [];
   const cleanups: (() => void)[] = [];
   imgs.forEach((img) => {
-    const url = chapterImageUrl(currentPath, img.getAttribute("src") ?? "");
+    const image = images.has(img)
+      ? null
+      : chapterImage(currentPath, img.getAttribute("src") ?? "");
     const idx = gallery.length;
-    if (url !== null && elementsLackSession() && !images.has(img)) images.show(img, url);
-    if (images.has(img)) {
+    if (images.has(img) || (image && images.show(img, image))) {
       // The address is known once the file is here.
       gallery.push({
         get src() {
@@ -236,7 +248,7 @@ export function wireFigures(
         alt: img.alt,
       });
     } else {
-      if (url !== null) img.src = url;
+      if (image) img.src = remoteUrl(image.url) + image.fragment;
       gallery.push({ src: img.currentSrc || img.src, alt: img.alt });
     }
     let wrap = img.parentElement;
