@@ -2,13 +2,13 @@ import { tracked } from "@construct/runtime";
 import { Effect } from "effect";
 import { Atom } from "effect/reactivity";
 import { AppRuntime } from "@/app-runtime.ts";
-import { serviceAtom, storeAtom, writableStoreAtom } from "@/app/store-atom.ts";
+import { storeAtom, writableStoreAtom } from "@/app/store-atom.ts";
 import { derivedAtom } from "./derived-atom.ts";
 import { downloadGauge } from "./downloads.domain.ts";
 import { Downloads } from "./sync.service.ts";
 import { whileMounted } from "./while-mounted.ts";
 
-export const downloadCapabilities = serviceAtom(
+export const downloadCapabilities = storeAtom(
   "download capabilities",
   Effect.map(Downloads, (s) => s.capabilities),
 );

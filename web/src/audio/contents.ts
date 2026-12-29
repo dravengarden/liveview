@@ -12,6 +12,8 @@ import { getBlobRecord } from "@/replica/blobs";
 import { storeBody } from "@/replica/storage";
 import { isListAt } from "@/replica/body-check";
 import { listedVersion } from "@/replica/update.domain";
+import { recordedContents } from "./recordings.ts";
+import { onPathsUpdated } from "@/replica/path-index.ts";
 import { contentsSnapshotScope } from "./contents.domain";
 
 /** Titles and audio metadata have the same load and offline-cache lifecycle. */
@@ -65,6 +67,8 @@ export function watchContents(
 ): () => void {
   const pending = (nodes: TreeNode[]): boolean => nodes.some(node =>
     Object.values(node.audio ?? {}).some(chapter => chapter.voices.some(voice => voice.status === "queued" || voice.status === "running")) || pending(node.children));
+  let latest = initial;
+  const publish = (): void => report(rendition === "text" ? recordedContents(book, latest) : latest);
   let cancelled = false;
   let inFlight = false;
   let dirty = false;
@@ -77,7 +81,8 @@ export function watchContents(
     try {
       const next = await loadContentsTree(book, rendition, true);
       if (!cancelled) {
-        report(contentsSnapshotScope(initial, next, book));
+        latest = contentsSnapshotScope(initial, next, book);
+        publish();
         if (pending(next)) timer = setTimeout(() => void refresh(), 5000);
       }
     } catch {
@@ -94,7 +99,11 @@ export function watchContents(
     }
   };
   const wake = (): void => { void refresh(); };
-  const unsubscribe = onPathIndexAdopted(wake);
+  publish();
+  const unsubscribe = onPathIndexAdopted(() => { publish(); wake(); });
+  const updated = onPathsUpdated(rows => {
+    if (rows.some(row => row.kind === "document" && row.path.startsWith(book + "/"))) publish();
+  });
   document.addEventListener("visibilitychange", wake);
   globalThis.addEventListener("online", wake);
   wake();
@@ -102,6 +111,7 @@ export function watchContents(
     cancelled = true;
     clearTimeout(timer);
     unsubscribe();
+    updated();
     document.removeEventListener("visibilitychange", wake);
     globalThis.removeEventListener("online", wake);
   };

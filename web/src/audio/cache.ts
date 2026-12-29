@@ -57,7 +57,9 @@ async function inspect(job: AudioDownload): Promise<{ ready: boolean; bytesToDow
   }
   await setPresent(job.hash, audio ? 1 : 0);
   if (audio && job.voice !== undefined) await noteVoice(job.hash, job.voice);
-  return { ready: audio && marks, bytesToDownload: audio ? 0 : job.bytes > 0 ? job.bytes : -1 };
+  const timing = marks ? undefined : pathRecordForHash(job.marksHash);
+  const extra = timing?.kind === "bundle" ? timing.bytes : 0;
+  return { ready: audio && marks, bytesToDownload: audio ? extra : job.bytes > 0 ? job.bytes + extra : -1 };
 }
 
 async function download(job: AudioDownload): Promise<void> {

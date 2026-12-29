@@ -463,7 +463,12 @@ async function fetchVersion(rec: PathRecord, budget: number): Promise<Response |
     if (rec.kind === "list" ? !isBodyOf(rec, data) : isJsonBody(rec.kind) && !opensAsJson(data)) {
       return undefined;
     }
-    keepLater(rec, data);
+    // The audio preloader checks durable timing before starting the
+    // native sound download. Text reads may still return immediately.
+    if (rec.kind === "bundle") {
+      if (!isBodyOf(rec, data)) return undefined;
+      await keepBody(rec, data).catch(() => undefined);
+    } else keepLater(rec, data);
     return new Response(data, { status: 200 });
   } catch {
     return undefined;
@@ -649,7 +654,7 @@ export function replicaAudioIndex(): ReplicaAudioResource[] {
   const out: ReplicaAudioResource[] = [];
   for (const path of allPathRecords()) {
     const rec = { path: path.path, ...listedVersion(path) };
-    if (path.unlisted || (rec.kind !== "audio" && rec.kind !== "marks")) continue;
+    if (path.unlisted || path.path.endsWith("#audio@recording") || (rec.kind !== "audio" && rec.kind !== "marks")) continue;
     out.push({
       hash: rec.hash,
       kind: rec.kind,
@@ -674,7 +679,7 @@ export async function replicaCacheStats(): Promise<{
   const older = new Map<string, number>();
   for (const rec of allPathRecords()) {
     if (!rec.unlisted) listed.add(listedVersion(rec).hash);
-    if ((rec.next || rec.unlisted) && !isAudioKind(rec.kind)) older.set(rec.hash, rec.bytes);
+    if ((rec.next || rec.unlisted) && !isAudioKind(rec.kind) && rec.kind !== "bundle") older.set(rec.hash, rec.bytes);
   }
   for (const [hash, bytes] of older) {
     if (listed.has(hash) || !bodyKnownPresent(hash)) continue;

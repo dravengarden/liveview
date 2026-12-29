@@ -35,7 +35,6 @@ pub struct SpeechSource {
     pub rendition: String,
     pub lang: String,
     pub rel_path: String,
-    pub marks_mime: Option<String>,
     pub audio_voice: Option<String>,
     pub audio_hash: Option<String>,
     pub marks_hash: Option<String>,

@@ -68,6 +68,24 @@ function address(value: unknown): Pick<Resource, "hash" | "url" | "bytes"> {
   throw new Error("Invalid chapter address");
 }
 
+function recordingResources(value: unknown, path: string, resources: Resource[]) {
+  if (!value || typeof value !== "object" || !("sound" in value) || !("bundle" in value) ||
+    !("duration_ms" in value) || typeof value.duration_ms !== "number" || value.duration_ms <= 0) {
+    throw new Error("Invalid recording");
+  }
+  const media = (data: unknown, mime: string) => {
+    const file = address(data);
+    if (file.url !== `/api/blob/${file.hash}` || !data || typeof data !== "object" ||
+      !("mime" in data) || data.mime !== mime) throw new Error("Invalid recording file");
+    return { ...file, mime };
+  };
+  const sound = media(value.sound, "audio/x-caf");
+  const bundle = media(value.bundle, "application/vnd.narrakit.bundle+json");
+  resources.push({ ...sound, path: `${path}#audio@recording`, kind: "audio" },
+    { ...bundle, path: `${path}#marks@recording`, kind: "bundle" });
+  return { sound: sound.hash, bundle: bundle.hash, bytes: sound.bytes, durationMs: value.duration_ms };
+}
+
 export function parseManifest(json: string): Manifest {
   const raw: unknown = JSON.parse(json);
   if (!raw || typeof raw !== "object") {
@@ -118,7 +136,9 @@ export function parseManifest(json: string): Manifest {
       }
       const page = address(item);
       if (page.url !== `/api/blob/${page.hash}?body=2`) throw new Error("Invalid chapter URL");
-      resources.push({ ...page, path: `${path}#document`, kind: "document", dependencies: hashes });
+      const recording = r["recording"] === undefined ? undefined : recordingResources(r["recording"], path, resources);
+      resources.push({ ...page, path: `${path}#document`, kind: "document", dependencies: hashes,
+        ...(recording ? { recording } : {}) });
       continue;
     }
     resources.push({

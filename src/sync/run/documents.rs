@@ -27,12 +27,21 @@ pub(super) struct Publication {
     pub(super) failures: BTreeMap<String, Vec<String>>,
     pub(super) retained: BTreeMap<String, String>,
     before: HashMap<String, Stored>,
-    after: HashMap<String, Index>,
+    pub(super) after: HashMap<String, Index>,
 }
 
 impl Publication {
-    pub(super) fn hash(&self, path: &str) -> Option<&String> {
-        self.after.get(path)?.get("body")
+    pub(super) fn previous_recording(&self, path: &str) -> Option<recordings::Pair> {
+        let resources = &self.before.get(path)?.resources;
+        let sound = resources.get("recording:sound")?.clone();
+        let (duration, bundle) = resources
+            .iter()
+            .find_map(|(name, hash)| Some((name.strip_prefix("recording:bundle:")?, hash)))?;
+        Some(recordings::Pair {
+            sound,
+            bundle: bundle.clone(),
+            duration_ms: duration.parse().ok()?,
+        })
     }
 
     pub(super) fn apply(&self, leaves: &BTreeMap<String, Leaf<'_>>, changes: &mut Changes) {
@@ -121,7 +130,7 @@ impl Task<'_> {
             return Ok(false);
         }
         for (name, hash) in &old.resources {
-            if name != "body" && name != "blocks" {
+            if name != "body" && name != "blocks" && !name.starts_with("recording:") {
                 let resource = match name.strip_prefix("image:") {
                     Some(path) => self.picture(path).map(|p| &p.file.content_hash),
                     None if name == "client.js" && runtime[body::INTERACTIVE].hash == *hash => {

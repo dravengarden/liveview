@@ -105,7 +105,7 @@ const library = (progress: DownloadProgress, options: {
       const stored = memoryStore(progress);
       const browserStorage = memoryStore({ persistent: false, quotaBytes: 48 * GIB });
       return {
-        capabilities: options.capabilities ?? SHELL,
+        capabilities: memoryStore(options.capabilities ?? SHELL),
         progress: stored,
         watch: Effect.void,
         capGb: memoryStore(options.capGb ?? 20),

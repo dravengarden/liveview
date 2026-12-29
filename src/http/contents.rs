@@ -78,13 +78,7 @@ pub(crate) async fn contents_of(
     let (mut tree, mut chapters) = outline(site, speech, slug, rendition);
     let hashes: std::collections::BTreeSet<String> = chapters
         .iter()
-        .flat_map(|c| {
-            c["voices"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .chain(c.get("recording"))
-        })
+        .flat_map(|c| c["voices"].as_array().into_iter().flatten())
         .filter(|v| v["status"] == "ready")
         .filter_map(|v| v["marks_hash"].as_str().map(str::to_owned))
         .collect();
@@ -117,13 +111,6 @@ pub(crate) async fn contents_of(
         .collect()
         .await;
     for chapter in &mut chapters {
-        if let Some(recording) = chapter.get_mut("recording")
-            && let Some(Some(seconds)) = recording["marks_hash"]
-                .as_str()
-                .and_then(|h| durations.get(h))
-        {
-            recording["seconds"] = serde_json::json!(seconds);
-        }
         if let Some(voices) = chapter["voices"].as_array_mut() {
             for voice in voices {
                 if let Some(Some(seconds)) =
@@ -168,9 +155,7 @@ fn attach(
 
 fn mark_duration(bytes: &[u8]) -> Option<f64> {
     let marks: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-    let end = marks["audio"]["durationMs"]
-        .as_f64()
-        .or_else(|| marks.as_array()?.last()?["end_ms"].as_f64())?;
+    let end = marks.as_array()?.last()?["end_ms"].as_f64()?;
     (end.is_finite() && end > 0.0).then_some(end / 1000.0)
 }
 

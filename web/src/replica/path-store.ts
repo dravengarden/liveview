@@ -73,7 +73,8 @@ export async function readPaths(): Promise<StoredPaths> {
 function sameVersion(a: PathRecord["next"], b: PathRecord["next"]): boolean {
   if (!a || !b) return a === b;
   return a.hash === b.hash && a.kind === b.kind && a.mime === b.mime && a.bytes === b.bytes && a.url === b.url &&
-    a.dependencies?.join() === b.dependencies?.join();
+    a.recording?.sound === b.recording?.sound && a.recording?.bundle === b.recording?.bundle &&
+    a.recording?.durationMs === b.recording?.durationMs && a.dependencies?.join() === b.dependencies?.join();
 }
 
 export function sameRecord(a: PathRecord | undefined, b: PathRecord | undefined): boolean {

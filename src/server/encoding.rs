@@ -29,6 +29,14 @@ pub async fn transcode_audio(src: Vec<u8>) -> Result<Vec<u8>, String> {
     encode_audio(src, AUDIO_VARIANT.args).await
 }
 
+/// Put finished MP3 packets into the native cache container without re-encoding.
+pub async fn remux_recording(src: Vec<u8>) -> Result<Vec<u8>, String> {
+    if !src.starts_with(b"ID3") && !matches!(src.as_slice(), [0xff, b, ..] if b & 0xe0 == 0xe0) {
+        return Err("expected an MP3 recording".into());
+    }
+    encode_audio(src, &["-map", "0:a:0", "-c:a", "copy"]).await
+}
+
 /// Explicit speech recipes retain the source MP3 quality. Their recipe ID
 /// distinguishes these assets from the legacy compact-audio representation.
 pub async fn encode_speech_audio(src: Vec<u8>, voice: &str) -> Result<Vec<u8>, String> {
