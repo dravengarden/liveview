@@ -1,0 +1,42 @@
+{
+  "name": "liveview-renderer",
+  "version": "0.1.0",
+  "description": "Turns Markdown into a typed document and static HTML, with block ids for narration.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/entry.ts",
+    "./contract": "./src/contract/entry.ts",
+    "./styles.css": "./src/styles/document.css"
+  },
+  "files": ["src", "fixtures", "CHANGELOG.md"],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint src test tools",
+    "authoring": "construct-authoring --root src --tsconfig tsconfig.json",
+    "test": "bun test test"
+  },
+  "dependencies": {
+    "mdast-util-from-markdown": "2.1.0",
+    "mdast-util-gfm-autolink-literal": "2.1.2",
+    "mdast-util-gfm-strikethrough": "2.0.1",
+    "mdast-util-gfm-task-list-item": "2.0.1",
+    "micromark-extension-cjk-friendly": "2.0.4",
+    "micromark-extension-cjk-friendly-gfm-strikethrough": "2.0.2",
+    "micromark-extension-gfm-autolink-literal": "2.1.0",
+    "micromark-extension-gfm-task-list-item": "2.1.0",
+    "micromark-util-sanitize-uri": "2.0.1",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4"
+  },
+  "devDependencies": {
+    "@construct/core": "https://github.com/dravengarden/construct/releases/download/packages-v0.4.0/construct-core-0.4.0.tgz",
+    "@types/mdast": "4.0.4",
+    "@types/node": "^25.9.1",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "happy-dom": "^20.0.0",
+    "oxlint": "^1",
+    "typescript": "^5.9.3"
+  }
+}
