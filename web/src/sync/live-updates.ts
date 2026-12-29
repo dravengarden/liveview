@@ -7,6 +7,7 @@ import { dispatchLibraryUpdate, setLiveSocketConnected } from "@/liveSocket.ts";
 import { runOtaCheck } from "@/otaUpdater.ts";
 import { setPwaBackendConnected } from "@/pwa.ts";
 import { noteServerReachable } from "@/serverReachability.ts";
+import { serverGate } from "@/server-gate.ts";
 import { needsSignIn } from "@/session.domain.ts";
 import { sessionSocketProtocols } from "@/session-token.ts";
 import { checkSession, noteSessionRequired, sessionState } from "@/session.ts";
@@ -46,6 +47,7 @@ export function openLiveUpdates(
       // surfaced, and probes /version for a redeploy (see connectionStore).
       connectionReady();
       noteServerReachable();
+      serverGate.expectAnswer(Date.now());
       // Deliver writes made while the server was away before catch-up reads
       // compare against it.
       void flushSyncQueue();

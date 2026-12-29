@@ -27,7 +27,8 @@ import {
 import { markBoot, startReplica } from "./boot.ts";
 import { installSessionFetch, startSession } from "./session.ts";
 import { startConnectivity } from "./connectivity";
-import { startSyncQueue } from "./syncQueue";
+import { restoreQueueFromDatabase, startSyncQueue } from "./syncQueue";
+import { installServerGate } from "./server-gate.ts";
 import { startApm } from "./apm";
 import { startOtaUpdater } from "./otaUpdater";
 import {
@@ -52,6 +53,8 @@ markBoot("remote");
 // innermost layer, so everything below goes through it. Then learn whether this
 // device is signed in; only an app with a Keychain waits here, briefly.
 installSessionFetch();
+// A server that keeps failing is asked rarely, whoever asks.
+installServerGate();
 await startSession();
 
 // When bundled into the native shell (local origin), point relative /api/* fetches
@@ -89,6 +92,7 @@ await startReplica(async () => {
     remoteBase: replicaOrigin,
     origins: [replicaOrigin],
   });
+  await restoreQueueFromDatabase();
   // A background re-probe may pick a different native route after launch.
   if (BUNDLED) onRemoteChange((origin) => setReplicaRemote(origin, [origin]));
   // Installed apps hold an offline library worth protecting from eviction. A

@@ -8,8 +8,8 @@
 // This queue makes every such write:
 //   1. OPTIMISTIC — the caller's local `mirroredStore` already updated the UI; the
 //      queue is purely the write-back, off the interaction's critical path.
-//   2. DURABLE     — persisted to localStorage, so it survives a reload / app quit
-//      / cold launch and still flushes later.
+//   2. DURABLE     — kept in the replica's database and in localStorage, so it
+//      survives a reload / app quit / cold launch, and the loss of either copy.
 //   3. COLLAPSED   — only the FINAL value per key is kept (re-enqueuing a key
 //      overwrites its slot), so a scrub that fires 50 progress writes, or toggling
 //      a setting back and forth, flushes ONE request with the last value. "只需要
@@ -24,12 +24,18 @@
 //
 // The server is the single conflict arbiter (one passive KV, last-newer-ts wins);
 // the client never has to compare values, only deliver its final state with a
-// timestamp. Delivery, not acceptance, is the queue's success condition: any HTTP
-// response (even a rejected-as-stale 204) means the server has made its call, so
-// the entry is dropped; only a network failure or a missing session keeps it for
-// retry.
+// timestamp. The server answers 204 when it has made its call, for a stored value
+// and for one that lost to a newer edit. Nothing else ends an entry: a refusal, an
+// error or a portal's page may come from anything between here and that call.
 
+import { forEachCursor, idbRequest, withTxn } from "./replica/idb.ts";
+import { replicaUsable } from "./replica/policy.ts";
+import { type MetaRecord, STORE_META } from "./replica/schema.domain.ts";
+import { createRetryLimits } from "./retry-limits.ts";
+import { serverGate } from "./server-gate.ts";
 import { onServerReachability, SIGN_IN_HEADER } from "./serverReachability.ts";
+import { sessionState } from "./session.ts";
+import { needsSignIn } from "./session.domain.ts";
 
 interface Entry {
   value: string;
@@ -38,7 +44,13 @@ interface Entry {
 }
 
 const LS_KEY = "lv.syncq.v1";
+/** One database row per entry, so that two tabs never write over each other. */
+const ROW_PREFIX = "syncq:";
 const RETRY_MS = 20_000;
+
+/** A key the server keeps refusing must not be sent every 20 seconds. The wait
+ *  belongs to the key: a newer value for it does not shorten it. */
+const limits = createRetryLimits("lv.syncq.failures.v1", () => globalThis.localStorage);
 
 // key = "<ns>:<id>" → the collapsed final state for that target. Globally unique
 // across namespaces so settings + progress share one queue/loop.
@@ -50,31 +62,89 @@ let flushing = false;
 let dirty = false;
 let started = false;
 
+function isEntry(value: unknown): value is Entry {
+  if (typeof value !== "object" || value === null) return false;
+  const { value: text, ts } = value as Partial<Record<keyof Entry, unknown>>;
+  return typeof text === "string" && typeof ts === "number";
+}
+
+const sameEntry = (a: Entry | undefined, b: Entry): boolean =>
+  a !== undefined && a.ts === b.ts && a.value === b.value;
+
+/** Take a stored entry, unless a newer edit of the key is known. */
+function adopt(key: string, entry: Entry): void {
+  const known = pending.get(key);
+  if (!known || known.ts < entry.ts) pending.set(key, { value: entry.value, ts: entry.ts });
+}
+
 function persist(): void {
   try {
     localStorage.setItem(LS_KEY, JSON.stringify([...pending.entries()]));
   } catch {
-    // localStorage full / unavailable (private mode) — the in-memory queue still
-    // flushes this session; we just lose durability across reloads.
+    // localStorage full / unavailable (private mode): the database has it.
   }
+}
+
+/** Database work follows its own order, so that an entry is never deleted by a
+ *  write that was meant to come before it. */
+let databaseWork: Promise<unknown> = Promise.resolve();
+function inDatabase(work: (meta: IDBObjectStore) => Promise<void>): Promise<void> {
+  const done = databaseWork.then(async () => {
+    if (!replicaUsable()) return;
+    await withTxn([STORE_META], "readwrite", (txn) => work(txn.objectStore(STORE_META)));
+  }).catch(() => {
+    // Without a database, localStorage alone keeps the queue.
+  });
+  databaseWork = done;
+  return done;
+}
+
+const rowOf = (key: string, entry: Entry): MetaRecord => ({ key: ROW_PREFIX + key, value: entry });
+
+function storeRow(key: string, entry: Entry): void {
+  void inDatabase(async (meta) => {
+    await idbRequest(meta.put(rowOf(key, entry)));
+  });
+}
+
+/** Another tab may have queued a newer value for the key meanwhile. */
+function deleteRow(key: string, delivered: Entry): void {
+  void inDatabase(async (meta) => {
+    const row = await idbRequest(
+      meta.get(ROW_PREFIX + key) as IDBRequest<MetaRecord | undefined>,
+    );
+    if (isEntry(row?.value) && row.value.ts > delivered.ts) return;
+    await idbRequest(meta.delete(ROW_PREFIX + key));
+  });
 }
 
 function restore(): void {
   try {
     const raw = localStorage.getItem(LS_KEY);
     if (!raw) return;
-    const arr = JSON.parse(raw) as [string, Entry][];
-    for (const [k, e] of arr) {
-      if (e && typeof e.value === "string" && typeof e.ts === "number") {
-        pending.set(k, e);
-      }
+    const rows: unknown = JSON.parse(raw);
+    if (!Array.isArray(rows)) return;
+    for (const row of rows as unknown[]) {
+      if (Array.isArray(row) && typeof row[0] === "string" && isEntry(row[1])) adopt(row[0], row[1]);
     }
   } catch {
-    // corrupt blob — start clean rather than wedging the loop
-    try {
-      localStorage.removeItem(LS_KEY);
-    } catch { /* ignore */ }
+    // Unreadable, or no localStorage: the database copy follows.
   }
+}
+
+/** Bring back what only the database still has, and give it what only
+ *  localStorage has. Resolves before the reader sees restored settings. */
+export async function restoreQueueFromDatabase(): Promise<void> {
+  await inDatabase(async (meta) => {
+    const range = IDBKeyRange.bound(ROW_PREFIX, `${ROW_PREFIX}\uffff`);
+    await forEachCursor<MetaRecord>(meta, range, ({ key, value }) => {
+      if (isEntry(value)) adopt(key.slice(ROW_PREFIX.length), value);
+    });
+    for (const [key, entry] of pending) void meta.put(rowOf(key, entry));
+  });
+  if (pending.size === 0) return;
+  persist();
+  void flushSyncQueue();
 }
 
 /** Deliver one queued mutation to its server endpoint, stamped with its edit `ts`.
@@ -99,9 +169,37 @@ async function send(key: string, e: Entry): Promise<Response> {
   });
 }
 
-/** Try to drain the queue. Safe to call often (re-entrant-guarded). A network
- *  failure leaves the entry for the next trigger; a server response (any status)
- *  retires it — unless a newer value was enqueued for that key meanwhile. */
+/** Whether asking the server now is pointless for every entry. */
+function deliveryWaits(): boolean {
+  const now = Date.now();
+  return (typeof navigator !== "undefined" && navigator.onLine === false) ||
+    needsSignIn(sessionState.get()) || serverGate.nextAt(now) > now;
+}
+
+/** Send one entry. False when the rest of the pass would fare no better. */
+async function deliver(key: string, entry: Entry): Promise<boolean> {
+  let response: Response;
+  try {
+    response = await send(key, entry);
+  } catch {
+    // The network's fault, not the key's.
+    return false;
+  }
+  if (response.headers.has(SIGN_IN_HEADER)) return false;
+  if (response.status !== 204 || response.redirected) {
+    const refused = response.status >= 400 && response.status < 500 && response.status !== 429;
+    limits.failed(key, refused ? "refused" : "unanswered", Date.now());
+    return true;
+  }
+  limits.succeeded(key);
+  // A newer edit of the key stays queued.
+  if (sameEntry(pending.get(key), entry)) pending.delete(key);
+  deleteRow(key, entry);
+  return true;
+}
+
+/** Try to drain the queue. Safe to call often (re-entrant-guarded). An entry
+ *  leaves the queue only when the server says that it has dealt with it. */
 export async function flushSyncQueue(): Promise<void> {
   // A concurrent call while a flush is in flight marks the queue dirty so the
   // running flush re-drains (a write enqueued mid-flush must NOT wait for the next
@@ -110,30 +208,17 @@ export async function flushSyncQueue(): Promise<void> {
     dirty = true;
     return;
   }
-  if (pending.size === 0) return;
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+  if (pending.size === 0 || deliveryWaits()) return;
   flushing = true;
   try {
     do {
       dirty = false;
-      for (const [key, e] of [...pending.entries()]) {
-        try {
-          const res = await send(key, e);
-          // 5xx → server hiccup, keep for retry. Any other response (2xx/204, or a
-          // 4xx for a value the server won't take) means "delivered, server decided"
-          // → retire, but only if the slot hasn't been superseded by a newer edit.
-          if (res.status >= 500) continue;
-          // Signed out: the server has not looked at the value. Keep it for the
-          // next session, whenever that is.
-          if (res.headers.has(SIGN_IN_HEADER)) continue;
-          const cur = pending.get(key);
-          if (cur && cur.ts === e.ts && cur.value === e.value) {
-            pending.delete(key);
-          }
-        } catch {
-          // offline / network error — keep the entry, retry on the next trigger.
-          // Stop re-draining: the network is down, so retry is the interval's job.
+      for (const [key, entry] of Array.from(pending)) {
+        if (!limits.mayTry(key, Date.now())) continue;
+        if (deliveryWaits() || !await deliver(key, entry)) {
+          // Another try is for the next trigger.
           dirty = false;
+          break;
         }
       }
       persist();
@@ -154,8 +239,11 @@ export function enqueueMutation(
   ts: number = Date.now(),
 ): void {
   ensureStarted();
-  pending.set(`${namespace}:${id}`, { value, ts });
+  const key = `${namespace}:${id}`;
+  const entry = { value, ts };
+  pending.set(key, entry);
   persist();
+  storeRow(key, entry);
   void flushSyncQueue();
 }
 
@@ -164,7 +252,7 @@ export function enqueueMutation(
  *  Exported as `startSyncQueue` for main.tsx to call AFTER `installApiShim()` — a
  *  cold-launch flush of restored entries must use the shimmed fetch (relative
  *  `/api/*` rewritten to the remote origin), not the bundled `tauri://localhost`
- *  origin (which would 404 and wrongly retire the write). Live edits call it via
+ *  origin (which would 404). Live edits call it via
  *  `enqueueMutation` and so always run post-boot. */
 function ensureStarted(): void {
   if (started || typeof window === "undefined") return;
@@ -179,6 +267,12 @@ function ensureStarted(): void {
   // the moment any request reaches it again.
   onServerReachability((state) => {
     if (state === "reachable") void flushSyncQueue();
+  });
+  let waited = needsSignIn(sessionState.get());
+  sessionState.subscribe(() => {
+    const waits = needsSignIn(sessionState.get());
+    if (waited && !waits) void flushSyncQueue();
+    waited = waits;
   });
   // A queue restored from a prior session should drain on boot, even before any
   // new edit — the user may have quit while offline with writes still pending.
@@ -201,4 +295,11 @@ export const startSyncQueue = ensureStarted;
  * queue is restored by startSyncQueue before React mounts. */
 export function pendingSettingValue(key: string): string | null {
   return pending.get(`setting:${key}`)?.value ?? null;
+}
+
+/** Test hook: close the app, and let every refused key be tried again. */
+export function closeSyncQueue(): void {
+  pending.clear();
+  limits.clear();
+  started = false;
 }

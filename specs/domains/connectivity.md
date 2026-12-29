@@ -36,17 +36,25 @@ Render the shelf from cached metadata first and revalidate in background. Acknow
 
 ### req-cn0005: Queued user state
 
-Settings and scroll progress MUST be optimistic, with only the final pending value per namespaced key persisted to localStorage along with the edit timestamp. Storage failure leaves an in-memory queue; it is not durable across reload.
+Settings and scroll progress MUST be optimistic, with only the final pending value per namespaced key persisted along with the edit timestamp. The queue is kept in localStorage and in the replica database, so losing either copy loses no entry; on start the newer copy of a key wins. The localStorage form is the one earlier reader bundles read.
+
+- Verified-by: `test:web/src/queue-survives.test.ts::the queue survives the loss of localStorage, and of the database`
+- Verified-by: `test:web/src/queue-survives.test.ts::the newer of two stored copies wins`
 
 ### req-cn0006: Delivery and conflict resolution
 
-The server arbitrates last-write-wins using the original edit timestamp. The outbound queue retains entries on thrown fetch or HTTP 5xx; other HTTP responses retire only the matching sent value, never a newer edit queued during delivery.
+The server arbitrates last-write-wins using the original edit timestamp and answers 204 whether the value was stored or lost to a newer one. Only that answer, not reached through a redirect, retires an entry, and only the matching sent value, never a newer edit queued during delivery. A refusal, an error, a sign-in answer or a portal's page MUST keep the entry.
 
+- Verified-by: `test:web/src/queue-survives.test.ts::queued progress survives every refusal and a restart, and is delivered later`
+- Verified-by: `test:web/src/session-clients.test.ts::a queued write outlives the session and is delivered with the next`
 - Verified-by: `test:src/store/pg.rs::progress_and_settings_roundtrip`
 
 ### req-cn0007: Retry on recovery
 
-Restore the outbound queue after the API shim is installed. Drain on startup, online, foreground, server reachability recovery, socket open and a 20-second retry interval. A browser offline hint defers write flushes. Concurrent flushes must not race; a dirty queue is re-drained by its current owner.
+Restore the outbound queue after the API shim is installed. Drain on startup, online, foreground, server reachability recovery, socket open, sign-in and a 20-second retry interval. A browser offline hint, a missing session and a resting server defer write flushes. A key that was refused waits by itself (req-cn0011), also after a newer edit, and holds up no other key. Concurrent flushes must not race; a dirty queue is re-drained by its current owner.
+
+- Verified-by: `test:web/src/queue-survives.test.ts::a refused key waits its turn, also after a newer edit; other keys go out`
+- Verified-by: `test:web/src/queue-survives.test.ts::a resting server is not asked for queued writes`
 
 ### req-cn0008: Socket catch-up
 
@@ -71,5 +79,24 @@ Before React renders, a person sees only the static splash. Every wait before th
 - Verified-by: `test:web/src/boot.test.ts::a replica that never answers does not keep the reader on its splash`
 - Verified-by: `test:web/src/boot.test.ts::a replica that is ready late is used from then on`
 - Verified-by: `test:web/src/apiBase.test.ts::a native host that never answers does not hold the start`
+
+### req-cn0011: One address is not asked again and again
+
+A background download or a queued write that fails MUST wait one minute before its address is asked again, twice as long after each further failure, and at most six hours. A refusal (4xx) allows three tries a day. The waits survive a restart. Success ends them, and so does the reader who asks to try again. They never delay what a reader opens.
+
+- Verified-by: `test:web/src/retry-limits.test.ts::an unanswered address waits a minute, then twice as long, up to six hours`
+- Verified-by: `test:web/src/retry-limits.test.ts::a refused address is asked at most three times a day`
+- Verified-by: `test:web/src/retry-limits.test.ts::the waits survive a restart and end with success or the reader's wish`
+- Verified-by: `test:web/src/replica/fill.test.ts::a refused body is not asked for again until its wait is over`
+
+### req-cn0012: A failing server is left alone
+
+After five API failures in a row (no answer, 5xx or 429) the reader MUST stop asking and send one probe at a time, 30 seconds after the failure at first and at most 15 minutes apart. `Retry-After` is honoured from the first answer that carries it, up to a day. Any other answer ends the rest, a refusal for want of a session included. A write, a returning network, an open socket or the reader's wish makes the next probe due at once, except against `Retry-After`. Reads of stored content are unaffected.
+
+- Verified-by: `test:web/src/server-gate.test.ts::five failures in a row leave the server alone, four or a success between do not`
+- Verified-by: `test:web/src/server-gate.test.ts::one probe at a time, from half a minute to a quarter of an hour apart`
+- Verified-by: `test:web/src/server-gate.test.ts::a waiting reader may probe at once, but not against Retry-After`
+- Verified-by: `test:web/src/server-gate.test.ts::fetch learns from answers and holds requests back while the server rests`
+- Verified-by: `test:web/src/replica/fill.test.ts::a server that fails every request is left alone after a few`
 
 The [replica](../architecture/content-replica.md) owns content resolution. The outbound settings/progress queue is separate from the replica's fetch/evict worklist.
