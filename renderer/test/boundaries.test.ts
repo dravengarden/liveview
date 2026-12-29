@@ -1,0 +1,184 @@
+// What the package may depend on. It is installed outside this repository too, so
+// it must not lean on anything beside it.
+
+import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import { dirname, join, normalize } from "node:path/posix";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import ts from "typescript";
+
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+
+/** Every package that whoever installs this one gets. All are public and MIT. */
+const ALLOWED = [
+  "mdast-util-from-markdown",
+  "mdast-util-gfm-autolink-literal",
+  "mdast-util-gfm-strikethrough",
+  "mdast-util-gfm-task-list-item",
+  "micromark-extension-cjk-friendly",
+  "micromark-extension-cjk-friendly-gfm-strikethrough",
+  "micromark-extension-gfm-autolink-literal",
+  "micromark-extension-gfm-task-list-item",
+  "micromark-util-sanitize-uri",
+  "react",
+  "react-dom",
+];
+
+/** Types that a declared package brings with it. */
+const TYPES_ONLY = new Set(["mdast"]);
+
+/** Folders whose content is an argument of `core`, never known to it. */
+const DEFAULTS = ["src/components/", "src/catalog/", "src/languages/"];
+
+/** Names that would tie a rule to a browser, a process or a moment. */
+const AMBIENT = new Set([
+  "document", "window", "navigator", "localStorage", "indexedDB", "fetch", "process", "Bun", "Date", "crypto",
+]);
+
+interface Import {
+  readonly specifier: string;
+  readonly typeOnly: boolean;
+}
+
+interface Source {
+  readonly path: string;
+  readonly imports: readonly Import[];
+  readonly ambient: readonly string[];
+}
+
+function read(path: string, text: string): Source {
+  const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  const imports: Import[] = [];
+  const ambient: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
+      const typeOnly = ts.isImportDeclaration(node)
+        ? node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword
+        : node.isTypeOnly;
+      imports.push({ specifier: (node.moduleSpecifier as ts.StringLiteral).text, typeOnly });
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
+      imports.push({ specifier: node.argument.literal.getText().slice(1, -1), typeOnly: true });
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const [argument] = node.arguments;
+      // An address that is computed cannot be checked, so it never passes.
+      const specifier = argument && ts.isStringLiteralLike(argument) ? argument.text : "(computed)";
+      imports.push({ specifier, typeOnly: false });
+    } else if (ts.isIdentifier(node) && AMBIENT.has(node.text) && !isMemberName(node)) {
+      ambient.push(node.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return { path, imports, ambient };
+}
+
+/** A property or member that only shares its name with a global. */
+const isMemberName = ({ parent, text }: ts.Identifier): boolean =>
+  (ts.isPropertyAccessExpression(parent) && parent.name.text === text) ||
+  ((ts.isPropertyAssignment(parent) || ts.isPropertySignature(parent)) && parent.name.getText() === text);
+
+const packageOf = (specifier: string): string =>
+  specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/");
+
+/** Every rule that a source breaks, as text. */
+function violations(source: Source, known: ReadonlySet<string>): readonly string[] {
+  const { path } = source;
+  const isDomain = path.endsWith(".domain.ts");
+  return [
+    ...source.imports.flatMap(({ specifier, typeOnly }) => {
+      const say = (why: string): string => `${path} imports ${specifier}: ${why}`;
+      if (!specifier.startsWith(".")) {
+        if (path.startsWith("src/contract/")) return [say("the contract has no dependencies")];
+        if (isDomain) return [say("a domain module imports only domain modules")];
+        const name = packageOf(specifier);
+        return ALLOWED.includes(name) || (typeOnly && TYPES_ONLY.has(name)) ? [] : [say("not a declared dependency")];
+      }
+      const target = normalize(join(dirname(path), specifier));
+      if (!known.has(target)) return [say("not a file of the package's source")];
+      return [
+        ...(target.endsWith("entry.ts") ? [say("entry files are for other packages")] : []),
+        ...(isDomain && !target.endsWith(".domain.ts") ? [say("a domain module imports only domain modules")] : []),
+        ...(path.startsWith("src/contract/") && !target.startsWith("src/contract/")
+          ? [say("the contract has no dependencies")]
+          : []),
+        ...(path.startsWith("src/core/") && DEFAULTS.some((folder) => target.startsWith(folder))
+          ? [say("the core takes its defaults as arguments")]
+          : []),
+      ];
+    }),
+    ...source.ambient.map((name) => `${path} uses ${name}: the same input gives the same output`),
+  ];
+}
+
+/** Modules that can reach themselves through their imports. */
+function inCycles(sources: readonly Source[]): readonly string[] {
+  const targets = new Map(sources.map(({ path, imports }) => [
+    path,
+    imports.map(({ specifier }) => normalize(join(dirname(path), specifier))),
+  ]));
+  return [...targets.keys()].filter((start) => {
+    const reached = new Set<string>();
+    const queue = [...targets.get(start) ?? []];
+    for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
+      if (reached.has(next)) continue;
+      reached.add(next);
+      queue.push(...targets.get(next) ?? []);
+    }
+    return reached.has(start);
+  });
+}
+
+async function sources(): Promise<readonly Source[]> {
+  const paths = (await readdir(join(ROOT, "src"), { recursive: true }))
+    .filter((path) => /\.tsx?$/.test(path)).map((path) => `src/${path}`).sort();
+  return Promise.all(paths.map(async (path) => read(path, await readFile(join(ROOT, path), "utf8"))));
+}
+
+test("the source imports only itself and declared public packages", async () => {
+  const all = await sources();
+  const known = new Set(all.map(({ path }) => path));
+  assert.ok(known.has("src/core/render.ts") && known.has("src/contract/entry.ts"));
+  assert.deepEqual(all.flatMap((source) => violations(source, known)), []);
+  assert.deepEqual(inCycles(all), []);
+});
+
+test("the declared dependencies are the allowed ones, from the registry", async () => {
+  const manifest = JSON.parse(await readFile(join(ROOT, "package.json"), "utf8")) as {
+    readonly dependencies: Readonly<Record<string, string>>;
+  };
+  assert.deepEqual(Object.keys(manifest.dependencies), ALLOWED);
+  for (const [name, range] of Object.entries(manifest.dependencies)) {
+    assert.match(range, /^\^?\d+\.\d+\.\d+$/, name);
+  }
+});
+
+test("the checks detect each kind of violation", () => {
+  const known = new Set(["src/core/a.ts", "src/core/a.domain.ts", "src/entry.ts", "src/languages/rust.ts"]);
+  const count = (path: string, text: string): number => violations(read(path, text), known).length;
+  assert.equal(count("src/core/b.ts", 'import type { Text } from "mdast";\nimport "react-dom/server";\nimport "./a.ts";'), 0);
+  assert.equal(count("src/core/b.ts", "const { document } = page; page.fetch(); const x = { process: 1 };"), 1);
+  for (
+    const [path, text] of [
+      ["src/core/b.ts", 'import "../../../web/src/brand.ts";'],
+      ["src/core/b.ts", 'export * from "../../test/a.ts";'],
+      ["src/core/b.ts", 'import "lodash";'],
+      ["src/core/b.ts", 'import { a } from "mdast";'],
+      ["src/core/b.ts", 'import "node:fs";'],
+      ["src/core/b.ts", "await import(name);"],
+      ["src/core/b.ts", 'import "../languages/rust.ts";'],
+      ["src/core/b.ts", 'import "../entry.ts";'],
+      ["src/core/b.domain.ts", 'import "./a.ts";'],
+      ["src/core/b.domain.ts", 'import "react";'],
+      ["src/contract/b.ts", 'import "react";'],
+      ["src/contract/b.ts", 'import type { A } from "../core/a.domain.ts";'],
+      ["src/core/b.ts", "Date.now();"],
+    ] as const
+  ) {
+    assert.equal(count(path, text), 1, text);
+  }
+  assert.deepEqual(
+    inCycles([read("src/a.ts", 'import type { B } from "./b.ts";'), read("src/b.ts", 'export * from "./a.ts";')]),
+    ["src/a.ts", "src/b.ts"],
+  );
+});

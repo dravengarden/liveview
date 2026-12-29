@@ -1,0 +1,108 @@
+import { type BlockList, type BlockRecord, CONTRACT } from "../contract/blocks.domain.ts";
+import { blockDigest, blockIds } from "../contract/digest.domain.ts";
+import { createAnchors } from "./anchor.domain.ts";
+import { canonicalText } from "./canonical-text.domain.ts";
+import type { Block, Inline, ListItem } from "./model.domain.ts";
+
+/** Attributes for the outermost element of a block or list item. */
+export interface RootAttributes {
+  readonly id?: string;
+  readonly "data-block"?: string;
+  readonly "data-kind"?: BlockRecord["kind"];
+  readonly "data-line"?: number;
+  readonly "data-sourcepos"?: string;
+}
+
+export interface OutlineEntry {
+  readonly depth: 1 | 2 | 3 | 4 | 5 | 6;
+  readonly text: string;
+  /** The heading's `id` in the page; the fragment of a link to it. */
+  readonly anchor: string;
+  /** Id of the heading's block. */
+  readonly block: string;
+}
+
+/** Where everything in a document is: ids, anchors and the outline. */
+export interface Placement {
+  /** Text of the first level 1 heading. */
+  readonly title: string | null;
+  /** The headings that are not inside another block. */
+  readonly outline: readonly OutlineEntry[];
+  readonly list: BlockList;
+  readonly roots: ReadonlyMap<Block | ListItem, RootAttributes>;
+}
+
+interface Found {
+  readonly node: Block | ListItem;
+  readonly record: Omit<BlockRecord, "id">;
+}
+
+export function placeBlocks(blocks: readonly Block[], lang: string): Placement {
+  const found = blocks.flatMap(recordsOf);
+  const ids = blockIds(found.map(({ record }) => record.hash));
+  const anchorOf = createAnchors();
+  const topLevel = new Set<Block | ListItem>(blocks);
+  const roots = new Map<Block | ListItem, RootAttributes>(
+    // Readers already installed look a top-level block up by its first line.
+    blocks.map((block) => [block, { "data-sourcepos": `${block.line}:1-${block.line}:1` }]),
+  );
+  const records: BlockRecord[] = [];
+  const outline: OutlineEntry[] = [];
+  for (const [index, { node, record }] of found.entries()) {
+    const block = ids[index];
+    if (block === undefined) throw new Error("every block has an id");
+    records.push({ id: block, ...record });
+    const heading = "kind" in node && node.kind === "heading" ? node : null;
+    const anchor = heading && anchorOf(record.text);
+    if (heading && anchor !== null && topLevel.has(heading)) {
+      outline.push({ depth: heading.depth, text: record.text, anchor, block });
+    }
+    roots.set(node, {
+      ...(anchor === null ? {} : { id: anchor }),
+      "data-block": block,
+      "data-kind": record.kind,
+      "data-line": record.line,
+      ...roots.get(node),
+    });
+  }
+  return {
+    title: records.find((record) => record.tag === "h1")?.text ?? null,
+    outline,
+    list: { contract: CONTRACT, lang, blocks: records },
+    roots,
+  };
+}
+
+/** What a block says itself, then what the blocks inside it say, in reading order. */
+function recordsOf(block: Block): readonly Found[] {
+  switch (block.kind) {
+    case "paragraph":
+      return prose(block, "p", block.content);
+    case "heading":
+      return prose(block, `h${block.depth}`, block.content);
+    case "list":
+      return block.items.flatMap((item) => [
+        ...prose(item, "li", item.content),
+        ...item.blocks.flatMap(recordsOf),
+      ]);
+    case "quote":
+      return block.blocks.flatMap(recordsOf);
+    case "rule":
+      return [];
+  }
+}
+
+/** A block that says nothing, such as an empty list item, has no record. */
+function prose(
+  node: Found["node"],
+  tag: string,
+  content: readonly Inline[],
+): readonly Found[] {
+  const text = canonicalText(content);
+  if (text === "") return [];
+  const hash = blockDigest("prose", text);
+  return [{
+    node,
+    record: { hash, kind: "prose", tag, text, formulas: [], targets: [], line: node.line },
+  }];
+}
