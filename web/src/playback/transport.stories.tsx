@@ -74,6 +74,10 @@ export const BarFailed = meta.story({
   ...scene({ fixtureName: "synthesis-failed", fixtures: failures["synthesis-failed"] }),
   render: () => <PlaybackBarConnector />,
 });
+export const ResumeFollowing = meta.story({
+  ...scene({ fixtureName: "playing", fixtures: Playing, alternatives, failures }),
+  render: () => <PlaybackBarConnector compact follow={{ ...following, following: false }} />,
+});
 export const CompactBar = meta.story({
   ...scene({ fixtureName: "playing", fixtures: Playing, alternatives, failures }),
   render: () => <PlaybackBarConnector compact follow={following} />,

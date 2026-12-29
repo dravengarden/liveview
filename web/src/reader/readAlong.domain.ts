@@ -64,6 +64,8 @@ export function followEngine(
 
 /** What the reader and the engine showed at one commit. */
 export interface NarrationFrame {
+  readonly page?: string | undefined;
+  readonly rate?: number;
   readonly path: string | null;
   readonly nowPlaying: NowPlaying | null;
   readonly playing: boolean;

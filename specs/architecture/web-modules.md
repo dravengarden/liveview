@@ -183,6 +183,13 @@ A stored chapter change at 390 px MUST have a laid-out first view within
 block offset, retain searchable text and navigation targets in document
 order, and finish before printing.
 
+The web or native transport owns time. Only playback on a stored page
+with a bundle loads the follower. It MUST release the previous binding
+when the page goes away, respect manual scrolling and allow the existing
+follow control to restore tracking. An incompatible bundle MUST NOT stop
+the recording.
+
+- Verified-by: `test:web/src/playback/narration.test.ts::a narration follows the external clock through pause, redraw and disposal`
 - Verified-by: `test:web/src/replica/document.test.ts::a partial chapter keeps every previous dependency through a restart and rollback`
 - Verified-by: `test:web/src/reader/places.test.ts::convert a scroll share once and follow the nearest surviving block after an edit`
 - Verified-by: `check:library-gate`

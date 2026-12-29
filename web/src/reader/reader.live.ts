@@ -68,6 +68,13 @@ const Reader = Layer.unwrap(Effect.sync(() => {
   });
   const readAlong = createReadAlong({
     seekToSentence: enginePort.commands.seekToSentence,
+    seekTime: (seconds, start) => {
+      enginePort.commands.seek(seconds);
+      if (start) {
+        enginePort.commands.togglePlay();
+        haptic("medium");
+      }
+    },
     buzz: () => haptic("medium"),
     unmatched: () => notices.set({ kind: "unmatched" }),
   });

@@ -1,3 +1,4 @@
+import { isBundle } from "@/playback/narration.domain.ts";
 import { contentFetch } from "@/native-sync";
 import { BUNDLED, REMOTE } from "@/apiBase";
 import { loadServerSetting, putServerSetting } from "@/syncBackends";
@@ -127,6 +128,8 @@ export async function voiceMarks(choice: VoiceChoice): Promise<Mark[]> {
   const response = await contentFetch(`/api/blob/${choice.marks_hash}`, { cacheFirst: true });
   if (!response.ok) throw new Error("Voice timing is unavailable offline");
   const marks = await response.json() as Mark[];
+  // The in-page follower owns block timings. They are not sentence indices.
+  if (isBundle(marks)) return [];
   if (!Array.isArray(marks) || marks.length === 0 || marks.some((m, i) => m.idx !== i || !Number.isFinite(m.start_ms) || !Number.isFinite(m.end_ms) || m.start_ms < 0 || m.end_ms < m.start_ms || (i > 0 && marks[i - 1]!.end_ms > m.start_ms))) {
     throw new Error("Invalid voice timing");
   }

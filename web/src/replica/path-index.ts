@@ -49,9 +49,9 @@ const versions = (rec: PathRecord): BodyVersion[] => rec.next ? [rec, rec.next] 
 
 function addRecord(rec: PathRecord): void {
   pathIndex.set(rec.path, rec);
-  for (const { hash, kind, bytes, url } of versions(rec)) {
+  for (const { hash, kind, bytes, url, mime } of versions(rec)) {
     references.set(hash, (references.get(hash) ?? 0) + 1);
-    if (!hashIndex.has(hash)) hashIndex.set(hash, { path: rec.path, hash, kind, bytes, url });
+    if (!hashIndex.has(hash)) hashIndex.set(hash, { path: rec.path, hash, kind, bytes, url, ...(mime ? { mime } : {}) });
     const norm = normalizeReplicaUrl(url);
     // Blob URLs name one version and resolve through the hash index.
     if (norm && !norm.startsWith("/api/blob/") && !urlIndex.has(norm)) urlIndex.set(norm, rec);

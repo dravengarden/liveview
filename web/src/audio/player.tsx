@@ -1,3 +1,4 @@
+import { isBundle } from "@/playback/narration.domain.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReadableStore } from "@/_store/store.domain.ts";
 import type { Mark, SpokenContent } from "@/types/content.domain";
@@ -332,22 +333,24 @@ export function AudioPlayerProvider(
     const loadMarks = async (attempt = 0): Promise<void> => {
       if (loadSeq.current !== seq) return;
       let marks: Mark[] | null = null;
+      let bundled = false;
       const read = async (response: Response): Promise<Mark[] | null> => {
         if (!response.ok) return null;
         try {
           const data = await response.json() as Mark[];
+          bundled = isBundle(data);
           return Array.isArray(data) && data.length > 0 ? data : null;
         } catch { return null; }
       };
       try {
         if (marksHash) marks = await read(await contentFetch(`/api/blob/${marksHash}`));
-        if (!marks && !selected) marks = await read(await contentFetch(`/api/marks?${q1}`, { cacheFirst: true }));
+        if (!marks && !selected && !bundled) marks = await read(await contentFetch(`/api/marks?${q1}`, { cacheFirst: true }));
       } catch { /* Audio keeps playing; retry the optional read-along. */ }
       if (loadSeq.current !== seq) return;
       if (marks) {
         marksRef.current = marks;
         setCurrentIdx(activeMarkIndex(marks, currentTimeRef.current * 1000));
-      } else if (attempt < 15) {
+      } else if (!bundled && attempt < 15) {
         window.setTimeout(() => void loadMarks(attempt + 1), 2000);
       }
     };
@@ -604,9 +607,10 @@ export function AudioPlayerProvider(
                 preferred = await preferredVoice(np, chapter);
               }
               setVoices(chapter.voices);
+              if (preferred && preferred === chapter.recording) selectedMarks = [];
               if (preferred && own) {
                 selected = { ...preferred, status: "ready", audio_hash: own.audioHash, marks_hash: own.marksHash ?? null, bytes: own.audioBytes };
-                selectedMarks = own.marksHash ? await voiceMarks(selected).catch(() => []) : [];
+                selectedMarks ??= own.marksHash ? await voiceMarks(selected).catch(() => []) : [];
               } else if (preferred) selected = await prepareVoice(np, preferred, () => loadSeq.current === seq, setPreparation);
             }
           }

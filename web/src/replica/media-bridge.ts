@@ -7,6 +7,7 @@ import {
   hostAudioAvailable,
   setAllowsCellular,
 } from "../native-host.ts";
+import { pathRecordForHash } from "./path-index.ts";
 import { setPresent } from "./blobs.ts";
 import { pwaAudioSupported, pwaDownloadsEnabled, pwaNetworkAvailable, pwaOfflineAvailable } from "../pwa.ts";
 import { downloadPolicy } from "../signals.ts";
@@ -105,6 +106,7 @@ export function enqueueCacheFromUrl(
     : undefined;
   const browser = nativeCacheProbe() ? null : browserWorker();
   if (browser) {
+    if (!pwaAudioSupported(pathRecordForHash(hash)?.mime ?? "audio/x-caf")) return false;
     browser.postMessage({ type: "cache", hash, url, ...(expectedBytes ? { bytes: expectedBytes } : {}) });
     posted.add(hash);
     return true;

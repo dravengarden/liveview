@@ -28,9 +28,10 @@ export function pwaDownloadsEnabled(): boolean {
   }
 }
 
-export function pwaAudioSupported(): boolean {
+export function pwaAudioSupported(mime?: string): boolean {
   return typeof document !== "undefined" &&
-    document.createElement("audio").canPlayType("audio/x-caf") !== "";
+    (mime ? [mime] : ["audio/x-caf", "audio/mpeg"]).some((type) =>
+      document.createElement("audio").canPlayType(type) !== "");
 }
 
 export function setPwaDownloadsEnabled(on: boolean): void {
