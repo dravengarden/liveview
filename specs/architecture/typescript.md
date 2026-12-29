@@ -16,7 +16,7 @@ Use Effect for work that can fail, wait, be cancelled or needs cleanup, from the
 
 | Code | Write | Why |
 |---|---|---|
-| `x.domain.ts` | Plain functions and unions | Imports no package ([req-wm0001](web-modules.md)) |
+| `x.domain.ts` | Plain functions and unions | Imports no package but `liveview-renderer/expression` ([req-wm0001](web-modules.md)) |
 | Views and Frames | Props and callbacks | They run no Effects |
 | Playback commands | Plain functions on the Service | iOS needs `play()` in the task of the tap ([req-wm0006](web-modules.md)) |
 | First-paint layers | `Layer.succeed`, `Layer.sync` | Nothing may wait ([req-wm0005](web-modules.md)) |
