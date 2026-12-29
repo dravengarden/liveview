@@ -13,7 +13,7 @@ async function html(source: string, lang = "en"): Promise<string> {
 test("inline units", async () => {
   assert.equal(
     await html("*a* **b** ~~c~~ `<d>` & e\\\nf"),
-    "<p><em>a</em> <strong>b</strong> <del>c</del> <code>&lt;d&gt;</code> &amp; e<br/>\nf</p>",
+    "<p><em>a</em> <strong>b</strong> <del>c</del> <code>&lt;d&gt;</code> &amp; e<br>\nf</p>",
   );
 });
 
@@ -79,8 +79,8 @@ test("a list without blank lines holds text, and one with them holds paragraphs"
 test("a task says its state in the document's language", async () => {
   assert.equal(
     await html("- [x] a\n- [ ] b"),
-    '<ul><li data-task="done"><input type="checkbox" disabled="" aria-label="Done" checked=""/>a</li>' +
-      '<li data-task="open"><input type="checkbox" disabled="" aria-label="To do"/>b</li></ul>',
+    '<ul><li data-task="done"><input type="checkbox" disabled="" checked="" aria-label="Done">a</li>' +
+      '<li data-task="open"><input type="checkbox" disabled="" aria-label="To do">b</li></ul>',
   );
   assert.match(await html("- [x] 甲", "zh-CN"), /aria-label="已完成"/);
 });

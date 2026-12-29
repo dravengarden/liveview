@@ -1,0 +1,87 @@
+import { element } from "./html.ts";
+import { imageView, inlineView } from "./inline.view.ts";
+import type { Block, ListItem, TableRow, TaskState } from "./model.domain.ts";
+import type { RootAttributes } from "./placement.domain.ts";
+import type { Child, Element } from "./tree.domain.ts";
+
+/** Words for what the page shows without words, in the document's language. */
+export type Labels = Readonly<Record<TaskState | "table" | "drawing", string>>;
+
+export interface PageContext {
+  /** Attributes of every block and list item that has some. */
+  readonly roots: ReadonlyMap<Block | ListItem, RootAttributes>;
+  readonly labels: Labels;
+}
+
+export function blockView(block: Block, page: PageContext): Element {
+  const root = page.roots.get(block);
+  const inner = (blocks: readonly Block[]): Child => blocks.map((child) => blockView(child, page));
+  switch (block.kind) {
+    case "paragraph":
+      return element("p", { ...root }, inlineView(block.content));
+    case "heading":
+      return element(`h${block.depth}`, { ...root }, inlineView(block.content));
+    case "quote":
+      return element("blockquote", { ...root }, inner(block.blocks));
+    case "rule":
+      return element("hr", { ...root });
+    case "image":
+      return element("p", { ...root }, imageView(block.image));
+    case "drawing":
+      return element("div", { ...root, "data-drawing": "", ...scrolls(block.label ?? page.labels.drawing) }, block.svg);
+    case "container":
+      return element(
+        block.tag,
+        { ...root, "data-align": block.align, open: block.open },
+        inlineView(block.content),
+        inner(block.blocks),
+      );
+    case "table": {
+      const row = (cells: TableRow): Child =>
+        element("tr", {}, cells.map(({ header, align, columns, rows, content, blocks }) =>
+          element(
+            header ? "th" : "td",
+            {
+              "data-align": align ?? undefined,
+              colspan: columns === 1 ? undefined : columns,
+              rowspan: rows === 1 ? undefined : rows,
+            },
+            inlineView(content),
+            inner(blocks),
+          )
+        ));
+      return element(
+        "div",
+        { ...root, "data-table": "", ...scrolls(page.labels.table) },
+        element(
+          "table",
+          {},
+          block.head.length > 0 ? element("thead", {}, block.head.map(row)) : [],
+          block.rows.length > 0 ? element("tbody", {}, block.rows.map(row)) : [],
+        ),
+      );
+    }
+    case "list":
+      return element(
+        block.start === null ? "ul" : "ol",
+        { ...root, start: block.start === null || block.start === 1 ? undefined : block.start },
+        block.items.map((item) =>
+          element(
+            "li",
+            { ...page.roots.get(item), "data-task": item.task ?? undefined },
+            item.task === null ? [] : element("input", {
+              type: "checkbox",
+              disabled: true,
+              checked: item.task === "done",
+              "aria-label": page.labels[item.task],
+            }),
+            inlineView(item.content),
+            inner(item.blocks),
+          )
+        ),
+      );
+  }
+}
+
+/** Only this box scrolls sideways, and the keyboard can reach it. */
+const scrolls = (label: string) => ({ "data-scroll": "", tabindex: 0, role: "group", "aria-label": label });

@@ -22,6 +22,8 @@ const { html, title, outline, blocks, resources, frontMatter, problems } = await
 
 The same source, version and language give the same bytes. Relative links stay relative; the host resolves them.
 
+`renderTree` takes the same arguments and returns the page as `tree` instead of `html`: a [hast](https://github.com/syntax-tree/hast) root whose attributes have their HTML names. A host with a framework can turn it into its own elements, for example with `hast-util-to-jsx-runtime`; `toHtml` writes it as text.
+
 To learn what a document needs, render it without `files` and read `resources`. With `files`, a file that is not in it is an error.
 
 **So far** code blocks and formulas are shown as typed, with an error.
@@ -87,6 +89,7 @@ just renderer-page chapter.md       # one HTML page in both themes; prints its p
 
 The code follows the repository's [TypeScript guideline](../specs/architecture/typescript.md). Problems are data and nothing here has a lifetime, so it uses plain functions and no Effect. Also:
 
+- No UI framework. A view is a function from the typed document to a tree, and only `html.ts` writes HTML, so all escaping is in one place.
 - `src/contract/` imports nothing. `src/core/` never imports components, a catalog or code languages; they will be arguments.
 - `src/expression/` imports nothing either. It is the expression language and state kernel of LiveView's Interactive View, offered as `liveview-renderer/expression`.
 - Only `entry.ts` files re-export, and only other packages import them.

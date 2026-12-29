@@ -1,3 +1,5 @@
+import type { Element } from "./tree.domain.ts";
+
 // The typed document. The Markdown kinds are closed: a new look is a component,
 // never another kind.
 
@@ -71,7 +73,7 @@ export type Block =
     /** What it shows, in words; null if the author did not say. */
     readonly label: string | null;
     /** One `<svg>`, made from an allowed list, so it is safe as it is. */
-    readonly svg: string;
+    readonly svg: Element;
   }
   | {
     readonly kind: "container";

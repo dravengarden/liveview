@@ -34,16 +34,12 @@
     "micromark-extension-gfm-table": "2.1.2",
     "micromark-extension-gfm-task-list-item": "2.1.0",
     "micromark-util-sanitize-uri": "2.0.1",
-    "parse5": "8.1.1",
-    "react": "^19.2.4",
-    "react-dom": "^19.2.4"
+    "parse5": "8.1.1"
   },
   "devDependencies": {
     "@construct/core": "https://github.com/dravengarden/construct/releases/download/packages-v0.4.0/construct-core-0.4.0.tgz",
     "@types/mdast": "4.0.4",
     "@types/node": "^25.9.1",
-    "@types/react": "^19.2.14",
-    "@types/react-dom": "^19.2.3",
     "happy-dom": "^20.0.0",
     "oxlint": "^1",
     "typescript": "^5.9.3"

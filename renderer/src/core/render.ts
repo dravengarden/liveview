@@ -1,10 +1,10 @@
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import type { BlockList } from "../contract/blocks.domain.ts";
-import { BlockView, type Labels } from "./block.view.tsx";
+import { blockView, type Labels } from "./block.view.ts";
+import { text, toHtml } from "./html.ts";
 import { parseMarkdown } from "./parse-markdown.ts";
 import { type OutlineEntry, placeBlocks } from "./placement.domain.ts";
 import type { Problem } from "./problem.domain.ts";
+import type { Node, Root } from "./tree.domain.ts";
 import type { Files, Resource } from "./units.ts";
 
 export interface RenderOptions {
@@ -37,13 +37,24 @@ const LABELS = {
   zh: { open: "未完成", done: "已完成", table: "表格", drawing: "图" },
 } satisfies Record<string, Labels>;
 
+/** The page as a tree, for a host that builds it with something else than HTML text. */
+export interface TreeResult extends Omit<RenderResult, "html"> {
+  readonly tree: Root;
+}
+
 /** The same source and version give the same bytes. */
-export async function render(source: string, { lang, files }: RenderOptions): Promise<RenderResult> {
+export async function render(source: string, options: RenderOptions): Promise<RenderResult> {
+  const { tree, ...rest } = await renderTree(source, options);
+  return { html: toHtml(tree), ...rest };
+}
+
+export async function renderTree(source: string, { lang, files }: RenderOptions): Promise<TreeResult> {
   const { blocks, problems, resources, frontMatter } = parseMarkdown(source, files);
   const { title, outline, list, roots } = placeBlocks(blocks, lang);
   const labels = /^zh(?:-|$)/i.test(lang) ? LABELS.zh : LABELS.en;
-  const html = blocks
-    .map((block) => renderToStaticMarkup(createElement(BlockView, { block, roots, labels })))
-    .join("\n");
-  return { html, title, outline, blocks: list, resources, frontMatter, problems };
+  const children = blocks.flatMap((block, index): readonly Node[] => {
+    const view = blockView(block, { roots, labels });
+    return index === 0 ? [view] : [text("\n"), view];
+  });
+  return { tree: { type: "root", children }, title, outline, blocks: list, resources, frontMatter, problems };
 }

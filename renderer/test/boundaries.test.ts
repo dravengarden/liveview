@@ -24,9 +24,10 @@ const ALLOWED = [
   "micromark-extension-gfm-task-list-item",
   "micromark-util-sanitize-uri",
   "parse5",
-  "react",
-  "react-dom",
 ];
+
+/** The page is built without one, so any host can use it. */
+const FRAMEWORKS = /^(?:react|preact|vue|svelte|solid-js|lit|@angular|@builder\.io|effect|@effect|@emotion|@mui)(?:-|\/|$)/;
 
 /** Types that a declared package brings with it. */
 const TYPES_ONLY = new Set(["mdast"]);
@@ -159,8 +160,11 @@ test("the source imports only itself and declared public packages", async () => 
 test("the declared dependencies are the allowed ones, from the registry", async () => {
   const manifest = JSON.parse(await readFile(join(ROOT, "package.json"), "utf8")) as {
     readonly dependencies: Readonly<Record<string, string>>;
+    readonly devDependencies: Readonly<Record<string, string>>;
   };
   assert.deepEqual(Object.keys(manifest.dependencies), ALLOWED);
+  const names = [...Object.keys(manifest.dependencies), ...Object.keys(manifest.devDependencies)];
+  assert.deepEqual(names.filter((name) => FRAMEWORKS.test(name)), []);
   for (const [name, range] of Object.entries(manifest.dependencies)) {
     assert.match(range, /^\^?\d+\.\d+\.\d+$/, name);
   }
@@ -175,7 +179,7 @@ test("the lock file names no registry of the machine that wrote it", async () =>
 test("the checks detect each kind of violation", () => {
   const known = new Set(["src/core/a.ts", "src/core/a.domain.ts", "src/expression/a.domain.ts", "src/entry.ts", "src/languages/rust.ts"]);
   const count = (path: string, text: string): number => violations(read(path, text), known).length;
-  assert.equal(count("src/core/b.ts", 'import type { Text } from "mdast";\nimport "react-dom/server";\nimport "./a.ts";'), 0);
+  assert.equal(count("src/core/b.ts", 'import type { Text } from "mdast";\nimport "parse5";\nimport "./a.ts";'), 0);
   assert.equal(count("src/expression/b.domain.ts", 'import "./a.domain.ts"; new Date("2020-01-01");'), 0);
   assert.equal(count("src/core/b.ts", "const { document } = page; page.fetch(); const x = { process: 1 };"), 1);
   for (
@@ -183,6 +187,7 @@ test("the checks detect each kind of violation", () => {
       ["src/core/b.ts", 'import "../../../web/src/brand.ts";'],
       ["src/core/b.ts", 'export * from "../../test/a.ts";'],
       ["src/core/b.ts", 'import "lodash";'],
+      ["src/core/b.ts", 'import type { ReactNode } from "react";'],
       ["src/core/b.ts", 'import { a } from "mdast";'],
       ["src/core/b.ts", 'import "node:fs";'],
       ["src/core/b.ts", "await import(name);"],

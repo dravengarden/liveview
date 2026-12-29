@@ -2,7 +2,9 @@
 // into the page unless a rule here names it.
 
 import type { DefaultTreeAdapterTypes } from "parse5";
+import { element } from "./html.ts";
 import type { Place, Report } from "./problem.domain.ts";
+import type { Child, Element as Shape } from "./tree.domain.ts";
 
 type Element = DefaultTreeAdapterTypes.Element;
 type Node = DefaultTreeAdapterTypes.ChildNode;
@@ -44,14 +46,14 @@ const FUNCTIONS = new Set([
 
 export interface Drawing {
   readonly label: string | null;
-  readonly svg: string;
+  readonly svg: Shape;
 }
 
 /** `prefix` keeps the ids of several drawings on one page apart. */
 export function readDrawing(root: Element, prefix: string, placeOf: (node: Node) => Place, report: Report): Drawing {
-  const write = (node: Node, inText: boolean): string => {
-    if ("value" in node) return inText ? escape(node.value) : "";
-    if (!("tagName" in node)) return "";
+  const write = (node: Node, inText: boolean): Child => {
+    if ("value" in node) return inText ? node.value : [];
+    if (!("tagName" in node)) return [];
     const { tagName } = node;
     if (node.namespaceURI !== SVG || !ELEMENTS.has(tagName)) {
       if (tagName === "style") {
@@ -61,13 +63,12 @@ export function readDrawing(root: Element, prefix: string, placeOf: (node: Node)
       } else {
         report("unknown-element", placeOf(node), `A drawing may not hold \`<${tagName}>\`.`);
       }
-      return "";
+      return [];
     }
-    const attributes = [...attributesOf(node)].map(([name, value]) => ` ${name}="${escape(value)}"`).join("");
     const children = tagName === "title" || tagName === "desc"
-      ? escape(words(node))
-      : node.childNodes.map((child) => write(child, WITH_TEXT.has(tagName))).join("");
-    return `<${tagName}${attributes}>${children}</${tagName}>`;
+      ? words(node)
+      : node.childNodes.map((child) => write(child, WITH_TEXT.has(tagName)));
+    return element(tagName, Object.fromEntries(attributesOf(node)), children);
   };
 
   const attributesOf = (element: Element): ReadonlyMap<string, string> => {
@@ -121,10 +122,8 @@ export function readDrawing(root: Element, prefix: string, placeOf: (node: Node)
   if (label === null) {
     report("image-without-alt", placeOf(root), "A drawing has no words for who cannot see it.", "Give it an `aria-label`.");
   }
-  const shown = [...attributes].map(([name, value]) => ` ${name}="${escape(value)}"`).join("");
-  const name = label === null ? "" : ` aria-label="${escape(label)}"`;
-  const shapes = root.childNodes.map((child) => write(child, false)).join("");
-  return { label, svg: `<svg xmlns="${SVG}" role="img"${name}${shown}>${shapes}</svg>` };
+  const named = { xmlns: SVG, role: "img", "aria-label": label ?? undefined, ...Object.fromEntries(attributes) };
+  return { label, svg: element("svg", named, root.childNodes.map((child) => write(child, false))) };
 }
 
 const isLength = (value: string | undefined): value is string =>
@@ -141,6 +140,3 @@ const words = (element: Element): string =>
   element.childNodes.map((node) => "value" in node ? node.value : "tagName" in node ? words(node) : "").join("");
 
 const list = (names: readonly string[]): string => names.map((name) => `\`${name}\``).join(", ");
-
-const escape = (text: string): string =>
-  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
