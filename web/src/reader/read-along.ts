@@ -118,7 +118,7 @@ function normalizeBlock(
     // bug). Excluding `.katex` text aligns both streams, so a math sentence
     // locates EXACTLY. The highlight Range still spans the math visually: a DOM
     // Range between two kept chars includes everything (incl. KaTeX) in between.
-    if (tn.parentElement?.closest(".katex, [data-chrome]")) {
+    if (tn.parentElement?.closest(".katex, .lv-equation, [data-chrome]")) {
       node = walker.nextNode();
       continue;
     }

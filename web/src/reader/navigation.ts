@@ -1,4 +1,3 @@
-import { hasPublished } from "@/replica/document.ts";
 // The reader's location and every way it changes: opening books and chapters,
 // edition and rendition switches, the URL hash, back/forward, the cold-relaunch
 // resume and the return to the shelf. One navigation epoch orders all of them;
@@ -9,11 +8,13 @@ import { memoryStore, type ReadableStore } from "@/_store/store.domain.ts";
 import { logEvent } from "@/apm";
 import { nativeNavPop, nativeNavPush, nativeNavReady } from "@/native-nav";
 import { findFirstFile, hasFilePath } from "@/readerTree.domain";
+import { hasPublished } from "@/replica/document.ts";
 import { replicaInUse } from "@/replica/mod.ts";
 import { REPLICA_FRESH_GRACE_MS } from "@/replica/schema.domain.ts";
 import type { Book } from "@/types/content.domain";
 import type { BookPrefs } from "./book-prefs.ts";
 import type { ReaderCatalog } from "./catalog.ts";
+import { warmRenderer } from "./published.ts";
 import { createChapterStore } from "./chapter-store.ts";
 import {
   entryLang,
@@ -76,15 +77,22 @@ export function createReaderNavigation(
   // Load the body of a text chapter in `lang`. A page missing in that edition
   // falls back to the book's default edition with an "untranslated" notice;
   // `lang` stays the selected edition regardless.
-  const loadBody = (path: string, lang: string, rendition: string): void => {
+  const loadBody = (path: string, lang: string, rendition: string, arrive?: () => void): void => {
     const claimed = ++epoch;
-    void chapter.load({ path, lang, rendition }, () => claimed === epoch);
+    void chapter.load({ path, lang, rendition }, () => claimed === epoch, arrive);
   };
 
   // Show a page. Its path, language and rendition change together: between two
   // changes the new rendition would show the old chapter.
   const show = (path: string, lang: string, rendition: string, section?: string): void => {
-    location.set({ path, lang, rendition, ...(section === undefined ? {} : { section }) });
+    const arrive = (): void => location.set({ path, lang, rendition, ...(section === undefined ? {} : { section }) });
+    // Commit a stored page and its navigation together. Updating the shell
+    // first would make WebKit lay out the outgoing chapter a second time.
+    if (rendition !== "audio" && chapter.shown.get().published && hasPublished(path, rendition, lang)) {
+      loadBody(path, lang, rendition, arrive);
+      return;
+    }
+    arrive();
     // The audio rendition renders in the player off the location, so it needs no
     // /api/file fetch. The text read before is dropped: the next text page would
     // show it until its own has loaded.
@@ -375,6 +383,7 @@ export function createReaderNavigation(
       };
       const onPopState = (): void => void restoreFromHash(false);
       const stops = [
+        warmRenderer(),
         location.subscribe(persist),
         location.subscribe(retryWhenReachable),
         chapter.shown.subscribe(retryWhenReachable),

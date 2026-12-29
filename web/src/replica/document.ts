@@ -2,7 +2,7 @@
 // The block index is deliberately absent from this transaction.
 import { idbRequest, withTxn } from "./idb.ts";
 import { answered } from "./local-answer.ts";
-import { pathRecord } from "./path-index.ts";
+import { pathRecord, pathRecords } from "./path-index.ts";
 import { replicaUsable } from "./policy.ts";
 import { fetchListed } from "./resolve.ts";
 import { type BlobRecord, STORE_BLOBS } from "./schema.domain.ts";
@@ -19,7 +19,23 @@ export function hasPublished(path: string, rendition: string, lang: string): boo
   return replicaUsable() && !!pathRecord(`${book}/${rendition}/${lang}/${file.join("/")}#document`);
 }
 
-export async function storedDocument(path: string): Promise<StoredDocument | undefined> {
+// A bounded sample of local chapters for the idle renderer warmup. A
+// document with three dependencies commonly includes the formula fonts.
+export function rendererSamples(): string[] {
+  if (!replicaUsable()) return [];
+  const candidates = new Map<number, string>();
+  for (const rec of pathRecords().values()) {
+    if (rec.kind !== "document" || rec.unlisted || !rec.dependencies) continue;
+    const count = rec.dependencies.length;
+    if (count > 3 || rec.bytes > 1024 * 1024 || candidates.has(count)) continue;
+    if (rec.dependencies.some((hash) => (pathRecord("@document/" + hash)?.bytes ?? 0) > 1024 * 1024)) continue;
+    candidates.set(count, rec.path.slice(0, -"#document".length));
+    if (candidates.size === 2) break;
+  }
+  return [candidates.get(3), candidates.get(2)].filter((path) => path !== undefined);
+}
+
+export async function storedDocument(path: string, localOnly = false): Promise<StoredDocument | undefined> {
   if (!replicaUsable()) return undefined;
   const page = pathRecord(`${path}#document`);
   if (!page?.dependencies) return undefined;
@@ -31,7 +47,7 @@ export async function storedDocument(path: string): Promise<StoredDocument | und
   for (const row of rows) if (row?.present && row.data) files.set(row.hash, row.data);
   const data = files.get(page.hash);
   const complete = hashes.every((hash) => files.has(hash));
-  if ((!complete || page.next || page.unlisted || pathRecord(path)?.next) &&
+  if (!localOnly && (!complete || page.next || page.unlisted || pathRecord(path)?.next) &&
     globalThis.navigator?.onLine !== false) {
     // Lazy tabs have no library fill. A replacement must advance together
     // with its transcript and fallback, even when the publisher rolls back.

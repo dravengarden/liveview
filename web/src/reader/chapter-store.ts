@@ -13,7 +13,7 @@ import { loadChapter } from "./chapter.ts";
 export interface ChapterStore {
   readonly shown: ReadableStore<ChapterState>;
   /** Load a chapter. `current` tells whether this request still owns the reader. */
-  readonly load: (req: ChapterRequest, current: () => boolean) => Promise<void>;
+  readonly load: (req: ChapterRequest, current: () => boolean, arrive?: () => void) => Promise<void>;
   /** Drop the shown chapter (back to the shelf). */
   readonly reset: () => void;
   readonly clearUntranslated: () => void;
@@ -55,13 +55,14 @@ export function createChapterStore(redirect: (req: ChapterRequest) => void): Cha
 
   return {
     shown,
-    load: async (req, current) => {
+    load: async (req, current, arrive) => {
       if (shown.get().error) patch({ error: null });
       const ready = await openPublished(req);
       if (!current()) {
         ready?.dispose();
         return;
       }
+      arrive?.();
       if (ready) {
         release();
         release = ready.dispose;

@@ -198,17 +198,16 @@ export const MarkdownArticle = memo(function MarkdownArticle({
           className={published ? "doc" : "markdown-body"}
           lang={published?.lang}
           sx={published ? { ...innerSx, "--doc-leading": String(lineHeight), "--doc-font": "var(--lv-reading-font, system-ui)",
-            "--doc-page": "var(--lv-page-bg)", color: "text.primary",
+            overflowAnchor: "none", userSelect: "text", WebkitTouchCallout: "default", "--doc-page": "var(--lv-page-bg)", color: "text.primary",
+            "& > .lv-page": { display: "flow-root" },
+            "@media screen": {
+              "& > .lv-page[data-paint]": { contentVisibility: "auto", height: "48em", overflow: "clip" },
+            },
             "& h1": { fontSize: "var(--doc-h1)" },
             "& h2": { fontSize: "var(--doc-h2)" },
             "& h3": { fontSize: "var(--doc-h3)" },
-            // Lay out the opening blocks in full. Estimating their height can
-            // move visible headings when the browser first paints the chapter.
-            ...(html.length > 100_000 ? { "& > :is(p, div, ul, ol, blockquote, figure):nth-child(n+10)": {
-              contentVisibility: "auto", containIntrinsicBlockSize: "auto 5em",
-            } } : {}),
           } : innerSx}
-          dangerouslySetInnerHTML={inner}
+          dangerouslySetInnerHTML={published?.staged ? undefined : inner}
         />
         {embeds}
         {footer && (

@@ -10,7 +10,8 @@ import { enrichArticle, followRootTheme } from "./enrich.ts";
 import { createChapterImages, wireFigures } from "./figures.ts";
 import type { ReadAlong } from "./read-along.ts";
 import { destination, remember, restorePlace, revealBlock, searchBlocks } from "./places.ts";
-import { mountPublished } from "./published.ts";
+import { paintChapter } from "./paint.ts";
+import { insertPublished, mountPublished } from "./published.ts";
 import { holdWakeLock } from "./wake-lock.ts";
 import type { Article } from "./reader.service.ts";
 
@@ -70,7 +71,9 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
     el: HTMLElement,
     { html, fences, path, edition, section, narrated, published }: ArticleInput,
   ): void => {
+    const startsAtTop = !moved && !unsaved && placed === 0 && !restoring;
     const root = published ? el.querySelector<HTMLElement>(".doc") : null;
+    if (root && published) insertPublished(root, published, html);
     const position = `lv.block:${edition.rendition}:${edition.lang}:${path}`;
     const find = (id: string): Element | null =>
       root ? destination(root, id) : document.getElementById(id);
@@ -108,18 +111,25 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
       restoredAt = Date.now();
       unsaved = false;
       const apply = (): void => {
-        const max = el.scrollHeight - el.clientHeight;
+        const share = deps.savedScroll(path);
+        // Layout can wait for the browser when both chapters start at zero.
+        if (root && startsAtTop && section === undefined && share === undefined) {
+          placed = 0;
+          showProgress(0);
+          return;
+        }
         const heading = namedSection();
         if (heading) {
           heading.scrollIntoView({ behavior: "instant" });
           placed = offset();
+          const max = el.scrollHeight - el.clientHeight;
           showProgress(max > 0 ? Math.min(1, placed / max) : 0);
           return;
         }
-        // Read each time: the server's row may come just after the chapter.
-        const share = deps.savedScroll(path);
+
         const ratio = share ?? 0;
         if (!root || share === undefined || !restorePlace(root, el, position, ratio)) {
+          const max = el.scrollHeight - el.clientHeight;
           el.scrollTop = max > 0 ? ratio * max : 0;
           if (root && share !== undefined) remember(root, el, position, ratio);
         }
@@ -171,6 +181,13 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
     };
 
     effects.settle([
+      {
+        on: [published],
+        run: () => root && published?.staged ? paintChapter(root, el, (before, after) => {
+          // Settling content above a saved block is not reading progress.
+          if (!unsaved && Math.abs(before - placed) <= 1) placed = after;
+        }) : undefined,
+      },
       // Keep the screen awake while a chapter is open — a reader may not touch
       // the screen for minutes.
       { on: [], run: holdWakeLock },
@@ -245,7 +262,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
             el.removeEventListener("scroll", noteScroll);
             el.removeEventListener(event, listener);
             clearTimeout(timer);
-            savePosition();
+            if (!root || unsaved) savePosition();
           };
         },
       },
@@ -299,7 +316,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
           if (shown?.path !== path && shown?.html !== html) {
             moved = false;
             unsaved = false;
-            placed = offset();
+            placed = root ? 0 : offset();
           }
           if (shown?.path === path || shown?.html !== html) shown = { path, html };
           // Read-along owns the scroll while it's narrating THIS chapter and
