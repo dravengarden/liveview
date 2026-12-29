@@ -122,6 +122,10 @@ function opening(
     }
     resetServerReachability();
     localStorage.clear();
+    const { closeSyncQueue, restoreQueueFromDatabase, startSyncQueue } = await import("@/syncQueue.ts");
+    closeSyncQueue();
+    startSyncQueue();
+    await restoreQueueFromDatabase();
     if (own !== undefined) {
       localStorage.setItem(
         "lv-reading-positions",

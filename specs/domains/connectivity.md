@@ -22,11 +22,12 @@ At reader boot wire the replica offline probe to native offline evidence; absent
 
 ### req-cn0003: Stale metadata fallback
 
-URL-keyed reads with local data MUST not wait indefinitely: return a fresh successful answer within a short grace window (1.2 seconds), otherwise local data with x-lv-stale; known-unreachable server has no grace wait. Background successful fetch may refresh the stored copy. Without local data, the usual fetch budget is 15 seconds, shortened to 4 seconds for a known-unreachable server to allow recovery probes.
+URL-keyed reads with local data MUST not wait indefinitely: return a fresh successful answer within a short grace window (1.2 seconds), otherwise local data with x-lv-stale; known-unreachable server has no grace wait. Background successful fetch may refresh the stored copy. Without local data, the usual fetch budget is 15 seconds, shortened to 4 seconds for a known-unreachable server to allow recovery probes. The budget covers the body as well: it starts anew with each part that arrives, so that a slow transfer may finish and one that stands still ends.
 
 - Verified-by: `test:web/src/replica/replica.test.ts::a slow server never holds a url-keyed read that has a local copy`
 - Verified-by: `test:web/src/replica/replica.test.ts::a known-unreachable server serves the local copy without waiting`
 - Verified-by: `test:web/src/replica/replica.test.ts::a fast server answer wins over the local copy`
+- Verified-by: `test:web/src/replica/local-read.test.ts::a chapter that is not here is given up when its body stalls`
 
 ### req-cn0004: Cached shelf first
 
@@ -36,10 +37,13 @@ Render the shelf from cached metadata first and revalidate in background. Acknow
 
 ### req-cn0005: Queued user state
 
-Settings and scroll progress MUST be optimistic, with only the final pending value per namespaced key persisted along with the edit timestamp. The queue is kept in localStorage and in the replica database, so losing either copy loses no entry; on start the newer copy of a key wins. The localStorage form is the one earlier reader bundles read.
+Settings and scroll progress MUST be optimistic, with only the final pending value per namespaced key persisted along with the edit timestamp. The queue is kept in localStorage and in the replica database, so losing either copy loses no entry; on start the newer copy of a key wins. Both copies follow one rule, applied to the stored entry at the moment of writing: an entry is replaced only by a newer one, and removed only by the delivery of itself or of a newer one. Entries are ordered by timestamp, then by value; a new edit is always later than the one it follows in its tab. A tab therefore leaves the entries of other tabs alone. The localStorage form is the one earlier reader bundles read.
 
 - Verified-by: `test:web/src/queue-survives.test.ts::the queue survives the loss of localStorage, and of the database`
 - Verified-by: `test:web/src/queue-survives.test.ts::the newer of two stored copies wins`
+- Verified-by: `test:web/src/queue-survives.test.ts::an older edit never replaces a newer one in the database`
+- Verified-by: `test:web/src/queue-survives.test.ts::of two edits in one millisecond the later one stays`
+- Verified-by: `test:web/src/queue-survives.test.ts::one tab leaves the edits of another in localStorage`
 
 ### req-cn0006: Delivery and conflict resolution
 
@@ -47,12 +51,16 @@ The server arbitrates last-write-wins using the original edit timestamp and answ
 
 - Verified-by: `test:web/src/queue-survives.test.ts::queued progress survives every refusal and a restart, and is delivered later`
 - Verified-by: `test:web/src/session-clients.test.ts::a queued write outlives the session and is delivered with the next`
+- Verified-by: `test:web/src/queue-survives.test.ts::an acknowledgement removes no other edit, not even one of the same millisecond`
 - Verified-by: `test:src/store/pg.rs::progress_and_settings_roundtrip`
 
 ### req-cn0007: Retry on recovery
 
-Restore the outbound queue after the API shim is installed. Drain on startup, online, foreground, server reachability recovery, socket open, sign-in and a 20-second retry interval. A browser offline hint, a missing session and a resting server defer write flushes. A key that was refused waits by itself (req-cn0011), also after a newer edit, and holds up no other key. Concurrent flushes must not race; a dirty queue is re-drained by its current owner.
+Restore the outbound queue after the API shim is installed. Nothing is sent until the database has told what it has, for ten seconds at most; a replica that comes into use after the start still restores its entries. Drain after that, online, foreground, server reachability recovery, socket open, sign-in and a 20-second retry interval. A browser offline hint, a missing session and a resting server defer write flushes. A key that was refused waits by itself (req-cn0011), also after a newer edit, and holds up no other key. Concurrent flushes must not race; a dirty queue is re-drained by its current owner.
 
+- Verified-by: `test:web/src/queue-survives.test.ts::nothing is sent before the database told what it has`
+- Verified-by: `test:web/src/queue-survives.test.ts::a database that never tells holds the queue back for a while only`
+- Verified-by: `test:web/src/queue-survives.test.ts::a replica that comes into use late gives the queue what it has`
 - Verified-by: `test:web/src/queue-survives.test.ts::a refused key waits its turn, also after a newer edit; other keys go out`
 - Verified-by: `test:web/src/queue-survives.test.ts::a resting server is not asked for queued writes`
 
@@ -91,11 +99,14 @@ A background download or a queued write that fails MUST wait one minute before i
 
 ### req-cn0012: A failing server is left alone
 
-After five API failures in a row (no answer, 5xx or 429) the reader MUST stop asking and send one probe at a time, 30 seconds after the failure at first and at most 15 minutes apart. `Retry-After` is honoured from the first answer that carries it, up to a day. Any other answer ends the rest, a refusal for want of a session included. A write, a returning network, an open socket or the reader's wish makes the next probe due at once, except against `Retry-After`. Reads of stored content are unaffected.
+After five API failures in a row (no answer, 5xx or 429) the reader MUST stop asking and send one probe at a time, 30 seconds after the failure at first and at most 15 minutes apart. `Retry-After` is honoured from the first answer that carries it, up to a day. Any other answer ends the rest, a refusal for want of a session included. A write, a chapter that the reader opens and the device does not have, a returning network, an open socket or the reader's wish makes the next probe due at once, except against `Retry-After`. A probe that is cancelled leaves its turn to the next request. Reads of stored content are unaffected.
 
 - Verified-by: `test:web/src/server-gate.test.ts::five failures in a row leave the server alone, four or a success between do not`
 - Verified-by: `test:web/src/server-gate.test.ts::one probe at a time, from half a minute to a quarter of an hour apart`
 - Verified-by: `test:web/src/server-gate.test.ts::a waiting reader may probe at once, but not against Retry-After`
+- Verified-by: `test:web/src/server-gate.test.ts::a cancelled probe leaves its turn to the next request`
+- Verified-by: `test:web/src/server-gate.test.ts::a request from before the rest that is cancelled does not end the probe's turn`
+- Verified-by: `test:web/src/replica/local-read.test.ts::a chapter that no manifest lists yet may find out that the server is back`
 - Verified-by: `test:web/src/server-gate.test.ts::fetch learns from answers and holds requests back while the server rests`
 - Verified-by: `test:web/src/replica/fill.test.ts::a server that fails every request is left alone after a few`
 

@@ -21,6 +21,8 @@ export interface ServerGate {
   nextAt(now: number): number;
   failed(now: number, retryAfterMs?: number): void;
   answered(): void;
+  /** The probe was called off before it told anything: another may go out. */
+  released(): void;
   /** Something suggests that asking is worth it (a reader waits, the network
    *  came back): the next request may be the probe. Never overrides a
    *  `Retry-After`. */
@@ -73,6 +75,9 @@ export function createServerGate(): ServerGate {
       probeAt = 0;
       probeSentAt = undefined;
       askedUntil = 0;
+    },
+    released() {
+      probeSentAt = undefined;
     },
     expectAnswer(now) {
       if (wait !== undefined) probeAt = Math.min(probeAt, now);
@@ -130,6 +135,7 @@ export function gatedFetch(inner: Fetch, gate: ServerGate, clock: () => number):
     if (!isGated(request?.url ?? String(input))) return await inner(input, init);
     const method = init?.method ?? request?.method ?? "GET";
     if (method !== "GET" && method !== "HEAD") gate.expectAnswer(clock());
+    const probe = gate.resting(clock());
     if (!gate.admit(clock())) {
       noteServerUnreachable();
       throw new ServerResting("the server is left alone for now");
@@ -144,6 +150,7 @@ export function gatedFetch(inner: Fetch, gate: ServerGate, clock: () => number):
       const cancelled = signal?.aborted === true &&
         (signal.reason as { name?: unknown } | undefined)?.name === "AbortError";
       if (!cancelled) gate.failed(clock());
+      else if (probe) gate.released();
       throw error;
     }
   };

@@ -92,13 +92,12 @@ await startReplica(async () => {
     remoteBase: replicaOrigin,
     origins: [replicaOrigin],
   });
-  await restoreQueueFromDatabase();
   // A background re-probe may pick a different native route after launch.
   if (BUNDLED) onRemoteChange((origin) => setReplicaRemote(origin, [origin]));
   // Installed apps hold an offline library worth protecting from eviction. A
   // plain browser tab does not ask (Firefox would show a permission prompt).
   if (BUNDLED || installedPwa()) void requestPersistentStorage();
-}, { enable: enableReplica, disable: disableReplica });
+}, { enable: enableReplica, disable: disableReplica, ready: restoreQueueFromDatabase });
 
 // Global haptic delegation: ONE listener set buzzes every MUI control (button /
 // toggle / card / chip / Select), custom `cursor:pointer` clickable, text input,

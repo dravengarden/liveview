@@ -124,3 +124,34 @@ test("a cancelled request says nothing about the server, a timeout does", async 
   for (let i = 0; i < 5; i++) await send(AbortSignal.abort(new DOMException("late", "TimeoutError")));
   assert.equal(gate.resting(0), true);
 });
+
+test("a cancelled probe leaves its turn to the next request", async () => {
+  const gate = createServerGate();
+  let now = 0;
+  let cancel = true;
+  const fetch = gatedFetch(async () => {
+    if (cancel) throw new Error("aborted");
+    return new Response(null, { status: 200 });
+  }, gate, () => now);
+  for (let i = 0; i < GATE_FAILURES; i++) gate.failed(now);
+  now = PROBE_FIRST_MS;
+  await assert.rejects(fetch("/api/tree", { signal: AbortSignal.abort() }));
+  cancel = false;
+  assert.equal((await fetch("/api/tree")).status, 200);
+  assert.equal(gate.resting(now), false);
+});
+
+test("a request from before the rest that is cancelled does not end the probe's turn", async () => {
+  const gate = createServerGate();
+  const controller = new AbortController();
+  const fetch = gatedFetch((_input, init) =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    }), gate, () => PROBE_FIRST_MS);
+  const old = fetch("/api/tree", { signal: controller.signal });
+  for (let i = 0; i < GATE_FAILURES; i++) gate.failed(0);
+  void fetch("/api/books");
+  controller.abort();
+  await assert.rejects(old);
+  await assert.rejects(fetch("/api/tree"), ServerResting);
+});

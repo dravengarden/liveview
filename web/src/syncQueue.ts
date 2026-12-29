@@ -71,18 +71,54 @@ function isEntry(value: unknown): value is Entry {
 const sameEntry = (a: Entry | undefined, b: Entry): boolean =>
   a !== undefined && a.ts === b.ts && a.value === b.value;
 
+/** The one order of edits, for this tab, localStorage and the database alike: the
+ *  later one, and of two in the same millisecond always the same one. */
+const isNewer = (a: Entry, b: Entry): boolean => a.ts > b.ts || (a.ts === b.ts && a.value > b.value);
+
+/** Whether a copy may be written over what is stored. */
+const replaces = (entry: Entry, stored: unknown): boolean => !isEntry(stored) || isNewer(entry, stored);
+
+/** Whether a delivery settles what is stored: the entry itself, or an older one. */
+const settles = (delivered: Entry, stored: unknown): boolean =>
+  !isEntry(stored) || stored.ts < delivered.ts || sameEntry(stored, delivered);
+
 /** Take a stored entry, unless a newer edit of the key is known. */
 function adopt(key: string, entry: Entry): void {
   const known = pending.get(key);
-  if (!known || known.ts < entry.ts) pending.set(key, { value: entry.value, ts: entry.ts });
+  if (!known || isNewer(entry, known)) pending.set(key, { value: entry.value, ts: entry.ts });
 }
 
-function persist(): void {
+/** What localStorage has. Every tab writes there, so nothing but the entry at hand
+ *  may change. */
+function readCopies(): Map<string, Entry> {
+  const raw = localStorage.getItem(LS_KEY);
+  if (!raw) return new Map();
   try {
-    localStorage.setItem(LS_KEY, JSON.stringify([...pending.entries()]));
+    const rows: unknown = JSON.parse(raw);
+    if (!Array.isArray(rows)) return new Map();
+    return new Map(rows.flatMap((row: unknown): [string, Entry][] =>
+      Array.isArray(row) && typeof row[0] === "string" && isEntry(row[1]) ? [[row[0], row[1]]] : []
+    ));
+  } catch {
+    // Unreadable: the database has the entries.
+    return new Map();
+  }
+}
+
+function changeCopies(change: (copies: Map<string, Entry>) => void): void {
+  try {
+    const copies = readCopies();
+    change(copies);
+    localStorage.setItem(LS_KEY, JSON.stringify([...copies]));
   } catch {
     // localStorage full / unavailable (private mode): the database has it.
   }
+}
+
+function storeCopies(entries: Iterable<readonly [string, Entry]>): void {
+  changeCopies((copies) => {
+    for (const [key, entry] of entries) if (replaces(entry, copies.get(key))) copies.set(key, entry);
+  });
 }
 
 /** Database work follows its own order, so that an entry is never deleted by a
@@ -99,51 +135,53 @@ function inDatabase(work: (meta: IDBObjectStore) => Promise<void>): Promise<void
   return done;
 }
 
-const rowOf = (key: string, entry: Entry): MetaRecord => ({ key: ROW_PREFIX + key, value: entry });
-
-function storeRow(key: string, entry: Entry): void {
-  void inDatabase(async (meta) => {
-    await idbRequest(meta.put(rowOf(key, entry)));
-  });
+async function readRow(meta: IDBObjectStore, key: string): Promise<unknown> {
+  const row = await idbRequest(meta.get(ROW_PREFIX + key) as IDBRequest<MetaRecord | undefined>);
+  return row?.value;
 }
 
-/** Another tab may have queued a newer value for the key meanwhile. */
-function deleteRow(key: string, delivered: Entry): void {
-  void inDatabase(async (meta) => {
-    const row = await idbRequest(
-      meta.get(ROW_PREFIX + key) as IDBRequest<MetaRecord | undefined>,
-    );
-    if (isEntry(row?.value) && row.value.ts > delivered.ts) return;
-    await idbRequest(meta.delete(ROW_PREFIX + key));
-  });
+async function storeRow(meta: IDBObjectStore, key: string, entry: Entry): Promise<void> {
+  if (!replaces(entry, await readRow(meta, key))) return;
+  await idbRequest(meta.put({ key: ROW_PREFIX + key, value: entry } satisfies MetaRecord));
+}
+
+async function deleteRow(meta: IDBObjectStore, key: string, delivered: Entry): Promise<void> {
+  if (settles(delivered, await readRow(meta, key))) await idbRequest(meta.delete(ROW_PREFIX + key));
 }
 
 function restore(): void {
   try {
-    const raw = localStorage.getItem(LS_KEY);
-    if (!raw) return;
-    const rows: unknown = JSON.parse(raw);
-    if (!Array.isArray(rows)) return;
-    for (const row of rows as unknown[]) {
-      if (Array.isArray(row) && typeof row[0] === "string" && isEntry(row[1])) adopt(row[0], row[1]);
-    }
+    for (const [key, entry] of readCopies()) adopt(key, entry);
   } catch {
-    // Unreadable, or no localStorage: the database copy follows.
+    // No localStorage: the database copy follows.
   }
 }
 
+/** How long the queue waits to hear what the database has. Longer than the start
+ *  waits for the replica, so that an ordinary slow start is covered. */
+export const DATABASE_WAIT_MS = 10_000;
+let databaseWait: ReturnType<typeof setTimeout> | undefined;
+
+function endDatabaseWait(): void {
+  globalThis.clearTimeout(databaseWait);
+  databaseWait = undefined;
+}
+
 /** Bring back what only the database still has, and give it what only
- *  localStorage has. Resolves before the reader sees restored settings. */
+ *  localStorage has. Resolves before the reader sees restored settings. Without a
+ *  usable replica it does nothing: it is called again when that is ready. */
 export async function restoreQueueFromDatabase(): Promise<void> {
+  if (!replicaUsable()) return;
   await inDatabase(async (meta) => {
     const range = IDBKeyRange.bound(ROW_PREFIX, `${ROW_PREFIX}\uffff`);
     await forEachCursor<MetaRecord>(meta, range, ({ key, value }) => {
       if (isEntry(value)) adopt(key.slice(ROW_PREFIX.length), value);
     });
-    for (const [key, entry] of pending) void meta.put(rowOf(key, entry));
+    for (const [key, entry] of pending) await storeRow(meta, key, entry);
   });
+  endDatabaseWait();
   if (pending.size === 0) return;
-  persist();
+  storeCopies(pending);
   void flushSyncQueue();
 }
 
@@ -194,7 +232,10 @@ async function deliver(key: string, entry: Entry): Promise<boolean> {
   limits.succeeded(key);
   // A newer edit of the key stays queued.
   if (sameEntry(pending.get(key), entry)) pending.delete(key);
-  deleteRow(key, entry);
+  changeCopies((copies) => {
+    if (settles(entry, copies.get(key))) copies.delete(key);
+  });
+  void inDatabase((meta) => deleteRow(meta, key, entry));
   return true;
 }
 
@@ -208,7 +249,7 @@ export async function flushSyncQueue(): Promise<void> {
     dirty = true;
     return;
   }
-  if (pending.size === 0 || deliveryWaits()) return;
+  if (databaseWait !== undefined || pending.size === 0 || deliveryWaits()) return;
   flushing = true;
   try {
     do {
@@ -221,7 +262,6 @@ export async function flushSyncQueue(): Promise<void> {
           break;
         }
       }
-      persist();
     } while (dirty && pending.size > 0);
   } finally {
     flushing = false;
@@ -240,10 +280,13 @@ export function enqueueMutation(
 ): void {
   ensureStarted();
   const key = `${namespace}:${id}`;
-  const entry = { value, ts };
+  // This edit is the last one, also within a millisecond or after the clock was
+  // set back.
+  const known = pending.get(key);
+  const entry = { value, ts: known ? Math.max(ts, known.ts + 1) : ts };
   pending.set(key, entry);
-  persist();
-  storeRow(key, entry);
+  storeCopies([[key, entry]]);
+  void inDatabase((meta) => storeRow(meta, key, entry));
   void flushSyncQueue();
 }
 
@@ -274,9 +317,12 @@ function ensureStarted(): void {
     if (waited && !waits) void flushSyncQueue();
     waited = waits;
   });
-  // A queue restored from a prior session should drain on boot, even before any
-  // new edit — the user may have quit while offline with writes still pending.
-  void flushSyncQueue();
+  // A queue restored from a prior session drains on boot, even before any new
+  // edit, once the database has told whether it has newer ones.
+  databaseWait = globalThis.setTimeout(() => {
+    endDatabaseWait();
+    void flushSyncQueue();
+  }, DATABASE_WAIT_MS);
 }
 
 /** Whether a write for this key is still waiting for delivery. */
@@ -299,6 +345,7 @@ export function pendingSettingValue(key: string): string | null {
 
 /** Test hook: close the app, and let every refused key be tried again. */
 export function closeSyncQueue(): void {
+  endDatabaseWait();
   pending.clear();
   limits.clear();
   started = false;

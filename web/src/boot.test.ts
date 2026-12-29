@@ -4,12 +4,13 @@ import { startReplica, withLimit } from "./boot.ts";
 
 const never = (): Promise<void> => new Promise<void>(() => undefined);
 
-function switches(): { log: string[]; enable: () => void; disable: () => void } {
+function switches(): { log: string[]; enable: () => void; disable: () => void; ready: () => Promise<void> } {
   const log: string[] = [];
   return {
     log,
     enable: () => void log.push("enable"),
     disable: () => void log.push("disable"),
+    ready: async () => void log.push("ready"),
   };
 }
 
@@ -31,8 +32,8 @@ test("a replica that is ready late is used from then on", async (t) => {
   assert.deepEqual(use.log, ["disable"]);
   answer();
   await late;
-  await Promise.resolve();
-  assert.deepEqual(use.log, ["disable", "enable"]);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(use.log, ["disable", "enable", "ready"]);
 });
 
 test("a replica that fails stays off, one in time is never turned off", async (t) => {
@@ -44,7 +45,7 @@ test("a replica that fails stays off, one in time is never turned off", async (t
   const good = switches();
   await startReplica(() => Promise.resolve(), good, 10);
   await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.deepEqual(good.log, []);
+  assert.deepEqual(good.log, ["ready"]);
 });
 
 test("a limit ends work that ignores its signal, and tells work that listens", async () => {

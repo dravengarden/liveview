@@ -32,7 +32,10 @@ async function withServer(
 
 test("a queued write outlives the session and is delivered with the next", () =>
   inBrowser(async () => {
-    const { enqueueMutation, flushSyncQueue, hasPendingMutation } = await import("./syncQueue.ts");
+    const { enqueueMutation, flushSyncQueue, hasPendingMutation, restoreQueueFromDatabase, startSyncQueue } =
+      await import("./syncQueue.ts");
+    startSyncQueue();
+    await restoreQueueFromDatabase();
     for (const status of [401, 503]) {
       await withServer(() => refused(status), async () => {
         enqueueMutation("progress", "signed-out.md", "0.5");

@@ -41,20 +41,28 @@ export function markBoot(stage: string): void {
  *  takes too long. A replica that is ready later is used from then on. */
 export async function startReplica(
   init: () => Promise<void>,
-  use: { readonly enable: () => void; readonly disable: () => void },
+  use: {
+    readonly enable: () => void;
+    readonly disable: () => void;
+    /** What needs the replica in use; the start waits for it within the limit. */
+    readonly ready: () => Promise<void>;
+  },
   limitMs = REPLICA_LIMIT_MS,
 ): Promise<void> {
   const ready = init();
+  let late = false;
   try {
-    await withLimit(() => ready, limitMs, "The replica");
+    await withLimit(() => ready.then(() => late ? undefined : use.ready()), limitMs, "The replica");
     markBoot("replica");
   } catch (error) {
     console.error("Replica init failed; continuing network-only:", error);
+    late = true;
     use.disable();
     markBoot("without-replica");
     void ready.then(() => {
       use.enable();
       markBoot("replica-late");
-    }, () => undefined);
+      return use.ready();
+    }).catch(() => undefined);
   }
 }

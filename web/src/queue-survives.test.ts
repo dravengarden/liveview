@@ -3,8 +3,10 @@
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { closeReplicaDb } from "./replica/idb.ts";
-import { enableReplica } from "./replica/policy.ts";
+import { startReplica } from "./boot.ts";
+import { closeReplicaDb, idbRequest, withTxn } from "./replica/idb.ts";
+import { disableReplica, enableReplica } from "./replica/policy.ts";
+import type { MetaRecord } from "./replica/schema.domain.ts";
 import { installMemoryIndexedDB } from "./replica/testing/memory-idb.ts";
 import { serverGate } from "./server-gate.ts";
 import { withDocument } from "./testing/dom.ts";
@@ -157,4 +159,140 @@ test("a resting server is not asked for queued writes", () =>
     await queue.flushSyncQueue();
     assert.equal(sent.length, 0);
     assert.ok(queue.hasPendingMutation("progress", "harbour/01.md"));
+  }));
+
+const LS_KEY = "lv.syncq.v1";
+const accepted = (): Response => new Response(null, { status: 204 });
+const copies = (): Map<string, unknown> => new Map(JSON.parse(localStorage.getItem(LS_KEY) ?? "[]"));
+
+async function row(key: string): Promise<unknown> {
+  return await withTxn(["meta"], "readonly", async (txn) =>
+    (await idbRequest(txn.objectStore("meta").get(`syncq:${key}`) as IDBRequest<MetaRecord | undefined>))?.value);
+}
+
+/** What another tab writes to the database. */
+async function otherTabStores(key: string, value: string, ts: number): Promise<void> {
+  await withTxn(["meta"], "readwrite", async (txn) => {
+    await idbRequest(txn.objectStore("meta").put({ key: `syncq:${key}`, value: { value, ts } }));
+  });
+}
+
+test("nothing is sent before the database told what it has", () =>
+  inBrowser(async (respond, sent) => {
+    respond(accepted);
+    await otherTabStores("progress:harbour/01.md", "0.9", 2_000);
+    localStorage.setItem(LS_KEY, JSON.stringify([["progress:harbour/01.md", { value: "0.1", ts: 1_000 }]]));
+    const queue = await import("./syncQueue.ts");
+    queue.closeSyncQueue();
+    serverGate.answered();
+    queue.startSyncQueue();
+    await settled();
+    assert.deepEqual(sent, []);
+    await queue.restoreQueueFromDatabase();
+    await settled();
+    assert.deepEqual(sent.map(({ body }) => body), [{ path: "harbour/01.md", scroll: 0.9, ts: 2_000 }]);
+  }));
+
+test("a database that never tells holds the queue back for a while only", (t) =>
+  inBrowser(async (respond, sent) => {
+    respond(accepted);
+    localStorage.setItem(LS_KEY, JSON.stringify([["setting:theme", { value: "dark", ts: 1_000 }]]));
+    const queue = await import("./syncQueue.ts");
+    queue.closeSyncQueue();
+    serverGate.answered();
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    queue.startSyncQueue();
+    t.mock.timers.tick(queue.DATABASE_WAIT_MS);
+    t.mock.timers.reset();
+    await settled();
+    assert.equal(sent.length, 1);
+    queue.closeSyncQueue();
+  }));
+
+test("an older edit never replaces a newer one in the database", () =>
+  inBrowser(async () => {
+    const queue = await launch();
+    await otherTabStores("setting:theme", "light", 2_000);
+    queue.enqueueMutation("setting", "theme", "dark", 1_000);
+    await settled();
+    assert.deepEqual(await row("setting:theme"), { value: "light", ts: 2_000 });
+    // Nor when the queue is restored.
+    await queue.restoreQueueFromDatabase();
+    assert.equal(queue.pendingSettingValue("theme"), "light");
+    assert.deepEqual(await row("setting:theme"), { value: "light", ts: 2_000 });
+  }));
+
+test("an acknowledgement removes no other edit, not even one of the same millisecond", () =>
+  inBrowser(async (respond) => {
+    for (const ts of [1_000, 2_000]) {
+      const queue = await launch();
+      queue.enqueueMutation("setting", "theme", "dark", 1_000);
+      await settled();
+      await otherTabStores("setting:theme", "light", ts);
+      localStorage.setItem(LS_KEY, JSON.stringify([["setting:theme", { value: "light", ts }]]));
+      respond(accepted);
+      await queue.flushSyncQueue();
+      await settled();
+      assert.deepEqual(await row("setting:theme"), { value: "light", ts });
+      assert.deepEqual(copies().get("setting:theme"), { value: "light", ts });
+      respond(() => new Response(null, { status: 500 }));
+      installMemoryIndexedDB();
+      await closeReplicaDb();
+      localStorage.removeItem(LS_KEY);
+    }
+  }));
+
+test("of two edits in one millisecond the later one stays", () =>
+  inBrowser(async () => {
+    const queue = await launch();
+    queue.enqueueMutation("setting", "theme", "light", 1_000);
+    queue.enqueueMutation("setting", "theme", "dark", 1_000);
+    await settled();
+    assert.equal(queue.pendingSettingValue("theme"), "dark");
+    assert.equal((await launch()).pendingSettingValue("theme"), "dark");
+  }));
+
+test("one tab leaves the edits of another in localStorage", () =>
+  inBrowser(async (respond) => {
+    // Neither has a database that works.
+    Reflect.deleteProperty(globalThis, "indexedDB");
+    const queue = await launch();
+    localStorage.setItem(LS_KEY, JSON.stringify([
+      ["progress:harbour/01.md", { value: "0.4", ts: 1_000 }],
+      ["setting:theme", { value: "light", ts: 3_000 }],
+    ]));
+    queue.enqueueMutation("setting", "rate", "1.5", 2_000);
+    queue.enqueueMutation("setting", "theme", "dark", 2_000);
+    await settled();
+    assert.deepEqual([...copies().keys()].toSorted(), ["progress:harbour/01.md", "setting:rate", "setting:theme"]);
+    assert.deepEqual(copies().get("setting:theme"), { value: "light", ts: 3_000 });
+
+    respond(accepted);
+    await queue.flushSyncQueue();
+    assert.deepEqual([...copies().keys()].toSorted(), ["progress:harbour/01.md", "setting:theme"]);
+  }));
+
+test("a replica that comes into use late gives the queue what it has", () =>
+  inBrowser(async () => {
+    await otherTabStores("setting:theme", "dark", 1_000);
+    const queue = await import("./syncQueue.ts");
+    queue.closeSyncQueue();
+    serverGate.answered();
+    queue.startSyncQueue();
+    let open = (): void => undefined;
+    const late = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    await startReplica(() => late, {
+      enable: enableReplica,
+      disable: disableReplica,
+      ready: queue.restoreQueueFromDatabase,
+    }, 5);
+    queue.enqueueMutation("setting", "rate", "1.5", 2_000);
+    await settled();
+    assert.equal(queue.pendingSettingValue("theme"), null);
+    open();
+    await settled();
+    assert.equal(queue.pendingSettingValue("theme"), "dark");
+    assert.deepEqual(await row("setting:rate"), { value: "1.5", ts: 2_000 });
   }));
