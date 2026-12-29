@@ -3,6 +3,7 @@ import { type ReactNode, type RefObject, useState } from "react";
 import { i18n } from "@/i18n/i18n.model.ts";
 import { ScrollToTopButtonView } from "@/ui/ScrollToTopButton.view.tsx";
 import { scrollToTop } from "./scroll-to-top.model.ts";
+import { returnToTop } from "./status-bar-scroll.ts";
 
 /**
  * A floating "scroll to top" button for a scroll container. Watches `targetRef`
@@ -28,7 +29,7 @@ export function ScrollToTopConnector(
       shown={useAtomValue(shown)}
       label={t("app.scrollTop")}
       bottomLift={bottomLift}
-      onPress={() => targetRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
+      onPress={() => targetRef.current && returnToTop(targetRef.current)}
     />
   );
 }

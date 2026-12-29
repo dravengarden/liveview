@@ -194,6 +194,22 @@ test("the sentences do not render on a clock tick, and only two change per sente
   );
 });
 
+test("a return to the top stops following the voice, as the reader's own scroll does", () =>
+  surface(
+    ({ AudiobookPlayerConnector }) => <AudiobookPlayerConnector contentMaxWidth={16} lineHeight={1.8} />,
+    async (s) => {
+      const { returnToTop } = await import("@/reader/status-bar-scroll.ts");
+      const scroller = document.querySelector<HTMLElement>("[data-lv-scroller=reader]")!;
+      const pressed = () => document.querySelectorAll('[aria-pressed="true"]').length;
+      const before = pressed();
+      await s.act(() => {
+        scroller.scrollTop = 600;
+        returnToTop(scroller);
+      });
+      assert.equal(pressed(), before - 1);
+    },
+  ));
+
 test("a chapter change never credits the old position to the new chapter", () => {
   const saved: [string, number][] = [];
   return surface(

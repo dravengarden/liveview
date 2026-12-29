@@ -125,3 +125,20 @@ A link to another chapter that names a section, `other.md#section`, opens the ch
 - Verified-by: `test:web/src/reader/section-links.test.ts::a link without a section, or to one that is gone, opens where the reader left off`
 - Verified-by: `test:web/src/reader/section-links.test.ts::a link to a section of its own chapter only scrolls`
 - Verified-by: `test:web/src/reader/section-links.test.ts::the page stays at the section while the chapter settles, until the reader moves on`
+
+### req-rn0012: Back to the top
+
+A tap on the status bar MUST take the page in front to its top: a chapter in text or audio, the shelf, a document, or the open Contents. The page in front is the outermost element that scrolls around the middle of the screen. A page behind it keeps its position. While a sheet or a dialog is open nothing moves, neither its content nor the page behind. A page at its top, or one that does not scroll, takes no notice.
+
+The tap comes from the native shell (req-nh0009), or as a touch on a strip under the status bar where the system lets it through, as in an installed web app. When both report the same tap, the page scrolls once.
+
+It counts as the reader's own scroll, and so does the button that goes to the top: the new position is saved, one that is still being restored is given up, and narration goes on but stops moving the page until the reader follows it again. With Reduce Motion the page is at its top at once.
+
+- Verified-by: `test:web/src/reader/status-bar-scroll.test.ts::a tap that the strip and the native shell both report scrolls once`
+- Verified-by: `test:web/src/reader/status-bar-scroll.test.ts::a page behind a sheet or a dialog stays where it is`
+- Verified-by: `test:web/src/reader/status-bar-scroll.test.ts::the content of a dialog stays where it is`
+- Verified-by: `test:web/src/reader/status-bar-scroll.test.ts::a page at its top, or one that does not scroll, hears nothing of a tap`
+- Verified-by: `test:web/src/reader/status-bar-scroll.test.ts::with reduced motion the page is at its top at once`
+- Verified-by: `test:web/src/reader/status-bar-scroll.test.ts::the new position is saved as the reader's own`
+- Verified-by: `test:web/src/reader/status-bar-scroll.test.ts::read-along that follows the voice lets the page go`
+- Verified-by: `test:web/src/playback/surfaces.test.tsx::a return to the top stops following the voice, as the reader's own scroll does`

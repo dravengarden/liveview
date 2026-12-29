@@ -108,6 +108,37 @@ class Arguments(Fixture):
         self.assertTrue(os.path.isabs(parsed.out) and os.path.isabs(parsed.cache))
 
 
+class StatusBar(unittest.TestCase):
+    """A tap on the status bar, on a page that is made up."""
+
+    def judge(self, tops, native):
+        page = mock.Mock(width=390)
+        page.js.return_value = {"native": native, "touch": 0}
+        tops = iter(tops)
+        last = [None]
+
+        def where():
+            last[0] = next(tops, last[0])
+            return last[0]
+
+        clock = iter(range(1000))
+        with mock.patch.object(checks.time, "sleep"), \
+                mock.patch.object(checks.time, "monotonic", lambda: next(clock)):  # fmt: skip
+            checks.expect_top(page, "the shelf", where)
+        page.tap_at.assert_called_once_with(195, 10)
+
+    def test_a_page_that_goes_to_its_top_and_stays_passes(self):
+        self.judge([900, 400, 0, 0], 1)
+        with self.assertRaisesRegex(AssertionError, "went back to 900 px"):
+            self.judge([900, 0, 900], 1)
+
+    def test_a_tap_without_effect_fails_and_says_where_it_ended(self):
+        with self.assertRaisesRegex(AssertionError, "iOS did not ask the shell"):
+            self.judge([900], 0)
+        with self.assertRaisesRegex(AssertionError, "heard of it and stayed"):
+            self.judge([900], 1)
+
+
 class LargeLibrary(unittest.TestCase):
     """What counts as a chapter that waits for an update."""
 
