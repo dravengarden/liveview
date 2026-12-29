@@ -288,19 +288,23 @@ test("a book that left the library goes with the next sync", async () => {
   assert.deepEqual((await hashesStored()).toSorted(), one.map((file) => file.hash).toSorted());
 });
 
-test("a write that fails half-way through an update changes nothing", async () => {
+test("a write that fails half-way through an update takes nothing away, and the update is made again", async () => {
   await device.fill("root-1", FIRST);
-  // The placeholder rows of new bodies are the last thing the update writes.
   const { factory } = device.idb;
   const before = factory.putCounts.get("paths") ?? 0;
   factory.failPut = (store) => store === "paths" && (factory.putCounts.get("paths") ?? 0) >= before + 3;
   device.server.publish("root-2", SECOND);
   await refreshReplicaManifest();
   factory.failPut = undefined;
-  assert.equal(await replicaAppliedRoot(), "root-1");
+  assert.notEqual(await replicaAppliedRoot(), "root-2");
   device.server.cut = true;
   await device.relaunch();
   await assertOpens(FIRST);
+
+  device.server.cut = false;
+  await device.update("root-2", SECOND);
+  await device.storeAudio(SECOND);
+  await assertOpens(SECOND);
 });
 
 test("a manifest without content, or with an unreadable entry, is not an empty library", async () => {

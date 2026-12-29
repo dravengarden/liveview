@@ -197,20 +197,11 @@ class MemoryIndex {
   /** Primary keys of the rows whose index key falls in `range`, in index
    *  order. Like the real API, it never hands values back. */
   getAllKeys(range?: MemoryKeyRange | IDBKeyRange | null): MemoryRequest<Key[]> {
-    const req = new MemoryRequest<Key[]>();
-    this.store.txn.addPending();
-    schedule(() => {
-      const memRange = (range ?? null) as MemoryKeyRange | null;
-      const rows = this.store.rows()
-        .map((row) => ({ ik: keyFromPath(row.value, this.keyPath), key: row.key }))
-        .filter(({ ik }) => !memRange || memRange.includes(ik));
-      rows.sort((a, b) => compareKeys(a.ik, b.ik) || compareKeys(a.key, b.key));
-      req.result = rows.map(({ key }) => key);
-      req.readyState = "done";
-      req.dispatch("success");
-      this.store.txn.removePending();
-    });
-    return req;
+    return this.store.selectRows(this.keyPath, range, undefined, (row) => row.key);
+  }
+
+  getAll(range?: MemoryKeyRange | IDBKeyRange | null, count?: number): MemoryRequest<unknown[]> {
+    return this.store.selectRows(this.keyPath, range, count, (row) => cloneValue(row.value));
   }
 
   get(key: Key): MemoryRequest<unknown> {
@@ -367,9 +358,56 @@ class MemoryObjectStore {
   get(key: Key): MemoryRequest<unknown> {
     const req = new MemoryRequest<unknown>();
     this.txn.addPending();
+    if (this.db.factory.silentGet?.(this.name)) return req;
     schedule(() => {
       const row = this.data.get(encodeKey(key));
       req.result = row ? cloneValue(row.value) : undefined;
+      req.readyState = "done";
+      req.dispatch("success");
+      this.txn.removePending();
+    });
+    return req;
+  }
+
+  getKey(key: Key): MemoryRequest<Key | undefined> {
+    return this.answer(() => this.data.get(encodeKey(key))?.key);
+  }
+
+  getAllKeys(range?: MemoryKeyRange | IDBKeyRange | null, count?: number): MemoryRequest<Key[]> {
+    return this.selectRows(null, range, count, (row) => row.key);
+  }
+
+  getAll(range?: MemoryKeyRange | IDBKeyRange | null, count?: number): MemoryRequest<unknown[]> {
+    return this.selectRows(null, range, count, (row) => cloneValue(row.value));
+  }
+
+  count(): MemoryRequest<number> {
+    return this.answer(() => this.data.size);
+  }
+
+  /** Rows in the order of the store's keys, or of an index. */
+  selectRows<T>(
+    indexKeyPath: string | string[] | null,
+    range: MemoryKeyRange | IDBKeyRange | null | undefined,
+    count: number | undefined,
+    pick: (row: StoredRow) => T,
+  ): MemoryRequest<T[]> {
+    return this.answer(() => {
+      const memRange = (range ?? null) as MemoryKeyRange | null;
+      return this.rows()
+        .map((row) => ({ row, at: indexKeyPath ? keyFromPath(row.value, indexKeyPath) : row.key }))
+        .filter(({ at }) => !memRange || memRange.includes(at))
+        .sort((a, b) => compareKeys(a.at, b.at) || compareKeys(a.row.key, b.row.key))
+        .slice(0, count)
+        .map(({ row }) => pick(row));
+    });
+  }
+
+  private answer<T>(read: () => T): MemoryRequest<T> {
+    const req = new MemoryRequest<T>();
+    this.txn.addPending();
+    schedule(() => {
+      req.result = read();
       req.readyState = "done";
       req.dispatch("success");
       this.txn.removePending();
@@ -461,6 +499,7 @@ class MemoryTransaction extends Emitter {
   private commitRequested = false;
   private finished = false;
   private readonly undo: (() => void)[] = [];
+  private readonly record: MemoryFactory["transactions"][number];
   aborted = false;
   error: Error | null = null;
   readonly objectStoreNames: MemoryStringList;
@@ -472,6 +511,8 @@ class MemoryTransaction extends Emitter {
   ) {
     super();
     this.objectStoreNames = new MemoryStringList(names);
+    this.record = { stores: names, mode, requests: 0 };
+    db.factory.transactions.push(this.record);
   }
 
   objectStore(name: string): MemoryObjectStore {
@@ -479,7 +520,11 @@ class MemoryTransaction extends Emitter {
   }
 
   addPending(): void {
+    if (this.finished && this.mode === "readwrite") {
+      throw new DOMException("the transaction has finished", "TransactionInactiveError");
+    }
     this.pending++;
+    this.record.requests++;
   }
 
   removePending(): void {
@@ -536,12 +581,13 @@ class MemoryTransaction extends Emitter {
       this.commitRequested = true;
     }
     if (!this.commitRequested) {
-      schedule(() => {
+      // A transaction stays open while promises settle, as in a browser.
+      setTimeout(() => {
         if (!this.finished && this.pending === 0) {
           this.commitRequested = true;
           this.maybeFinish();
         }
-      });
+      }, 0);
       return;
     }
     this.finished = true;
@@ -679,6 +725,11 @@ export class MemoryFactory extends Emitter {
   webkitErrorQuirk = false;
   /** Makes a put() fail, for a transaction that breaks half-way. */
   failPut: ((store: string) => boolean) | undefined;
+  /** Leaves a get() without an answer, as WebKit has done. */
+  silentGet: ((store: string) => boolean) | undefined;
+  /** Every transaction, with the requests it made. A browser lets no read of its
+   *  stores start while one of them writes. */
+  readonly transactions: { readonly stores: readonly string[]; readonly mode: IDBTransactionMode; requests: number }[] = [];
   /** Successful put() count per object store, for write-amplification tests. */
   readonly putCounts = new Map<string, number>();
 

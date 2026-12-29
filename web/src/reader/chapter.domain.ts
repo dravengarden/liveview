@@ -8,7 +8,8 @@ export interface UntranslatedNotice {
   shown: string;
 }
 
-export type ChapterError = "offline" | "failed";
+/** `unreadable`: this device's storage did not answer; the chapter may be there. */
+export type ChapterError = "offline" | "failed" | "unreadable";
 
 export type ChapterOutcome =
   /** A newer navigation claimed the reader while this request was in flight. */

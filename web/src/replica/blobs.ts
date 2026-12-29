@@ -1,10 +1,10 @@
-import { applyCachedDelta } from "./agg.ts";
+import { applyCachedChanges, applyCachedDelta } from "./agg.ts";
 import { idbRequest, withTxn } from "./idb.ts";
 import { dropKnownBody, noteBodyPresent } from "./known-bodies.ts";
 import { persistBodyForKind } from "./policy.ts";
 import {
   type BlobRecord,
-  INDEX_PRESENT,
+  INDEX_BY_KIND,
   isAudioKind,
   STORE_AGG,
   STORE_BLOBS,
@@ -12,19 +12,19 @@ import {
   type PinnedFlag,
 } from "./schema.domain.ts";
 
-async function putOnce(record: BlobRecord): Promise<void> {
+async function putRows(records: readonly BlobRecord[]): Promise<void> {
   await withTxn([STORE_BLOBS, STORE_AGG], "readwrite", async (txn) => {
     const store = txn.objectStore(STORE_BLOBS);
-    const old = await idbRequest(
-      store.get(record.hash) as IDBRequest<BlobRecord | undefined>,
-    );
-    await idbRequest(store.put(record));
-    await applyCachedDelta(txn, old, record);
+    const changes = await Promise.all(records.map(async (record) => {
+      const old = await idbRequest(store.get(record.hash) as IDBRequest<BlobRecord | undefined>);
+      await idbRequest(store.put(record));
+      return [old, record] as const;
+    }));
+    await applyCachedChanges(txn, changes);
   });
-  if (record.present === 1 && record.data !== undefined) {
-    noteBodyPresent(record.hash);
-  } else {
-    dropKnownBody(record.hash);
+  for (const record of records) {
+    if (record.present === 1 && record.data !== undefined) noteBodyPresent(record.hash);
+    else dropKnownBody(record.hash);
   }
 }
 
@@ -59,7 +59,41 @@ export function prepareBlobRecord(
 /** Store one row. A full device rejects with `QuotaExceededError`: what to give
  *  up for it is decided where the whole library is known (`storage.ts`). */
 export async function putBlob(incoming: BlobRecord): Promise<void> {
-  await putOnce(prepareBlobRecord(incoming));
+  await putRows([prepareBlobRecord(incoming)]);
+}
+
+/** Rows per transaction of {@link blobWriter}. */
+const TOGETHER = 8;
+
+/**
+ * Store rows one transaction at a time, each with what arrived during the one
+ * before. A chapter read then waits for a single short write, not for a queue
+ * as long as the number of downloads.
+ */
+export function blobWriter(): (record: BlobRecord) => Promise<void> {
+  const waiting: { record: BlobRecord; done: () => void; failed: (error: unknown) => void }[] = [];
+  let writing = false;
+  const run = async (): Promise<void> => {
+    writing = true;
+    for (let step = waiting.splice(0, TOGETHER); step.length > 0; step = waiting.splice(0, TOGETHER)) {
+      try {
+        await putRows(step.map(({ record }) => prepareBlobRecord(record)));
+        for (const { done } of step) done();
+      } catch {
+        // One row may be too large for a full device; the others may fit.
+        for (const { record, done, failed } of step) await putBlob(record).then(done, failed);
+      }
+    }
+    writing = false;
+  };
+  return (record) => {
+    // oxlint-disable-next-line promise/avoid-new
+    const stored = new Promise<void>((done, failed) => {
+      waiting.push({ record, done, failed });
+    });
+    if (!writing) void run();
+    return stored;
+  };
 }
 
 export async function getBlobRecord(
@@ -103,15 +137,12 @@ export async function deleteBlob(hash: string): Promise<boolean> {
   });
 }
 
-/** Hashes of every stored body and audio file, read without their contents. */
-export async function presentHashes(): Promise<ReadonlySet<IDBValidKey>> {
-  return withTxn([STORE_BLOBS], "readonly", (txn) => presentHashesIn(txn.objectStore(STORE_BLOBS)));
-}
-
-export async function presentHashesIn(blobs: IDBObjectStore): Promise<Set<IDBValidKey>> {
-  return new Set(
-    await idbRequest(blobs.index(INDEX_PRESENT).getAllKeys(IDBKeyRange.only(1))),
-  );
+/** The rows of all audio files; none has a body. */
+export async function audioRows(): Promise<readonly BlobRecord[]> {
+  return withTxn([STORE_BLOBS], "readonly", (txn) =>
+    idbRequest(
+      txn.objectStore(STORE_BLOBS).index(INDEX_BY_KIND).getAll(IDBKeyRange.only("audio")) as IDBRequest<BlobRecord[]>,
+    ));
 }
 
 /** Remember whose voice a stored recording is; its file does not say. */

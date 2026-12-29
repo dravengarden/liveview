@@ -1,5 +1,6 @@
 import { flushSync } from "react-dom";
 import { memoryStore, type ReadableStore } from "@/_store/store.domain.ts";
+import { withLimit } from "@/boot.ts";
 import { isLikelyOffline, readingOffline } from "@/connectivity";
 import { fetchChapterResponse } from "@/contentLoad";
 import { contentFetch } from "@/native-sync";
@@ -18,6 +19,10 @@ export interface ChapterStore {
   /** Apply a live server push if it is for the edition currently shown. */
   readonly applyLive: (lang: string, fileType: FileType, content: string) => void;
 }
+
+/** More than every wait on the way to a chapter together. Whatever has not
+ *  answered by then, the reader is told and can try again. */
+const CHAPTER_LIMIT_MS = 30_000;
 
 /** Run a state swap inside a view transition where supported, so only the
  *  `lv-content` element cross-fades between chapters. */
@@ -51,7 +56,8 @@ export function createChapterStore(redirect: (req: ChapterRequest) => void): Cha
     load: async (req, current) => {
       patch({ error: null });
       const outcome = await loadChapter(req, {
-        fetch: (url) => fetchChapterResponse(url, contentFetch, isLikelyOffline),
+        fetch: (url) =>
+          withLimit(() => fetchChapterResponse(url, contentFetch, isLikelyOffline), CHAPTER_LIMIT_MS, "The chapter"),
         offline: readingOffline,
         firstChapter: resolveFirstChapter,
         current,

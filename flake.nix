@@ -279,39 +279,52 @@
         inherit liveview liveview-web;
       };
 
-      devShells.${system}.default = pkgs.mkShell {
-        packages = [
-          rustToolchain
-          pkgs.sccache
-          pkgs.cargo-sweep
-          pkgs.cargo-nextest
-          pkgs.cargo-deny
-          pkgs.cargo-machete
-          pkgs.rust-analyzer
-          pkgs.just
-          vasco.packages.${system}.default
-          pkgs.jq
-          pkgs.nixfmt
-          bun
-          pkgs.ffmpeg
-          pkgs.imagemagick
-          pkgs.libicns
-          pkgs.pkg-config
-          pkgs.sqlite
-          edgeTts
-        ];
-        # `just stories` renders every component story in this browser.
-        CHROMIUM = "${chromium}/chrome-headless-shell-linux64/chrome-headless-shell";
-        # Tauri's Linux host build compiles the desktop webview backend even
-        # though the primary native target is iOS/macOS. Keeping these here lets
-        # `just verify` type-check and test the plugin on a clean Linux checkout.
-        buildInputs = [
-          pkgs.cairo
-          pkgs.dbus
-          pkgs.gtk3
-          pkgs.libsoup_3
-          pkgs.webkitgtk_4_1
-        ];
+      devShells.${system} = {
+        default = pkgs.mkShell {
+          packages = [
+            rustToolchain
+            pkgs.sccache
+            pkgs.cargo-sweep
+            pkgs.cargo-nextest
+            pkgs.cargo-deny
+            pkgs.cargo-machete
+            pkgs.rust-analyzer
+            pkgs.just
+            vasco.packages.${system}.default
+            pkgs.jq
+            pkgs.nixfmt
+            bun
+            pkgs.ffmpeg
+            pkgs.imagemagick
+            pkgs.libicns
+            pkgs.pkg-config
+            pkgs.sqlite
+            edgeTts
+          ];
+          # `just stories` renders every component story in this browser.
+          CHROMIUM = "${chromium}/chrome-headless-shell-linux64/chrome-headless-shell";
+          # Tauri's Linux host build compiles the desktop webview backend even
+          # though the primary native target is iOS/macOS. Keeping these here lets
+          # `just verify` type-check and test the plugin on a clean Linux checkout.
+          buildInputs = [
+            pkgs.cairo
+            pkgs.dbus
+            pkgs.gtk3
+            pkgs.libsoup_3
+            pkgs.webkitgtk_4_1
+          ];
+        };
+
+        # `just library-gate`: WebKit with its database on disk, as on iOS. Its own
+        # shell, because it is large and nothing else needs it.
+        webkit = pkgs.mkShell {
+          packages = [
+            pkgs.just
+            bun
+          ];
+          PLAYWRIGHT_CORE = "${pkgs.playwright-driver}";
+          WEBKIT = "${pkgs.playwright-driver.components.webkit}/pw_run.sh";
+        };
       };
     };
 }

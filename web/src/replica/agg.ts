@@ -89,43 +89,38 @@ export async function applyCachedDelta(
   oldRec: Weighed | undefined,
   newRec: Weighed | undefined,
 ): Promise<void> {
-  const subtract = cachedWeight(oldRec);
-  const add = cachedWeight(newRec);
-  if (
-    subtract.count === add.count &&
-    subtract.bytes === add.bytes &&
-    subtract.pinnedBytes === add.pinnedBytes &&
-    (oldRec?.kind === newRec?.kind || (!oldRec && !newRec))
-  ) {
-    return;
-  }
+  await applyCachedChanges(txn, [[oldRec, newRec]]);
+}
 
-  const all = await loadAgg(txn, AGG_ALL);
-  all.cachedCount += add.count - subtract.count;
-  all.cachedBytes += add.bytes - subtract.bytes;
-  all.pinnedBytes += add.pinnedBytes - subtract.pinnedBytes;
-  await putAgg(txn, all);
-
-  if (oldRec && newRec && aggKindOf(oldRec.kind) === aggKindOf(newRec.kind)) {
-    const row = await loadAgg(txn, aggKindOf(newRec.kind));
-    row.cachedCount += add.count - subtract.count;
-    row.cachedBytes += add.bytes - subtract.bytes;
-    row.pinnedBytes += add.pinnedBytes - subtract.pinnedBytes;
-    await putAgg(txn, row);
-    return;
+/** As {@link applyCachedDelta} for several rows, each `[before, after]`, with one
+ *  write for each total. */
+export async function applyCachedChanges(
+  txn: IDBTransaction,
+  changes: readonly (readonly [Weighed | undefined, Weighed | undefined])[],
+): Promise<void> {
+  const sums = new Map<AggKind, ReturnType<typeof cachedWeight>>();
+  const add = (rec: Weighed | undefined, sign: 1 | -1): void => {
+    if (!rec) return;
+    const { count, bytes, pinnedBytes } = cachedWeight(rec);
+    for (const kind of [AGG_ALL, aggKindOf(rec.kind)] as const) {
+      const sum = sums.get(kind) ?? { count: 0, bytes: 0, pinnedBytes: 0 };
+      sums.set(kind, {
+        count: sum.count + sign * count,
+        bytes: sum.bytes + sign * bytes,
+        pinnedBytes: sum.pinnedBytes + sign * pinnedBytes,
+      });
+    }
+  };
+  for (const [before, after] of changes) {
+    add(before, -1);
+    add(after, 1);
   }
-  if (oldRec) {
-    const row = await loadAgg(txn, aggKindOf(oldRec.kind));
-    row.cachedCount -= subtract.count;
-    row.cachedBytes -= subtract.bytes;
-    row.pinnedBytes -= subtract.pinnedBytes;
-    await putAgg(txn, row);
-  }
-  if (newRec) {
-    const row = await loadAgg(txn, aggKindOf(newRec.kind));
-    row.cachedCount += add.count;
-    row.cachedBytes += add.bytes;
-    row.pinnedBytes += add.pinnedBytes;
+  for (const [kind, { count, bytes, pinnedBytes }] of sums) {
+    if (count === 0 && bytes === 0 && pinnedBytes === 0) continue;
+    const row = await loadAgg(txn, kind);
+    row.cachedCount += count;
+    row.cachedBytes += bytes;
+    row.pinnedBytes += pinnedBytes;
     await putAgg(txn, row);
   }
 }

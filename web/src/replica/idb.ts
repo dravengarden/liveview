@@ -202,6 +202,23 @@ export function isQuotaExceeded(error: unknown): boolean {
   return name === "QuotaExceededError";
 }
 
+const PAGE = 2000;
+
+/** Every row of a store. A cursor costs a round trip to the database process for
+ *  each row, some seconds for a large library; a page costs one. Paged, so that
+ *  the page can draw in between. */
+export async function readAll<T>(store: IDBObjectStore, keyOf: (row: T) => IDBValidKey): Promise<T[]> {
+  const rows: T[] = [];
+  for (let range: IDBKeyRange | null = null;;) {
+    const page = await request(store.getAll(range, PAGE) as IDBRequest<T[]>);
+    for (const row of page) rows.push(row);
+    const last = page.at(-1);
+    if (last === undefined || page.length < PAGE) return rows;
+    range = IDBKeyRange.lowerBound(keyOf(last), true);
+  }
+}
+
+/** For a handful of rows; see {@link readAll}. */
 export function forEachCursor<T>(
   source: IDBObjectStore | IDBIndex,
   range: IDBKeyRange | null,

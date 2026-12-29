@@ -1,4 +1,5 @@
-import { getBlobRecord, presentHashes } from "@/replica/blobs";
+import { getBlobRecord } from "@/replica/blobs";
+import { storedHashes } from "@/replica/stored-hashes.ts";
 import { allPathRecords, pathRecord, pathRecords } from "@/replica/path-index";
 import { replicaUsable } from "@/replica/policy";
 import { chapterOf, groupPaths, transcriptHash } from "@/replica/update.domain";
@@ -12,7 +13,7 @@ export async function keptBookAudio(slug: string): Promise<KeptBook> {
   );
   if (held.length === 0 || !replicaUsable()) return NOTHING_KEPT;
   try {
-    const present = await presentHashes();
+    const { present } = await storedHashes();
     const chapters = new Map<string, KeptAudio[]>();
     for (const rec of held) {
       if (!present.has(rec.hash)) continue;

@@ -299,6 +299,12 @@ function InteractivePage(): ReactNode {
   return <DocumentPage columnWidth={READING_COLUMN_MAX}><InteractiveViewConnector content={content} /></DocumentPage>;
 }
 
+const FAILURE = {
+  offline: "content.offline",
+  failed: "content.loadFailed",
+  unreadable: "content.unreadable",
+} as const;
+
 /** The open text chapter, or why it is not on screen. */
 export const ContentConnector = memo(function ContentConnector(
   slot: ContentConnectorProps,
@@ -311,7 +317,7 @@ export const ContentConnector = memo(function ContentConnector(
   if (error) {
     return (
       <ChapterFailure
-        text={t(error === "offline" ? "content.offline" : "content.loadFailed")}
+        text={t(FAILURE[error])}
         retryLabel={t("content.retry")}
         onRetry={retry}
       />

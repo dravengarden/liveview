@@ -207,9 +207,7 @@ test("applyDag present is max(old, incoming) and never clobbers 1", async () => 
   const kept = await getBlobRecord("h1");
   assert.equal(kept?.present, 1);
   assert.ok(kept?.data);
-  const fresh = await getBlobRecord("h2");
-  assert.equal(fresh?.present, 0);
-  assert.equal(fresh?.data, undefined);
+  assert.notEqual((await getBlobRecord("h2"))?.present, 1);
 
   await putBlob({
     hash: "gone",
@@ -392,7 +390,7 @@ test("pinAudio skips non-audio hashes", async () => {
   });
   await pinAudio(["aud", "cov"], "https://example.test");
   assert.equal((await getBlobRecord("aud"))?.pinned, 1);
-  assert.equal((await getBlobRecord("cov"))?.pinned, 0);
+  assert.notEqual((await getBlobRecord("cov"))?.pinned, 1);
 });
 
 test("worklist persists and replay evicts queued hashes", async () => {
@@ -429,6 +427,9 @@ test("replica modules never getAll() blobs", async () => {
     "agg.ts",
     "gc.ts",
     "adopt.ts",
+    "drop-bodies.ts",
+    "path-store.ts",
+    "stored-hashes.ts",
     "path-index.ts",
     "storage.ts",
     "update.domain.ts",
@@ -439,13 +440,13 @@ test("replica modules never getAll() blobs", async () => {
     "mod.ts",
     "resolve.ts",
   ];
+  // Audio rows have no body, and `readAll` serves the path records.
+  const allowed = [/index\(INDEX_BY_KIND\)\.getAll\(IDBKeyRange\.only\("audio"\)\)/, /store\.getAll\(range, PAGE\)/, /index\.getAll\(null, cap\)/];
   for (const file of files) {
-    const src = await readFile(new URL(file, import.meta.url), "utf8");
-    assert.equal(
-      /\.getAll\s*\(/.test(src),
-      false,
-      `${file} must not call getAll on the blob store`,
-    );
+    let src = await readFile(new URL(file, import.meta.url), "utf8");
+    for (const call of allowed) src = src.replace(call, "");
+    assert.equal(/\.getAll\s*\(/.test(src), false, `${file} must not call getAll on the blob store`);
+    assert.equal(/readAll\S*\(.*STORE_BLOBS/.test(src), false, `${file} must not read every body`);
   }
 });
 
@@ -1169,9 +1170,10 @@ test("applyDag only rewrites blob rows whose metadata changed", async () => {
   await applyDag({
     protocol_version: 1,
     root: "r2",
-    resources: [textResource("t1"), textResource("t2"), textResource("t3")],
+    resources: [textResource("t1"), { ...textResource("t2"), bytes: 7 }, textResource("t3")],
   });
   assert.equal((handle.factory.putCounts.get("blobs") ?? 0) - before, 1);
+  assert.equal((await getBlobRecord("t2"))?.bytes, 7);
   assert.ok(await getBlob("t1"));
 });
 

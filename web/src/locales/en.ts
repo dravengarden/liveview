@@ -204,6 +204,8 @@ export const en: Dict = {
   "content.offline":
     "This chapter isn't downloaded yet. It opens as soon as you're back online.",
   "content.loadFailed": "Couldn't load this page.",
+  "content.unreadable":
+    "This device's storage isn't answering, so this page can't be opened right now.",
   "content.retry": "Retry",
   "content.unsupported": "Unsupported file type: {type}",
   "content.untranslated":
