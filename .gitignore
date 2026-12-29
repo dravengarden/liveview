@@ -45,3 +45,4 @@ app/src-tauri/gen/apple/*.xcodeproj/project.xcworkspace/xcuserdata/
 
 # Tool dependencies
 /tools/node_modules
+/web/.local/

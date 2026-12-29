@@ -56,6 +56,7 @@
         "@fontsource/noto-serif-sc": "^5.2.9",
         "@mui/icons-material": "^7.3.8",
         "@mui/material": "^7.3.8",
+        "@narrakit/web": "file:./.local/narrakit-web-0.1.0.tgz",
         "@noble/hashes": "2.0.1",
         "@vitejs/plugin-react": "^5.1.4",
         "effect": "4.2.1",
@@ -273,6 +274,8 @@
     "@mui/types": ["@mui/types@7.4.12", "", { "dependencies": { "@babel/runtime": "^7.28.6" }, "peerDependencies": { "@types/react": "^17.0.0 || ^18.0.0 || ^19.0.0" }, "optionalPeers": ["@types/react"] }, "sha512-iKNAF2u9PzSIj40CjvKJWxFXJo122jXVdrmdh0hMYd+FR+NuJMkr/L88XwWLCRiJ5P1j+uyac25+Kp6YC4hu6w=="],
 
     "@mui/utils": ["@mui/utils@7.3.11", "", { "dependencies": { "@babel/runtime": "^7.28.6", "@mui/types": "^7.4.12", "@types/prop-types": "^15.7.15", "clsx": "^2.1.1", "prop-types": "^15.8.1", "react-is": "^19.2.3" }, "peerDependencies": { "@types/react": "^17.0.0 || ^18.0.0 || ^19.0.0", "react": "^17.0.0 || ^18.0.0 || ^19.0.0" }, "optionalPeers": ["@types/react"] }, "sha512-XTjGnifwteg71/ij+0e7Y7d+hwyntMYP5wPoA/g2drdGH+Flkvjwy0OfrVpKBbaOvofq4zU/LIyUZyKgmWu18g=="],
+
+    "@narrakit/web": ["@narrakit/web@./.local/narrakit-web-0.1.0.tgz", {}, "sha512-Tvna6GLi9yzy+eW22D6TS1rf8PrudvE7ELoHdy0BOg7q8MaHK9KQ0vm0vbLKrE3m7ExGL7DPhHQnyRAL8SIi2A=="],
 
     "@noble/hashes": ["@noble/hashes@2.0.1", "", {}, "sha512-XlOlEbQcE9fmuXxrVTXCTlG2nlRXa9Rj3rr5Ue/+tX+nmkgbX720YHh0VR3hBF9xDvwnb8D2shVGOwNx+ulArw=="],
 

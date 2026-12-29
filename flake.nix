@@ -122,10 +122,18 @@
       # Vendor only npm dependencies in the fixed-output derivation. Application
       # source is compiled later in a normal derivation, so source changes can
       # never reuse a stale bundle.
+      # Until the public archive is available, seed the fixed-output input
+      # with nix-store --add-fixed sha256 web/.local/narrakit-web-0.1.0.tgz.
+      narrakit = pkgs.requireFile {
+        name = "narrakit-web-0.1.0.tgz";
+        sha256 = "7021c0614bcab28175c127b064298a6f221a4c493d326c103fce1c70fad2d81e";
+        message = "Add the pinned Narrakit development archive to the store.";
+      };
       webDeps = pkgs.stdenvNoCC.mkDerivation {
         pname = "liveview-web-deps";
         inherit version;
         src = pkgs.runCommandLocal "liveview-web-deps-src" { } ''
+          install -D "${narrakit}" "$out/web/.local/narrakit-web-0.1.0.tgz"
           for f in package.json bun.lock bunfig.toml web/package.json renderer/package.json; do
             install -D "${webBuildSrc}/$f" "$out/$f"
           done
@@ -151,7 +159,7 @@
         dontFixup = true;
         outputHashMode = "recursive";
         outputHashAlgo = "sha256";
-        outputHash = "sha256-YQwqHG3ffgySSMazhYoE7i42Y82mn7ksrboWL4sa2qs=";
+        outputHash = "sha256-x2aDmHM87UHeBfdzu29HEDfe7skiPZ93vKjNPAZ92ow=";
       };
 
       liveview-web = pkgs.stdenvNoCC.mkDerivation {
@@ -344,6 +352,16 @@
           ];
           PLAYWRIGHT_CORE = "${pkgs.playwright-driver}";
           WEBKIT = "${pkgs.playwright-driver.components.webkit}/pw_run.sh";
+          # Exercise the actual WebKit media pipeline, including MP3 playback.
+          GST_PLUGIN_SYSTEM_PATH_1_0 = pkgs.lib.makeSearchPath "lib/gstreamer-1.0" (
+            with pkgs.gst_all_1;
+            [
+              gstreamer.out
+              gst-plugins-base
+              gst-plugins-good
+              gst-plugins-bad
+            ]
+          );
           CHROMIUM = "${chromium}/chrome-headless-shell-linux64/chrome-headless-shell";
         };
       };
