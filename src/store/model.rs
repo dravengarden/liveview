@@ -22,10 +22,17 @@ pub struct ChapterRecord {
     pub audio_hash: Option<String>,
     pub marks_hash: Option<String>,
     pub content_hash: String,
+    // As `file_type`.
+    #[allow(dead_code)]
     pub render_version: i32,
     /// Voice `audio_hash`/`marks_hash` were synthesized with; `None` when
     /// unknown (baked before this was recorded) or when there is no audio.
+    // As `file_type`.
+    #[allow(dead_code)]
     pub audio_voice: Option<String>,
+    /// The script of the narration. `None` when nothing is spoken, and in the
+    /// preview, which keeps no scripts.
+    pub speech_hash: Option<String>,
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]
@@ -83,33 +90,15 @@ pub struct EditionRecord {
     pub ord: i32,
 }
 
-#[derive(Clone, Debug, sqlx::FromRow)]
-pub struct AudioTask {
-    pub book_slug: String,
-    pub rendition: String,
-    pub lang: String,
-    pub rel_path: String,
-    pub content_hash: String,
-    pub leaf_kind: String,
-    pub voice: String,
-    // Selected with the row; read by tests and Debug output only.
-    #[allow(dead_code)]
-    pub status: String,
-    pub priority: i32,
-    pub attempts: i32,
-    /// Queued by the preparation scan, so it ends when the policy no longer asks.
-    pub automatic: bool,
-}
-
-/// A synthesized audio + marks pair to record on a chapter, with the source
-/// content and voice it was synthesized from (the write is conditional on both;
+/// A synthesized audio + marks pair to record on a chapter, with the script and
+/// voice it was synthesized from (the write is conditional on both;
 /// see `ContentStore::set_chapter_audio`).
 pub struct AudioBake<'a> {
     pub book_slug: &'a str,
     pub rendition: &'a str,
     pub lang: &'a str,
     pub rel_path: &'a str,
-    pub content_hash: &'a str,
+    pub speech_hash: &'a str,
     pub voice: &'a str,
     pub audio_hash: &'a str,
     pub marks_hash: &'a str,
@@ -130,7 +119,7 @@ pub struct ChapterState {
     pub asset_hash: Option<String>,
     pub audio_hash: Option<String>,
     pub marks_hash: Option<String>,
-    pub audio_voice: Option<String>,
+    pub speech_hash: Option<String>,
     /// The row names no registered body or asset, so it has to be written again.
     pub content_missing: bool,
     /// The row references an audio or marks blob with no `assets` entry — the
@@ -139,7 +128,7 @@ pub struct ChapterState {
 }
 
 #[derive(Clone, Debug, Serialize, sqlx::FromRow)]
-pub struct AudioTaskRollup {
+pub struct AudioRollup {
     pub book_slug: Option<String>,
     pub done: i64,
     pub total: i64,

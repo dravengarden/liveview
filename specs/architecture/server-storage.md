@@ -8,10 +8,11 @@ description: Server delivery, persistence, preview, and HTTP request policy.
 ### req-sv0001: Deployed storage boundary
 
 The deployed Axum server MUST load its catalog and its content from one store
-directory, `LIVEVIEW_STORE_DIR`: the SQLite file `liveview.db` and the objects
-under `objects/`. It creates what is missing and brings the schema up to date;
+directory, `LIVEVIEW_STORE_DIR`: the SQLite file `liveview.db`, the objects
+under `objects/` and the narration scripts under `scripts/`. It creates what is missing and brings the schema up to date;
 it refuses a schema that it does not know, and it does not fall back to a local
-book directory. SQLite holds book, rendition, edition, chapter, asset,
+book directory. A file of an earlier schema version moves in place, in one
+transaction: audio, voices and every address of a resource stay. SQLite holds book, rendition, edition, chapter, asset,
 reading-state and job rows. A chapter's source and rendered content are one
 compressed object, named by the BLAKE3 hash of its content before compression.
 See `src/bootstrap.rs`, `src/store/sql/schema.sql` and
@@ -25,6 +26,7 @@ The sign-in database is a separate file.
 - Verified-by: `test:src/store/db.rs::an_error_undoes_the_whole_batch`
 - Verified-by: `test:src/store/db.rs::every_statement_fits_the_schema`
 - Verified-by: `test:src/store/db.rs::a_file_is_reopened_private_and_a_newer_one_is_refused`
+- Verified-by: `test:src/store/migrate.rs::a_file_of_version_1_moves_in_place`
 - Verified-by: `test:src/store/sqlite.rs::a_lost_body_is_an_error_and_not_an_empty_chapter`
 
 ### req-sv0002: Content-addressed bytes
@@ -87,11 +89,18 @@ credential policy.
 
 Blob and media delivery MUST preserve byte-range semantics and length.
 Only eligible textual API responses are compressed; partial responses must
-not be compressed.
+not be compressed. Text that is stored as gzip is sent as it is stored, with
+`Content-Encoding: gzip`, so a client sees the bytes that name it.
+
+Content is for one signed-in reader, so no answer with content MUST allow a
+shared cache: `/api/blob/<hash>` is `private, max-age=31536000, immutable`,
+artwork and media with other addresses are `private` for an hour, and packs and
+the manifest are asked for again each time, with an ETag.
 
 - Verified-by: `test:src/http/tests.rs::blob_keeps_length_and_ranges_when_client_accepts_gzip`
 - Verified-by: `test:src/http/tests.rs::blob_range_requests_read_only_the_range`
 - Verified-by: `test:src/http/tests.rs::only_textual_api_bodies_are_compressible`
+- Verified-by: `test:src/http/manifest_tests.rs::a_stored_text_is_served_as_the_bytes_that_name_it`
 - Verified-by: `test:src/server/bytes.rs::in_memory_ranges_follow_rfc_9110`
 
 ### req-sv0007: Store error semantics
@@ -129,7 +138,10 @@ that began earlier never replaces a newer catalog.
 `liveview import-store` MUST fill a new store from the export of an earlier
 version's PostgreSQL store, and compare every row, every text and every object
 with it before the store gets its name. Any difference, a missing row or object
-included, stops the import and leaves no store that a server could open. What an
+included, stops the import and leaves no store that a server could open. What the
+old tables of narration said becomes scripts, finished voices and the audio
+switches (req-sp0010), and that is compared too. The lists of voices name the
+switch, so the epoch is one higher than before. What an
 earlier attempt left is not trusted: objects and derivatives are compared with
 the source again. One import works in a directory at a time, and an existing
 store is never written. The way back carries what the reader wrote, and there
@@ -137,9 +149,32 @@ the newer value wins, and of two with the same time the one that comes back. See
 [Moving a store from PostgreSQL](../../docs/store-migration.md).
 
 - Verified-by: `test:src/store/transfer.rs::an_import_keeps_every_value`
+- Verified-by: `test:src/store/transfer.rs::an_import_writes_scripts_voices_switches_and_packs`
 - Verified-by: `test:src/store/transfer.rs::any_difference_stops_the_import`
 - Verified-by: `test:src/store/transfer.rs::a_retry_takes_derivatives_from_the_source`
 - Verified-by: `test:src/store/transfer.rs::a_second_import_does_not_disturb_the_first`
 - Verified-by: `test:src/store/transfer.rs::a_chapter_without_its_text_columns_is_refused`
 - Verified-by: `test:src/store/transfer.rs::a_file_with_fewer_rows_than_were_counted_is_refused`
 - Verified-by: `test:src/store/transfer.rs::the_reader_state_has_what_the_reader_wrote`
+
+### req-sv0011: Packs
+
+`GET /api/pack/<slug>` MUST answer every text of a book in one gzip file, and
+`GET /api/pack` every list of the manifest, for a device that has few of them.
+Each line is one JSON object: `hash`, the address of a resource in the manifest;
+`kind`; `digest`, the BLAKE3 hash of the bytes that the resource's own URL
+answers with; and those bytes as the string `body`. So a line can be checked and
+kept without the lines around it.
+
+A publish builds the pack of a book when a text of the book changed, or when the
+book has none, and names it in the same batch as the new texts. New audio does
+not build one: a pack may lack the newest marks, or have marks that nobody lists
+any more. The list pack is built once for each root and kept in memory. Whoever
+misses a resource after a pack asks for that resource itself, and a server or a
+book without a pack answers 404. The manifest names no pack. See
+`src/store/packs.rs`.
+
+- Verified-by: `test:src/store/packs.rs::a_pack_has_a_line_for_each_body`
+- Verified-by: `test:src/store/packs.rs::a_transcript_is_that_of_the_narration_script`
+- Verified-by: `test:src/http/manifest_tests.rs::packs_carry_what_the_single_addresses_answer`
+- Verified-by: `test:src/sync/run.rs::a_new_text_builds_the_pack_of_its_book_and_new_audio_does_not`

@@ -119,6 +119,11 @@ pub(crate) async fn resolve_audio(state: &AppState, q: &FileQuery) -> Option<Req
     })
 }
 
+/// JSON that is written already.
+pub(crate) fn json_text(body: String) -> Response {
+    ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+}
+
 pub(crate) async fn api_file(
     State(state): State<SharedState>,
     Query(query): Query<FileQuery>,
@@ -151,13 +156,7 @@ pub(crate) async fn api_file(
         // HTML was pre-rendered at sync time and stored as an object.
         row.html.unwrap_or_default()
     };
-    Json(FileContent {
-        path: query.path,
-        lang: served_lang,
-        file_type,
-        content,
-    })
-    .into_response()
+    json_text(content::answers::file(&query.path, &served_lang, content))
 }
 
 /// Resolve a chapter's **narration source**: for the text rendition,
@@ -201,15 +200,6 @@ pub(crate) fn audio_text_fallback_path(path: &str) -> Option<String> {
         .map(|stem| format!("{stem}.md"))
 }
 
-#[derive(serde::Serialize)]
-pub(crate) struct SpokenContent {
-    /// Edition actually served (overlay → base fallback).
-    pub(crate) lang: String,
-    /// Ordered speakable sentences. Index = the `data-sent` anchor the player
-    /// highlights and the marks.json index — one shared segmentation.
-    pub(crate) sentences: Vec<String>,
-}
-
 /// Read-along narration text segmented into sentences. For the **audio**
 /// rendition the chapter's `<aid>.spoken.md` IS the script — read it directly.
 /// For the **text** rendition, prefer the distilled `<id>.spoken.md` overlay,
@@ -228,25 +218,11 @@ pub(crate) async fn api_spoken(
     match resolve_narration(&state, &ctx).await {
         Ok(Some((row, served_lang))) => {
             let md = row.markdown.unwrap_or_default();
-            Json(SpokenContent {
-                lang: served_lang,
-                sentences: content::spoken::spoken_sentences(&md),
-            })
-            .into_response()
+            json_text(content::answers::spoken(&served_lang, &md))
         }
         Ok(None) => (StatusCode::NOT_FOUND, "File not found").into_response(),
         Err(error) => store_unavailable("resolve_narration", error),
     }
-}
-
-#[derive(serde::Serialize)]
-pub(crate) struct SpokenUnitsContent {
-    /// Edition actually served (overlay → base fallback).
-    pub(crate) lang: String,
-    /// Ordered read-along units: prose sentences + classified non-prose blocks
-    /// (code/image/math/table/html), each carrying a `blk` anchor. `idx` matches
-    /// the audio-mark index and the `data-sent` anchor.
-    pub(crate) units: Vec<content::spoken::Unit>,
 }
 
 /// Read-along units for the in-place highlight (the richer sibling of
@@ -272,11 +248,7 @@ pub(crate) async fn api_units(
     match ctx.chapter(&state).await {
         Ok(Some((row, served_lang))) => {
             let md = row.markdown.unwrap_or_default();
-            Json(SpokenUnitsContent {
-                lang: served_lang,
-                units: content::spoken::spoken_units(&md),
-            })
-            .into_response()
+            json_text(content::answers::units(&served_lang, &md))
         }
         Ok(None) => (StatusCode::NOT_FOUND, "File not found").into_response(),
         Err(error) => store_unavailable("get_chapter_fallback", error),
@@ -300,7 +272,7 @@ pub(crate) async fn api_raw(
     let Some(hash) = row.asset_hash else {
         return (StatusCode::NOT_FOUND, "not a binary asset").into_response();
     };
-    match blob_response(&state, &hash, &headers, "public, max-age=3600").await {
+    match blob_response(&state, &hash, &headers, "private, max-age=3600").await {
         Some(resp) => resp,
         None => (StatusCode::NOT_FOUND, "File not found").into_response(),
     }

@@ -1,5 +1,4 @@
 pub mod audio;
-pub mod audio_worker;
 pub mod bytes;
 pub mod catalog;
 pub mod encoding;

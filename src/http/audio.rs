@@ -5,7 +5,7 @@ use super::*;
 
 use crate::server::encoding::{AUDIO_VARIANT, transcode_audio_with_tail};
 
-const AUDIO_CACHE_CONTROL: &str = "public, max-age=3600";
+const AUDIO_CACHE_CONTROL: &str = "private, max-age=3600";
 
 /// Serve canonical stored audio straight from the blob store, reading only the
 /// requested range so a seek does not load the whole chapter.
@@ -23,31 +23,21 @@ pub(crate) async fn api_audio(
     Query(query): Query<FileQuery>,
     headers: axum::http::HeaderMap,
 ) -> impl IntoResponse {
-    // Text rendition → read-aloud for an ordinary document (units-driven synth).
-    if query.rendition.as_deref() == Some("text") {
-        return match ensure_text_audio(&state, &query).await {
-            Ok((audio_hash, _)) => serve_stored_audio(&state, &audio_hash, &headers).await,
-            Err(e) => {
-                tracing::warn!(error = %e, "text read-aloud synth failed");
-                (StatusCode::INTERNAL_SERVER_ERROR, "audio synth").into_response()
-            }
-        };
-    }
-    let Some(ctx) = resolve_audio(&state, &query).await else {
-        return (StatusCode::NOT_FOUND, "audio not available").into_response();
+    let row = match narrated_chapter(&state, &query).await {
+        Ok(row) => row,
+        Err(refusal) => return refusal,
     };
-    let row = match resolve_narration(&state, &ctx).await {
-        Ok(Some((row, _))) => row,
-        Ok(None) => return (StatusCode::NOT_FOUND, "File not found").into_response(),
-        Err(error) => return store_unavailable("resolve_narration", error),
-    };
-    let hash = match ensure_chapter_audio(&state, &row).await {
-        Ok((audio_hash, _)) => audio_hash,
+    let hash = match chapter_audio(&state, &row).await {
+        Ok(Some(audio)) => audio.hash,
+        Ok(None) => return (StatusCode::NOT_FOUND, "audio not available").into_response(),
         Err(e) => {
             tracing::warn!(error = %e, "on-demand audio synth failed");
             return (StatusCode::INTERNAL_SERVER_ERROR, "audio synth").into_response();
         }
     };
+    if query.rendition.as_deref() == Some("text") {
+        return serve_stored_audio(&state, &hash, &headers).await;
+    }
     // A book's last chapter may carry an operator-configured spoken tail (the
     // client sends `tail=bookend` only for that chapter). Bake it into the served bytes so it
     // plays through the same MediaSession element — on the lock screen / in the
@@ -72,7 +62,9 @@ pub(crate) async fn api_audio(
         {
             return tail;
         }
-        if let Some(cue) = book_end_cue(&state, &row).await {
+        // Making the cue is work too, and a book that is off starts none.
+        let on = state.store.audio_on(&row.book_slug).await.unwrap_or(false);
+        if on && let Some(cue) = book_end_cue(&state, &row).await {
             let Ok(data) = state.obj.get(&hash).await else {
                 return (StatusCode::INTERNAL_SERVER_ERROR, "read audio").into_response();
             };
@@ -106,38 +98,48 @@ pub(crate) async fn api_marks(
     State(state): State<SharedState>,
     Query(query): Query<FileQuery>,
 ) -> impl IntoResponse {
-    // Text rendition → units-driven read-aloud marks (idx aligns with /api/units
-    // for the in-place highlight). Additive: the audiobook path below is unchanged.
-    if query.rendition.as_deref() == Some("text") {
-        return match ensure_text_audio(&state, &query).await {
-            Ok((_, marks_hash)) => match state.obj.get(&marks_hash).await {
-                Ok(bytes) => ([(header::CONTENT_TYPE, "application/json")], bytes).into_response(),
-                Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "read marks").into_response(),
-            },
-            Err(e) => {
-                tracing::warn!(error = %e, "text read-aloud synth failed");
-                (StatusCode::INTERNAL_SERVER_ERROR, "audio synth").into_response()
-            }
-        };
-    }
-    let Some(ctx) = resolve_audio(&state, &query).await else {
-        return (StatusCode::NOT_FOUND, "audio not available").into_response();
+    let row = match narrated_chapter(&state, &query).await {
+        Ok(row) => row,
+        Err(refusal) => return refusal,
     };
-    let row = match resolve_narration(&state, &ctx).await {
-        Ok(Some((row, _))) => row,
-        Ok(None) => return (StatusCode::NOT_FOUND, "File not found").into_response(),
-        Err(error) => return store_unavailable("resolve_narration", error),
-    };
-    let hash = match ensure_chapter_audio(&state, &row).await {
-        Ok((_, marks_hash)) => marks_hash,
+    let marks = match chapter_audio(&state, &row).await {
+        Ok(audio) => audio.and_then(|audio| audio.marks),
         Err(e) => {
             tracing::warn!(error = %e, "on-demand audio synth failed");
             return (StatusCode::INTERNAL_SERVER_ERROR, "audio synth").into_response();
         }
     };
-    match state.obj.get(&hash).await {
+    let Some(marks) = marks else {
+        return (StatusCode::NOT_FOUND, "marks not available").into_response();
+    };
+    match state.obj.get(&marks).await {
         Ok(bytes) => ([(header::CONTENT_TYPE, "application/json")], bytes).into_response(),
         Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "read marks").into_response(),
+    }
+}
+
+/// The chapter whose narration a request means, or the refusal to answer with.
+///
+/// The text rendition is read aloud from the DISPLAYED chapter, like `/api/file`,
+/// NOT from `resolve_narration`'s `.spoken.md` overlay, which is the audiobook's
+/// own curated script: the audio and its marks must be of the very text the reader
+/// sees, or the in-place highlight anchors do not line up.
+async fn narrated_chapter(state: &AppState, query: &FileQuery) -> Result<ChapterRecord, Response> {
+    let found = if query.rendition.as_deref() == Some("text") {
+        match resolve_req(state, query).await {
+            Some(ctx) => ctx.chapter(state).await,
+            None => return Err((StatusCode::NOT_FOUND, "Unknown book").into_response()),
+        }
+    } else {
+        match resolve_audio(state, query).await {
+            Some(ctx) => resolve_narration(state, &ctx).await,
+            None => return Err((StatusCode::NOT_FOUND, "audio not available").into_response()),
+        }
+    };
+    match found {
+        Ok(Some((row, _))) => Ok(row),
+        Ok(None) => Err((StatusCode::NOT_FOUND, "File not found").into_response()),
+        Err(error) => Err(store_unavailable("narrated chapter", error)),
     }
 }
 
@@ -170,9 +172,9 @@ async fn reload_chapter(state: &AppState, row: &ChapterRecord) -> Result<Chapter
         .ok_or_else(|| "chapter not found".to_string())
 }
 
-/// Record a synthesized pair on `row`, conditional on the row still holding
-/// the content it was synthesized from. When nothing was written, serve what
-/// the row holds now if it is audio for the same content (a concurrent writer
+/// Record a synthesized pair on `row`, conditional on the row still having the
+/// script it was synthesized from. When nothing was written, serve what the row
+/// holds now if it is audio for the same script (a concurrent writer
 /// won — its pair is the consistent one to serve); otherwise the chapter
 /// changed during the synth and this result is discarded.
 async fn record_chapter_audio(
@@ -181,7 +183,7 @@ async fn record_chapter_audio(
     voice: &str,
     audio_hash: String,
     marks_hash: String,
-) -> Result<(String, String), String> {
+) -> Result<ChapterAudio, String> {
     let recorded = state
         .store
         .set_chapter_audio(&AudioBake {
@@ -189,7 +191,7 @@ async fn record_chapter_audio(
             rendition: &row.rendition,
             lang: &row.lang,
             rel_path: &row.rel_path,
-            content_hash: &row.content_hash,
+            speech_hash: row.speech_hash.as_deref().unwrap_or_default(),
             voice,
             audio_hash: &audio_hash,
             marks_hash: &marks_hash,
@@ -197,111 +199,63 @@ async fn record_chapter_audio(
         .await
         .map_err(|e| format!("record audio: {e}"))?;
     if recorded {
-        return Ok((audio_hash, marks_hash));
+        return Ok(ChapterAudio {
+            hash: audio_hash,
+            marks: Some(marks_hash),
+        });
     }
     let now = reload_chapter(state, row).await?;
-    match (
-        now.content_hash == row.content_hash,
-        now.audio_hash,
-        now.marks_hash,
-    ) {
-        (true, Some(a), Some(m)) => Ok((a, m)),
+    match recorded_audio(&now) {
+        Some(audio) if now.speech_hash == row.speech_hash => Ok(audio),
         _ => Err("chapter changed during synthesis; result discarded".to_string()),
     }
 }
 
-/// On-demand audio fallback (ISR-style): if the backfill hasn't pre-generated
-/// this chapter's audio yet, synthesize it now (edge-tts) from the stored spoken
-/// markdown, store mp3 + marks as objects, and record them on the chapter.
-/// Already-generated chapters are a no-op. Returns `(audio_hash, marks_hash)`.
-async fn ensure_chapter_audio(
+/// The audio of a chapter. An archived recording may have no marks.
+struct ChapterAudio {
+    hash: String,
+    marks: Option<String>,
+}
+
+fn recorded_audio(row: &ChapterRecord) -> Option<ChapterAudio> {
+    row.audio_hash.clone().map(|hash| ChapterAudio {
+        hash,
+        marks: row.marks_hash.clone(),
+    })
+}
+
+/// The audio of a chapter, whatever voice it has: a change of the voice or of the
+/// script queues new audio, and the old one plays until that is there. When there
+/// is none yet and the audio of the book is on, it is made now, so that a tap in
+/// an installed reader plays; the result is recorded on the chapter. A book that
+/// is off never starts work here, so a client that repeats a request costs
+/// nothing. `None` means that there is no audio and none is made.
+async fn chapter_audio(
     state: &AppState,
     row: &ChapterRecord,
-) -> Result<(String, String), String> {
-    let voice = crate::http::speech_api::default_voice(state, row).await?;
-    if let (Some(a), Some(m)) = (&row.audio_hash, &row.marks_hash)
-        && row.audio_voice.as_deref() == Some(&voice)
-    {
-        return Ok((a.clone(), m.clone()));
+) -> Result<Option<ChapterAudio>, String> {
+    if let Some(audio) = recorded_audio(row) {
+        return Ok(Some(audio));
+    }
+    if !state.store.audio_on(&row.book_slug).await? {
+        return Ok(None);
     }
     let lock = audio_synth_lock(state, row).await;
     let _guard = lock.lock().await;
     // Re-check after acquiring: a prior holder may have just filled the hashes.
     let row = reload_chapter(state, row).await?;
-    if let (Some(a), Some(m)) = (&row.audio_hash, &row.marks_hash)
-        && row.audio_voice.as_deref() == Some(&voice)
-    {
-        return Ok((a.clone(), m.clone()));
+    if let Some(audio) = recorded_audio(&row) {
+        return Ok(Some(audio));
     }
-    let md = row.markdown.clone().unwrap_or_default();
-    let sentences = content::spoken::spoken_sentences(&md);
+    let texts = state.store.speech_script(&row).await?;
+    if texts.iter().all(|text| text.trim().is_empty()) {
+        return Ok(None);
+    }
     let command = state
         .tts_cmd
         .as_deref()
         .ok_or("speech synthesis is not configured")?;
-    let (audio_hash, marks_hash) = server::synthesis::synthesize_chapter(
-        state.store.as_ref(),
-        state.obj.as_ref(),
-        command,
-        &voice,
-        &sentences,
-    )
-    .await?;
-    record_chapter_audio(state, &row, &voice, audio_hash, marks_hash).await
-}
-
-/// Read-aloud for the TEXT rendition (any document, not a curated audiobook).
-/// Synthesizes from the chapter's `spoken_units` so each clip is one unit, in
-/// order — the marks are therefore indexed by UNIT, matching `/api/units` and the
-/// in-place highlight. Result is content-addressed and recorded on the
-/// TEXT chapter row's (until-now-unused) audio/marks hashes, so it's generated
-/// once and a re-sync (which resets those hashes) regenerates it. Never touches
-/// the `audio` rendition path. Returns `(audio_hash, marks_hash)`.
-async fn ensure_text_audio(
-    state: &AppState,
-    query: &FileQuery,
-) -> Result<(String, String), String> {
-    let ctx = resolve_req(state, query).await.ok_or("unknown book")?;
-    // Resolve the DISPLAYED chapter (like /api/file), NOT resolve_narration's
-    // `.spoken.md` overlay — so the synthesized audio + its marks are derived
-    // from the very text the reader sees and the in-place highlight anchors line
-    // up. (The overlay is the audiobook rendition's own curated script.)
-    let (row, served) = ctx
-        .chapter(state)
-        .await
-        .ok()
-        .flatten()
-        .ok_or("chapter not found")?;
     let voice = crate::http::speech_api::default_voice(state, &row).await?;
-    if let (Some(a), Some(m)) = (&row.audio_hash, &row.marks_hash)
-        && row.audio_voice.as_deref() == Some(&voice)
-    {
-        return Ok((a.clone(), m.clone()));
-    }
-    // Single-flight: serialize synth per chapter so a double-tap / second client
-    // waits rather than redoing the expensive edge-tts (+ narration) run.
-    let lock = audio_synth_lock(state, &row).await;
-    let _guard = lock.lock().await;
-    // Re-check after acquiring: a prior holder may have just filled the hashes.
-    let row = reload_chapter(state, &row).await?;
-    if let (Some(a), Some(m)) = (&row.audio_hash, &row.marks_hash)
-        && row.audio_voice.as_deref() == Some(&voice)
-    {
-        return Ok((a.clone(), m.clone()));
-    }
-    let md = row.markdown.clone().unwrap_or_default();
-    // One clip per unit (empty-text units → a silent dwell in `assemble`). Runs
-    // once per chapter; the whole result is cached on the row.
-    let texts =
-        server::synthesis::speech_texts(state.store.as_ref(), RenditionKind::Text, &md, &served)
-            .await?;
-    if texts.is_empty() {
-        return Err("no speakable content".to_string());
-    }
-    let command = state
-        .tts_cmd
-        .as_deref()
-        .ok_or("speech synthesis is not configured")?;
     let (audio_hash, marks_hash) = server::synthesis::synthesize_chapter(
         state.store.as_ref(),
         state.obj.as_ref(),
@@ -310,7 +264,9 @@ async fn ensure_text_audio(
         &texts,
     )
     .await?;
-    record_chapter_audio(state, &row, &voice, audio_hash, marks_hash).await
+    record_chapter_audio(state, &row, &voice, audio_hash, marks_hash)
+        .await
+        .map(Some)
 }
 
 /// Parse operator-defined end-of-book phrases. No language or wording is built
@@ -357,8 +313,7 @@ fn book_end_phrase<'a>(phrases: &'a HashMap<String, String>, lang: &str) -> Opti
 /// cached in-process (keyed by `"{voice}|{phrase}"`). Returns `None` when the
 /// language has no phrase or synthesis fails — the caller then serves the
 /// chapter audio with no tail, never an error (a missing cue must not break
-/// playback). The voice is the book's audio-rendition voice, mirroring
-/// `ensure_chapter_audio`, so the cue matches the narration.
+/// playback). The voice is the book's audio-rendition voice, so the cue matches the narration.
 async fn book_end_cue(state: &AppState, row: &ChapterRecord) -> Option<Vec<u8>> {
     let phrase = book_end_phrase(&state.book_end_phrases, &row.lang)?;
     let voice = {

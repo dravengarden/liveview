@@ -18,11 +18,7 @@ pub(crate) async fn site_tree(
     state: &AppState,
     rendition: &str,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let json = state
-        .store
-        .get_site_tree(rendition)
-        .await?
-        .unwrap_or_else(|| "[]".into());
+    let json = reading::tree_text(state, rendition).await?;
     serde_json::from_str(&json).map_err(|e| e.to_string())
 }
 
@@ -57,11 +53,29 @@ async fn contents(
     rendition: &str,
 ) -> Result<serde_json::Value, String> {
     let site = site_tree(state, rendition).await?;
-    if !site.iter().any(|node| node["path"].as_str() == Some(slug)) {
+    if !in_tree(&site, slug) {
         return Ok(serde_json::json!([]));
     }
-    let catalog = speech_api::speech_book(state, slug).await?;
-    let (mut tree, mut chapters) = outline(&site, &catalog, slug, rendition);
+    let speech = speech_api::speech_book(state, slug).await?;
+    Ok(contents_of(state, &site, &speech, slug, rendition).await)
+}
+
+fn in_tree(site: &[serde_json::Value], slug: &str) -> bool {
+    site.iter().any(|node| node["path"].as_str() == Some(slug))
+}
+
+/// The contents of a book from its tree and its narrated chapters.
+pub(crate) async fn contents_of(
+    state: &AppState,
+    site: &[serde_json::Value],
+    speech: &serde_json::Value,
+    slug: &str,
+    rendition: &str,
+) -> serde_json::Value {
+    if !in_tree(site, slug) {
+        return serde_json::json!([]);
+    }
+    let (mut tree, mut chapters) = outline(site, speech, slug, rendition);
     let hashes: std::collections::BTreeSet<String> = chapters
         .iter()
         .flat_map(|c| c["voices"].as_array().into_iter().flatten())
@@ -122,7 +136,7 @@ async fn contents(
             .insert(lang.to_owned(), chapter);
     }
     attach(&mut tree, &by_path);
-    Ok(serde_json::json!(tree))
+    serde_json::json!(tree)
 }
 
 fn attach(

@@ -32,7 +32,9 @@ must preserve the inherited voice where language-compatible.
 
 ### req-sp0003: Stable generation recipes
 
-The scheduling policy (all/on_demand) MUST be separate from audio identity.
+Scheduling MUST be separate from audio identity. The switch of a book
+(req-sp0010) decides what is made; `generation` in a stored or declared setting
+is only read as that switch.
 Explicit recipes include voice, synthesis revision, pronunciations, omitted
 speakers, bitrate and speed, encoded as speech-v1 JSON and identified by
 BLAKE3 of that encoding. Default 96 kbps and 100 percent speed fields are
@@ -59,7 +61,9 @@ characters of BLAKE3 of language, NUL, resource kind, NUL and source with
 whitespace collapsed to single spaces. Identical normalized resources in
 the same language and kind share a key independent of surrounding prose.
 Missing sidecars load as empty; malformed sidecars produce a load error.
-Resolve by key at synthesis; the server does not generate resource narration.
+A publish resolves the keys for the scripts it writes (req-sp0011), from the
+sidecars of all books: what one book says of a table holds for the same table in
+another. The server does not generate resource narration.
 
 - Verified-by: `test:src/content/narration.rs::key_is_stable_and_whitespace_insensitive`
 - Verified-by: `test:src/content/narration.rs::key_separates_lang_kind_and_content`
@@ -68,75 +72,121 @@ Resolve by key at synthesis; the server does not generate resource narration.
 
 ### req-sp0006: Speech alignment
 
-Audiobooks MUST synthesize curated script sentences and text read-aloud
-must synthesize displayed Markdown speech units, preserving their unit
+Audiobooks MUST speak curated script sentences and text read-aloud
+must speak displayed Markdown speech units, preserving their unit
 order for timing-mark alignment. Text units use the narration lookup for
 non-prose resources and silent step-over where no speech is available.
 
-- Verified-by: `test:src/server/synthesis.rs::audiobook_speaks_its_script_sentence_by_sentence`
-- Verified-by: `test:src/server/synthesis.rs::text_read_aloud_speaks_one_clip_per_unit`
+- Verified-by: `test:src/store/scripts.rs::a_script_has_a_text_for_each_sentence_or_unit`
 - Verified-by: `test:src/server/audio.rs::batch_alignment_rejects_missing_reordered_and_overlapping_units`
 
-### req-sp0007: Durable default-audio workers
+### req-sp0007: One durable queue of speech jobs
 
-Sync MUST enqueue default-audio work rather than synchronously synthesize
-the corpus. The deployed server drains the durable audio_tasks with
-bounded parallelism, priority and an interactive slot, requeues interrupted
-running tasks on startup, retries transient failures within bounded attempt
-and revival policies, and supports manual retry. A completed bake records
-audio and marks only against the matching chapter content and voice policy;
-superseded jobs must not complete newer tasks. A bake whose objects were
-collected before it was recorded records nothing and is attempted again.
-Successful generation
-notifies readers with ChapterReady. See `src/server/audio_worker.rs` and
-`src/store/tasks.rs`.
+Audio that has to be made MUST be a row of `speech_jobs`, never work inside a
+publish or a request of a reader. A job names a chapter, the script it says
+and a profile. The empty profile is the default voice of the chapter, whose
+result goes to the chapter; the job is then deleted. Any other profile names the
+recipe of a voice a reader chose, and its result stays in the job. It never
+replaces the chapter's own audio.
 
-- Verified-by: `test:src/store/tasks.rs::workers_that_claim_at_once_get_different_tasks`
-- Verified-by: `test:src/store/tasks.rs::finishing_a_superseded_task_leaves_the_new_one_queued`
-- Verified-by: `test:src/store/tasks.rs::audio_is_recorded_only_for_the_text_and_voice_it_was_made_from`
-- Verified-by: `test:src/store/tasks.rs::failed_tasks_get_one_more_attempt_after_resting`
+One statement claims the next job: what a reader waits for, then by priority,
+fewest attempts and age. The claim has a random token and a lease that is
+renewed. After a crash another worker takes the job, and the first can no longer
+record, renew or fail anything. One worker slot takes only what a reader waits
+for, and a pause stops only the rest. A result is recorded in one batch, only for
+the script, the settings and the claim it was made for. A default job follows the
+voice settings as they are when it is claimed; if they change while it runs, it
+runs again without a failed attempt. A result whose objects were collected before
+it was recorded changes nothing, and the job runs again when its lease has ended.
 
-### req-sp0008: Durable speech variants and preparation
-
-The optional speech variant queue MUST identify work by chapter coordinates,
-recipe profile and source content. Personal alternatives do not replace
-canonical chapter audio; a successful variant matching the current default
-recipe also publishes to the chapter row and supersedes older default work.
-Validate current policy on queueing; reuse or promote matching default
-work when possible. Workers claim queued/expired leased work, renew leases,
-and guard completion against superseded attempts. A result whose objects were
-collected before it was recorded changes nothing, and the job runs again when
-its lease has ended. Automatic preparation
-scans chapters in bounded pages according to the effective generation
-policy, with pause control and interactive generation still available.
-A pass over an unchanged library writes no row and reads no chapter body:
-it compares each chapter's stored preparation and queue state with its target
-and reconciles only those that differ. That state is durable, so a restart
-neither loses nor repeats work.
-See `src/store/preparation.rs`, `src/store/speech.rs` and
+An automatic job gets four attempts, and one more each hour for a week, because
+an outage of the provider uses all of them up within seconds. A job that a reader
+asked for gets one, and the reader may ask again. A finished job moves the epoch
+of the manifest and is announced with ChapterReady. See `src/store/jobs.rs` and
 `src/server/speech_worker.rs`.
 
-- Verified-by: `test:src/store/preparation.rs::an_unchanged_library_is_neither_written_nor_read_in_full`
-- Verified-by: `test:src/store/speech.rs::a_worker_whose_lease_ended_changes_nothing`
-- Verified-by: `test:src/store/speech.rs::a_result_whose_objects_were_collected_is_made_again`
-- Verified-by: `test:src/store/speech.rs::settings_changed_at_once_are_both_kept`
-- Verified-by: `test:src/store/speech.rs::an_article_setting_removes_only_its_own_variants`
-- Verified-by: `test:src/store/preparation.rs::every_change_is_still_picked_up_and_finished_audio_is_kept`
+- Verified-by: `test:src/store/jobs.rs::workers_that_claim_at_once_get_different_jobs`
+- Verified-by: `test:src/store/jobs.rs::a_worker_whose_lease_ended_changes_nothing`
+- Verified-by: `test:src/store/jobs.rs::a_result_whose_objects_were_collected_is_made_again`
+- Verified-by: `test:src/store/jobs.rs::a_result_for_a_removed_voice_is_refused`
+- Verified-by: `test:src/store/jobs.rs::a_result_for_an_older_default_voice_is_made_again_with_the_new_one`
+- Verified-by: `test:src/store/jobs.rs::a_setting_that_does_not_concern_a_job_does_not_stop_it`
+- Verified-by: `test:src/store/jobs.rs::a_pause_stops_only_what_nobody_waits_for`
+- Verified-by: `test:src/store/jobs.rs::failed_jobs_get_one_more_attempt_after_resting`
+- Verified-by: `test:src/store/jobs.rs::a_request_brings_the_rest_of_its_book_forward`
 
-### req-sp0009: Compatibility with on-demand audio
+### req-sp0008: What is queued
 
-The asynchronous path MUST coexist with legacy audio and marks HTTP
-requests: these can still synthesize on a cache miss using a per-chapter
-single-flight lock and the shared synthesis pipeline. Variant requests
-use the durable queue instead. See [ADR 0002](../decisions/adr-0002-durable-speech-workers.md).
+Work MUST be found by one query and not by a scan of the library: the chapters of
+the books that are on, with a script, without audio for that script, and without
+a job. It runs after a publish, when a book is switched on, when the server
+starts and once a day, so it also repairs what an interruption left undone. For
+an unchanged library it writes nothing and reads no chapter. A failed job is
+still a job, so it is not queued again without end.
 
-## Known Implementation Deviations
+Another default voice, by a setting on the server or a declaration of the book,
+MUST queue the chapters whose voice it changes and no other. The old recording
+plays until the new one is there. Another fallback voice of the server
+(`LIVEVIEW_TTS_VOICE`) only applies to audio that is made from then on.
 
-- **S05 — Sidecar-only changes can leave stale generated audio.** Sync
-  upserts narration text independently of chapter leaves
-  (`src/sync/run.rs`). A narration text edit under an unchanged key is
-  resolved by fresh synthesis but is not part of chapter source or recipe
-  identity. Default audio reuse and speech variant reuse can therefore keep
-  an older audio/marks pair after a sidecar edit. Repair's unit-count check
-  does not detect a same-count wording change. Do not infer that fresh
-  narration lookup proves the stored audio has been regenerated.
+- Verified-by: `test:src/store/jobs.rs::an_unchanged_library_is_not_written`
+- Verified-by: `test:src/store/jobs.rs::settings_changed_at_once_are_both_kept`
+- Verified-by: `test:src/store/jobs.rs::an_article_setting_removes_only_its_own_variants`
+- Verified-by: `test:src/store/jobs.rs::an_encoding_setting_keeps_the_voice_of_the_rendition`
+- Verified-by: `test:src/sync/run.rs::a_declared_voice_makes_the_audio_of_its_book_again`
+- Verified-by: `test:src/sync/run.rs::audio_that_cannot_be_served_is_made_again`
+
+### req-sp0009: Audio by request
+
+`GET /api/audio` and `GET /api/marks` MUST serve the recording a chapter has,
+whatever its voice and whatever the switch says. Without one they make it only
+for a book that is on, with a single-flight lock for each chapter; for a book
+that is off, or a chapter that says nothing, they answer 404 and start nothing.
+The voice of a request goes through the queue instead. See
+[ADR 0002](../decisions/adr-0002-durable-speech-workers.md).
+
+- Verified-by: `test:src/store/jobs.rs::audio_is_recorded_only_for_the_script_and_voice_it_was_made_from`
+- Verified-by: `test:src/http/manifest_tests.rs::the_audio_of_a_book_is_switched`
+
+### req-sp0010: The audio switch of a book
+
+The server MUST make audio only for the books whose audio is on, whoever asks.
+Off ends the work that is not finished and refuses a running result. It never
+deletes a recording: what is there stays listed, stored and playable. On queues
+what is missing, the chapter that the reader has open first, the ones after it
+next. `PUT /api/audio/<slug>` with `{"on": bool, "first": "<rendition>/<lang>/<path>"}`
+sets it, and `/api/speech/<slug>` tells it as `audio_on`. It moves the epoch, so
+that every device learns of it.
+
+A publish never changes the switch of a book it already knows. A new book is on,
+unless it declares `generation = "on_demand"`. An import takes the books that are
+on from its command line, and all others are off. An installed reader without the
+switch knows it as `generation` of the book: that is what the server answers, and
+what sets the switch when it is stored for the whole book.
+
+- Verified-by: `test:src/store/jobs.rs::a_book_that_is_off_gets_no_work_and_keeps_its_audio`
+- Verified-by: `test:src/http/manifest_tests.rs::the_audio_of_a_book_is_switched`
+- Verified-by: `test:src/sync/run.rs::a_declared_voice_makes_the_audio_of_its_book_again`
+- Verified-by: `test:src/store/transfer.rs::an_import_writes_scripts_voices_switches_and_packs`
+
+### req-sp0011: Narration scripts
+
+A publish MUST write what a chapter says as a script: `{"v": 1, "texts": [...]}`
+in `scripts/`, named by the BLAKE3 hash of its bytes, one text for each clip in
+the order of the marks, with the narration of tables and diagrams in place. The
+hash in the chapter's row is the identity of its narration, and a worker reads
+nothing else. A chapter in which nothing is spoken has none.
+
+An edit that changes nothing spoken keeps the audio of the chapter, its voices and
+its running job. An edited sidecar changes only the script: the old recording
+plays until the new one is made. A sidecar that cannot be read leaves the scripts
+of its unchanged chapters as they are. The voice settings, pronunciations
+included, belong to the recipe and not to the script. Scripts can be made again
+from the corpus; only a publisher deletes those that no chapter names.
+
+- Verified-by: `test:src/store/scripts.rs::a_script_is_named_by_what_is_said`
+- Verified-by: `test:src/store/jobs.rs::an_edit_ends_the_work_only_when_it_changes_what_is_said`
+- Verified-by: `test:src/store/jobs.rs::variants_keep_their_objects_and_go_with_their_script`
+- Verified-by: `test:src/store/jobs.rs::a_chapter_that_says_nothing_has_no_job`
+- Verified-by: `test:src/store/publish.rs::new_text_drops_audio_and_a_new_rendering_keeps_it`
+- Verified-by: `test:src/sync/run.rs::an_edited_sidecar_changes_the_script_and_not_the_text`

@@ -13,6 +13,7 @@ pub(crate) mod library_api;
 pub(crate) mod manifest;
 #[cfg(test)]
 mod manifest_tests;
+pub(crate) mod packs;
 #[cfg(test)]
 mod policy_tests;
 pub(crate) mod reading;
@@ -31,7 +32,7 @@ pub(crate) use reading::*;
 use crate::config::RenditionKind;
 use crate::server::bytes::{ranged_bytes_response, stored_blob_response};
 use crate::server::state::{AppState, CachedJson, SharedState};
-use crate::shared::{FileContent, FileType, WsMessage};
+use crate::shared::{FileType, WsMessage};
 use crate::store::model::{AudioBake, ChapterRecord, ProgressEntry};
 use crate::{artwork, content, library, server, speech};
 use access::{Access, Gate, Routes};
@@ -472,6 +473,11 @@ fn api_routes(state: &SharedState, gate: Option<Arc<Gate>>) -> Routes {
             get(speech_api::api_speech_book).put(speech_api::api_set_speech),
         )
         .add(
+            "/api/audio/{slug}",
+            Access::Session,
+            axum::routing::put(speech_api::api_set_audio),
+        )
+        .add(
             "/api/speech",
             Access::Session,
             post(speech_api::api_request_speech),
@@ -506,6 +512,12 @@ fn api_routes(state: &SharedState, gate: Option<Arc<Gate>>) -> Routes {
         // Content-addressed immutable blob (audio / marks / images) for the SW's
         // offline cache (Lane B), + the Merkle manifest the SW diffs.
         .add("/api/blob/{hash}", Access::Session, get(api_blob))
+        .add("/api/pack", Access::Session, get(packs::api_list_pack))
+        .add(
+            "/api/pack/{slug}",
+            Access::Session,
+            get(packs::api_book_pack),
+        )
         .add(
             "/api/manifest/{slug}",
             Access::Session,

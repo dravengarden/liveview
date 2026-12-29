@@ -23,7 +23,7 @@ A self-hosted reader needed three services: LiveView, a PostgreSQL server and an
 - **Objects are files** named by their hash, written under another name, synced and renamed.
 - **The server looks for a sync** once a second with a counter that SQLite keeps for its file. There is no notification that could be lost.
 
-The tables for the narration queue (`audio_tasks`, `speech_audio`, `speech_preparation`, `narration`) stay as they were, in `transition.sql`. The API reports their rows, and their successor `speech_jobs` keeps no finished ones. It belongs with narration scripts, which change what the reader receives; this decision changes nothing there. The other columns for later steps exist and hold their defaults, so that those steps need no migration of large tables.
+Schema version 1 kept the tables of the narration queue as they had been in PostgreSQL. Version 2 replaces them with one queue, narration scripts and an audio switch for each book: see [ADR 0015](adr-0015-audio-by-choice.md). A file of version 1 moves in place.
 
 ## Alternatives
 

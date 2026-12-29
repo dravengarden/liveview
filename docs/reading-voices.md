@@ -56,17 +56,20 @@ JSON body `{ "rendition": "text", "speech": { "voices": [...],
 "default_voice": "kokoro:af_heart" } }`. Omit `rendition` for book defaults;
 add `chapter: "en/22-practice-dialogues.md"` for an article override. Library
 defaults use `GET/PUT /api/speech-defaults` with the policy itself as the body.
-Set `generation = "all"` at any speech scope to prepare its current default
-voice automatically, including newly synced chapters. `"on_demand"` excludes
-that scope from automatic preparation; omitting the field inherits. Scheduling
-does not change the audio recipe. The server scans 32 chapters at a time,
-reuses existing audio, and persists work across restarts. Failed variant jobs
-remain failed until explicitly retried from playback, rather than being
-resubmitted on every scan. A dedicated slot serves interactive requests, and
-opening a chapter raises its book's queued variant priority.
+The server makes audio only for books whose audio is on. The switch is on the
+playback sheet, and `PUT /api/audio/<slug>` with `{"on": true}` sets it. On makes
+what is missing, beginning with the chapter that is open. Off stops the work and
+keeps every recording: it still plays, online and offline. A new book is on
+unless its manifest says `generation = "on_demand"` under `[speech]`; later
+publishes leave the switch as the reader set it. Work survives a restart. A
+chapter whose text changes is made again only if it says something else, and an
+edited `.narration` sidecar makes its chapters again. A failed voice waits for
+"try again" from playback; failed background work is tried again each hour for a
+week. A dedicated slot serves readers who wait, and asking for one chapter brings
+the rest of its book forward.
 
-The Library audio summary reports discovered chapters, ready audio, active work,
-waiting work, and failures. Its counts converge as the bounded scan runs.
+The Library audio summary reports the chapters of the books that are on: ready
+audio, active work, waiting work, and failures.
 `GET /api/speech-preparation` returns this compact summary; `PUT` with
 `{"paused":true}` pauses new background claims (current work finishes and
 interactive requests still run). Resume with `false`. Generation stores audio

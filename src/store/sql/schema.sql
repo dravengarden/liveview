@@ -6,10 +6,9 @@
 -- rel_path). Bodies, sidebar trees, artwork, audio and marks are objects named
 -- by their hash; `assets` lists every one of them.
 --
--- `speech_jobs`, `usage_day`, `books.kind`, `books.pack_hash`, `books.audio_on`,
--- the publication columns of `editions`, the block and device columns of
--- `progress`, and `speech_hash` are defined for later steps and hold only their
--- defaults now. `transition.sql` has the tables that are still used instead.
+-- `usage_day`, `books.kind`, the publication columns of `editions` and the block
+-- and device columns of `progress` are defined for later steps and hold only
+-- their defaults now.
 
 -- One row. `batch_ok` is 1 only inside a publish batch: the fence sets it, every
 -- statement that writes content needs it, and the last statement clears it.
@@ -31,7 +30,9 @@ CREATE TABLE server_state (
 INSERT INTO server_state (id) VALUES (1);
 
 -- `subtree_hash` is the book's node in the deployed Merkle tree; a publish that
--- changes it moves `updated_at`. Times are unix milliseconds.
+-- changes it moves `updated_at`. `pack_hash` names one file with all texts of the
+-- book. The server makes audio only while `audio_on` is 1; a publish never changes
+-- it for a book that exists. Times are unix milliseconds.
 CREATE TABLE books (
     slug               TEXT PRIMARY KEY,
     label              TEXT NOT NULL,
@@ -84,6 +85,9 @@ CREATE TABLE editions (
 
 -- `body_hash` names a gzip JSON object with the rendered HTML and the source.
 -- `html_bytes` is the UTF-8 size of the HTML. An image or PDF has `asset_hash`.
+-- `speech_hash` names the script in `scripts/`: what a voice says for the
+-- chapter, null when that is nothing. `audio_speech_hash` is the script that the
+-- audio was made from.
 CREATE TABLE chapters (
     book_slug      TEXT NOT NULL REFERENCES books (slug) ON DELETE CASCADE,
     rendition      TEXT NOT NULL,
@@ -126,6 +130,9 @@ CREATE TABLE speech_policy (
 ) STRICT, WITHOUT ROWID;
 INSERT INTO speech_policy VALUES ('', '', '{}');
 
+-- Audio to be made. The profile '' is the default voice of the chapter; that job is
+-- deleted when it is done, because the chapter then has the result. Another
+-- profile is a recipe of its own and keeps its result here.
 CREATE TABLE speech_jobs (
     book_slug    TEXT NOT NULL,
     rendition    TEXT NOT NULL,

@@ -14,11 +14,14 @@
 
 use async_trait::async_trait;
 
+use crate::config::RenditionKind;
+use crate::content::narration::NarrationStore;
 use crate::store::model::{
-    AssetRecord, AudioBake, AudioTaskRollup, BookRecord, ChapterRecord, DagArtwork, DagChapter,
+    AssetRecord, AudioBake, AudioRollup, BookRecord, ChapterRecord, DagArtwork, DagChapter,
     EditionRecord, ManifestChapter, ProgressEntry, RenditionRecord,
 };
 use crate::store::range::{RangeSpec, RangedBlob};
+use crate::store::scripts::speech_texts;
 
 /// Catalog structure + chapter/asset access the reader needs. The deployed
 /// backend serves rows pre-rendered at `sync` time; the filesystem backend
@@ -132,22 +135,48 @@ pub trait ContentStore: Send + Sync {
     /// synthesis when it stores a freshly generated blob.
     async fn upsert_asset(&self, content_hash: &str, mime: &str, size: i64) -> Result<(), String>;
 
-    /// Resolve the pre-generated spoken text for a set of narration `keys`
-    /// (content-addressed; see `content::narration`). Returns `key → text` for the
-    /// keys present; missing keys are simply absent (a silent step-over). Used by
-    /// the text read-aloud synth so it never calls a model. Backends with no
-    /// narration table (the filesystem preview) return an empty map.
-    async fn load_narration(
+    /// What a voice says for a chapter, one text for each clip; nothing when the
+    /// chapter has nothing to say. The deployed store reads the script that a
+    /// publish wrote. A backend without scripts has no pre-generated narration
+    /// either, so everything but prose is silent there.
+    async fn speech_script(&self, row: &ChapterRecord) -> Result<Vec<String>, String> {
+        let kind = if RenditionKind::Audio.is(&row.rendition) {
+            RenditionKind::Audio
+        } else {
+            RenditionKind::Text
+        };
+        let markdown = row.markdown.as_deref().unwrap_or_default();
+        let none = NarrationStore::empty();
+        Ok(speech_texts(kind, markdown, &row.lang, &none))
+    }
+
+    /// The object that holds every text of a book, if there is one.
+    async fn book_pack(&self, _book: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+
+    /// Whether the server makes audio for this book.
+    async fn audio_on(&self, _book: &str) -> Result<bool, String> {
+        Ok(true)
+    }
+
+    /// Switch the audio of a book, beginning with one chapter (rendition,
+    /// language, path).
+    async fn set_audio(
         &self,
-        keys: &[String],
-    ) -> Result<std::collections::HashMap<String, String>, String>;
+        _book: &str,
+        _on: bool,
+        _first: Option<super::jobs::ChapterOf<'_>>,
+    ) -> Result<(), String> {
+        Err("Audio cannot be switched in preview".into())
+    }
 
     /// The pre-built sidebar forest JSON for a rendition (`"[]"` when absent).
     async fn get_site_tree(&self, rendition: &str) -> Result<Option<String>, String>;
 
     /// Record lazily-synthesized audio onto a chapter (deployed: persists it;
-    /// preview: nothing to persist). Conditional on the chapter still holding
-    /// `bake.content_hash` and not already carrying audio for `bake.voice`;
+    /// preview: nothing to persist). Conditional on the chapter still having the
+    /// script `bake.speech_hash` and not already carrying audio for `bake.voice`;
     /// `false` means nothing was written and the caller must re-read the row
     /// instead of serving its own (stale or duplicate) result.
     async fn set_chapter_audio(&self, bake: &AudioBake<'_>) -> Result<bool, String>;
@@ -171,7 +200,7 @@ pub trait ContentStore: Send + Sync {
 
     /// Per-book + global audio-generation rollup for the status surface (the Sync
     /// sheet). The filesystem `preview` backend has no queue → empty.
-    async fn audio_task_rollup(&self) -> Result<Vec<AudioTaskRollup>, String>;
+    async fn audio_rollup(&self) -> Result<Vec<AudioRollup>, String>;
 
     /// The epoch-qualified deploy root alone (no per-book children) — the cheap
     /// change token. `None` before the first sync / on the preview backend.

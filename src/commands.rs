@@ -71,7 +71,7 @@ pub(crate) async fn run_sync(args: cli::SyncArgs) -> Result<(), String> {
     );
     let root_short = &report.root[..report.root.len().min(12)];
     println!(
-        "sync: {} books, {} put, {} audio queued, {} skipped, {} stale-audio re-baked, {} missing-audio re-baked, {} deleted, {} gc'd, {} check warnings, root {root_short}",
+        "sync: {} books, {} put, {} audio queued, {} skipped, {} stale audio, {} missing audio, {} deleted, {} gc'd, {} check warnings, root {root_short}",
         report.books,
         report.put,
         report.enqueued,
@@ -105,14 +105,11 @@ pub(crate) async fn run_audio_optimize(args: cli::AudioOptimizeArgs) -> Result<(
 pub(crate) async fn run_tasks(args: cli::TasksArgs) -> Result<(), String> {
     let store = SqliteStore::open(&args.store.dir).await?;
     if args.retry {
-        let n = store
-            .retry_failed_audio_tasks(args.book.as_deref())
-            .await
-            .map_err(|e| e.to_string())?;
+        let n = store.retry_jobs(args.book.as_deref()).await?;
         println!("tasks: re-queued {n} failed task(s)");
         return Ok(());
     }
-    let mut rows = store.audio_task_rollup().await.map_err(|e| e.to_string())?;
+    let mut rows = store.audio_rollup().await.map_err(|e| e.to_string())?;
     rows.sort_by(|a, z| a.book_slug.cmp(&z.book_slug));
     for r in &rows {
         let who = r.book_slug.as_deref().unwrap_or("(global)");
@@ -133,6 +130,7 @@ pub(crate) async fn run_import_store(args: cli::ImportStoreArgs) -> Result<(), S
         store: &args.store.dir,
         export: &args.export,
         objects: args.objects.as_deref(),
+        audio: &args.audio,
     })
     .await?;
     if let Some(file) = &args.dag {
@@ -143,15 +141,24 @@ pub(crate) async fn run_import_store(args: cli::ImportStoreArgs) -> Result<(), S
 }
 
 /// Compare what a server over `store` answers to `/api/dag` with the answer of
-/// the earlier server in `file`. The order of the resources means nothing.
+/// the earlier server in `file`. The order of the resources means nothing. The
+/// lists of a book's voices and contents have other names, because they tell of
+/// the audio switch and of unfinished audio; what they are made from is compared
+/// row by row in the import.
 async fn compare_dag(store: &SqliteStore, file: &Path) -> Result<(), String> {
     let sorted = |bytes: &[u8]| -> Result<serde_json::Value, String> {
         let mut dag: serde_json::Value =
             serde_json::from_slice(bytes).map_err(|e| format!("/api/dag: {e}"))?;
         let resources = dag["resources"].as_array_mut();
-        resources
-            .ok_or("/api/dag: no resources")?
-            .sort_by_cached_key(ToString::to_string);
+        let resources = resources.ok_or("/api/dag: no resources")?;
+        for resource in resources.iter_mut() {
+            let url = resource["url"].as_str().unwrap_or_default();
+            let of_a_book = ["/api/speech/", "/api/contents/"];
+            if resource["kind"] == "list" && of_a_book.iter().any(|list| url.starts_with(list)) {
+                resource["hash"] = serde_json::Value::Null;
+            }
+        }
+        resources.sort_by_cached_key(ToString::to_string);
         Ok(dag)
     };
     let before = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;

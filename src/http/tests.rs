@@ -9,7 +9,7 @@ use crate::server::state::ApmSink;
 use crate::store::content::{BlobStore, ContentStore};
 use crate::store::fs::FsStore;
 use crate::store::model::{
-    AssetRecord, AudioBake, AudioTaskRollup, BookRecord, DagArtwork, DagChapter, EditionRecord,
+    AssetRecord, AudioBake, AudioRollup, BookRecord, DagArtwork, DagChapter, EditionRecord,
     ManifestChapter, RenditionRecord,
 };
 use crate::store::range::{RangeSpec, RangedBlob};
@@ -31,6 +31,7 @@ pub(super) fn state_over(
         catalog: RwLock::new(catalog),
         catalog_load: Default::default(),
         dag_cache: Default::default(),
+        list_pack_cache: Default::default(),
         sizes_cache: Default::default(),
         contents_durations: Default::default(),
         tts_cmd: None,
@@ -88,7 +89,7 @@ async fn blob_keeps_length_and_ranges_when_client_accepts_gzip() {
     assert_eq!(full.headers()[header::ACCEPT_RANGES], "bytes");
     assert_eq!(
         full.headers()[header::CACHE_CONTROL],
-        "public, max-age=31536000, immutable"
+        "private, max-age=31536000, immutable"
     );
     assert_eq!(body_bytes(full).await, payload);
 
@@ -300,9 +301,6 @@ impl ContentStore for FailingStore {
     async fn upsert_asset(&self, _: &str, _: &str, _: i64) -> Result<(), String> {
         down()
     }
-    async fn load_narration(&self, _: &[String]) -> Result<HashMap<String, String>, String> {
-        down()
-    }
     async fn get_site_tree(&self, _: &str) -> Result<Option<String>, String> {
         down()
     }
@@ -324,7 +322,7 @@ impl ContentStore for FailingStore {
     async fn settings_set(&self, _: &str, _: &str, _: Option<i64>) -> Result<bool, String> {
         down()
     }
-    async fn audio_task_rollup(&self) -> Result<Vec<AudioTaskRollup>, String> {
+    async fn audio_rollup(&self) -> Result<Vec<AudioRollup>, String> {
         down()
     }
     async fn manifest_root(&self) -> Result<Option<String>, String> {
@@ -559,7 +557,7 @@ async fn artwork_routes_serve_stored_bytes_and_404_when_absent() {
         assert_eq!(response.headers()[header::CONTENT_TYPE], mime, "{uri}");
         assert_eq!(
             response.headers()[header::CACHE_CONTROL],
-            "public, max-age=3600",
+            "private, max-age=3600",
             "{uri}"
         );
         assert_eq!(body_bytes(response).await, body, "{uri}");

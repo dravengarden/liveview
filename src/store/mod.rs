@@ -8,13 +8,15 @@ pub mod content;
 pub mod db;
 pub mod files;
 pub mod fs;
+pub mod jobs;
+pub mod migrate;
 pub mod model;
-pub mod preparation;
+pub mod packs;
 pub mod publish;
 pub mod range;
+pub mod scripts;
 pub mod speech;
 pub mod sqlite;
-pub mod tasks;
 pub mod transfer;
 
 #[cfg(test)]

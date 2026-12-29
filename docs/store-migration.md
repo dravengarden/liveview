@@ -45,18 +45,26 @@ it is, so going back is possible until you delete it.
 5. Import, with the same `LIVEVIEW_TTS_VOICE` as the server has:
 
    ```bash
-   liveview import-store /srv/export --store /srv/liveview --dag /srv/export/dag.json
+   liveview import-store /srv/export --store /srv/liveview --dag /srv/export/dag.json \
+     --audio first-book,second-book
    ```
 
+   `--audio` names the books for which the server goes on making audio. It is off
+   for all others, and without the option for every book. A book that is off keeps
+   and plays all the audio it has, and a reader can switch each book later.
+
    It copies everything, and then compares every row, every text and every
-   object with the export, and its own `/api/dag` with the saved one. It prints
+   object with the export, and its own `/api/dag` with the saved one. Only the
+   addresses of the lists of voices and contents may differ, because they tell of
+   the audio switch. It prints
    the differences and exits with an error if there is any. The store has no
    `liveview.db` until all of it is right. Run the command again after the cause
    is removed; a store that is complete is never overwritten.
 
 6. Start this version with `LIVEVIEW_STORE_DIR=/srv/liveview`, for the server,
-   the sync and the other commands. `/api/root` answers the same root as before,
-   so no device downloads anything again.
+   the sync and the other commands. `/api/root` answers the same root as before
+   with an epoch that is one higher. Devices fetch the manifest and those lists
+   again, and nothing else.
 7. Run `liveview sync`. It reports `0 put` for an unchanged corpus.
 
 If step 5 names an object that is missing, the earlier store has lost it
@@ -77,8 +85,10 @@ psql "$DATABASE_URL" -X -f restore-reader.sql < reader.json
 
 `restore-reader.sql` is next to `export.sql`. For progress and settings the newer
 value wins, and the organization is replaced only by a later revision. It can run
-more than once. Narration settings that were changed on the server in the
-meantime, and audio made in the meantime, do not go back.
+more than once. What does not go back: narration settings and audio switches that
+were changed on the server in the meantime, and audio made in the meantime. The
+earlier version makes that audio again, and makes audio for every book as it did
+before.
 
 ## Back up
 
@@ -87,6 +97,7 @@ While no sync runs:
 ```bash
 sqlite3 /srv/liveview/liveview.db "VACUUM INTO '/srv/backup/liveview.db'"
 rclone copy /srv/liveview/objects /srv/backup/objects --exclude '.unfinished/**'
+rclone copy /srv/liveview/scripts /srv/backup/scripts --exclude '.unfinished/**'
 ```
 
 The database comes first: an object is written before the row that names it, and

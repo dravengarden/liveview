@@ -1675,10 +1675,9 @@ class Server(Fixture):
         backend = self.backend()
         os.makedirs(backend.store)
         with contextlib.closing(sqlite3.connect(backend.database)) as database:
-            for name in ("schema.sql", "transition.sql"):
-                path = os.path.join(build.CHECKOUT, "src", "store", "sql", name)
-                with open(path, encoding="utf-8") as source:
-                    database.executescript(source.read())
+            path = os.path.join(build.CHECKOUT, "src", "store", "sql", "schema.sql")
+            with open(path, encoding="utf-8") as source:
+                database.executescript(source.read())
             database.execute("insert into books (slug, label, default_rendition) values ('b', 'B', 'text')")
             database.execute("insert into settings (key, value, updated_at) values ('k', '1', 5)")
             database.execute("insert into progress (path, scroll, updated_at) values ('b', 1, 5)")
@@ -1691,11 +1690,13 @@ class Server(Fixture):
             self.assertEqual(backend.query(f"select count(*) from {table}"), [(0,)])
         with contextlib.closing(sqlite3.connect(backend.database)) as database:
             database.execute("pragma foreign_keys = off")
-            for number, status in enumerate(("done", "done", "queued")):
+            database.execute("insert into books (slug, label, default_rendition, audio_on) values ('off', 'B', 'text', 0)")
+            chapters = (("b", "s", "a"), ("b", "s", "a"), ("b", "s", None), ("b", None, None), ("off", "s", None))
+            for number, (book, script, audio) in enumerate(chapters):
                 database.execute(
-                    "insert into audio_tasks (book_slug, rendition, lang, rel_path, content_hash,"
-                    " leaf_kind, voice, status, enqueued_at) values ('b', 'audio', 'en', ?, '', '', '', ?, 1)",
-                    (str(number), status),
+                    "insert into chapters (book_slug, rendition, lang, rel_path, file_type, content_hash,"
+                    " speech_hash, audio_hash) values (?, 'text', 'en', ?, 'markdown', '', ?, ?)",
+                    (book, str(number), script, audio),
                 )
             database.commit()
         self.assertEqual(backend.narrated(), (2, 3))
@@ -1728,7 +1729,7 @@ class Build(Fixture):
 
     def test_a_changed_statement_of_the_store_builds_the_server_again(self):
         sources = list(build.walk(build.CHECKOUT, build.SERVER_PATHS))
-        for name in ("schema.sql", "transition.sql", "queries.sql"):
+        for name in ("schema.sql", "to-version-2.sql", "queries.sql"):
             self.assertIn(os.path.join("src", "store", "sql", name), sources)
 
     def test_a_build_stops_when_the_time_is_over(self):

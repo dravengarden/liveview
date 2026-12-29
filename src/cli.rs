@@ -284,6 +284,12 @@ pub struct ImportStoreArgs {
     #[arg(long, value_name = "FILE")]
     pub dag: Option<PathBuf>,
 
+    /// The books whose audio the server makes from the start: slugs, separated
+    /// by commas or given with the option again. It is off for all others, which
+    /// keep and play the audio they have. A reader can switch each book later.
+    #[arg(long, value_name = "BOOK", value_delimiter = ',')]
+    pub audio: Vec<String>,
+
     #[command(flatten)]
     pub store: StoreArgs,
 }
@@ -313,12 +319,10 @@ pub struct SyncArgs {
     #[arg(long, env = "LIVEVIEW_TTS_VOICE")]
     pub tts_voice: Option<String>,
 
-    /// Pre-generate the TEXT read-aloud audio task for every
-    /// markdown chapter during sync, so the reader's first play is instant
-    /// instead of waiting on an on-demand synth. Incremental + resumable like the
-    /// audiobook pre-gen. Off by default — enabling it triggers a large one-time
-    /// TTS backfill of the whole corpus (the server's on-demand path covers
-    /// anything not yet reached, so the reader keeps working meanwhile).
+    /// Name the narration voice of text chapters in the deploy root, so another
+    /// voice moves it. Keep it as it was for an existing library: a change gives
+    /// the same library another root. What audio is made is decided by the
+    /// switch of each book, not here.
     #[arg(
         long,
         env = "LIVEVIEW_PREGEN_TEXT_AUDIO",
@@ -335,20 +339,14 @@ pub struct SyncArgs {
     /// Also check that every object exists, and write the lost ones again.
     /// Content that is right is skipped, so it is cheap and safe to run anytime.
     /// (A normal sync already re-applies chapter rows that differ from the
-    /// corpus.) Also reconciles STALE audio: for each already-baked audio leaf it checks the baked marks count
-    /// against the current text's segment count and, on a mismatch (a chapter
-    /// edited after its bake, so the read-along highlight tracks the wrong
-    /// paragraph), drops the stale mp3/marks and re-enqueues the chapter for the
-    /// worker to re-synthesize.
+    /// corpus.) Audio whose marks count other segments than the text has, which
+    /// puts the read-along highlight on the wrong paragraph, is made again; the
+    /// old recording plays until then.
     #[arg(long, default_value_t = false)]
     pub repair: bool,
 
-    /// Re-render content (markdown → HTML) WITHOUT touching audio: skip the
-    /// text/audio TTS enqueue and preserve each chapter's existing mp3 + marks.
-    /// Use after a change that didn't alter the spoken prose — e.g. a mermaid
-    /// label tweak — where a full re-synth of every touched chapter would be
-    /// hours of wasted edge-tts for identical audio. The diagrams/HTML update;
-    /// read-aloud keeps playing its existing audio.
+    /// Do not queue audio in this run. A server queues what is missing in the
+    /// books whose audio is on when it starts and once a day.
     #[arg(long, default_value_t = false)]
     pub no_audio: bool,
 }

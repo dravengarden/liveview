@@ -23,27 +23,27 @@ WHERE book_slug = ?1 AND rendition = ?2 ORDER BY ord;
 
 -- name: chapter  (?1 book, ?2 rendition, ?3 lang, ?4 path)
 SELECT book_slug, rendition, lang, rel_path, file_type, body_hash, asset_hash, audio_hash,
-    marks_hash, content_hash, render_version, audio_voice
+    marks_hash, content_hash, render_version, audio_voice, speech_hash
 FROM chapters WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4;
 
 -- name: tree_hash  (?1 rendition)
 SELECT CASE ?1 WHEN 'text' THEN tree_text_hash WHEN 'audio' THEN tree_audio_hash END
 FROM server_state WHERE id = 1;
 
--- name: narration_texts  (?1 [key])
-SELECT key, text FROM narration WHERE key IN (SELECT value FROM json_each(?1));
-
 -- name: state
 SELECT root_hash, content_epoch, deployed_at, policy_revision, publish_token
 FROM server_state WHERE id = 1;
 
+-- A finished job is gone, so a chapter with audio and no job is done.
 -- name: manifest_chapters  (?1 book)
 SELECT c.rendition, c.lang, c.rel_path, c.content_hash, c.file_type, c.audio_hash, c.marks_hash,
-    aa.size AS audio_size, aa.mime AS audio_mime, c.asset_hash, ab.size AS asset_size, t.status
+    aa.size AS audio_size, aa.mime AS audio_mime, c.asset_hash, ab.size AS asset_size,
+    coalesce(j.status, CASE WHEN c.audio_hash IS NOT NULL THEN 'done' END) AS status
 FROM chapters c
 LEFT JOIN assets aa ON aa.content_hash = c.audio_hash
 LEFT JOIN assets ab ON ab.content_hash = c.asset_hash
-LEFT JOIN audio_tasks t USING (book_slug, rendition, lang, rel_path)
+LEFT JOIN speech_jobs j ON j.book_slug = c.book_slug AND j.rendition = c.rendition
+    AND j.lang = c.lang AND j.rel_path = c.rel_path AND j.profile = ''
 WHERE c.book_slug = ?1 ORDER BY c.rendition, c.lang, c.rel_path;
 
 -- name: dag_chapters
@@ -126,9 +126,6 @@ WHERE condemned_at IS NULL AND touched_at < ?2
   AND content_hash NOT IN (
       SELECT audio_hash FROM speech_jobs WHERE audio_hash IS NOT NULL
       UNION ALL SELECT marks_hash FROM speech_jobs WHERE marks_hash IS NOT NULL)
-  AND content_hash NOT IN (
-      SELECT audio_hash FROM speech_audio WHERE audio_hash IS NOT NULL
-      UNION ALL SELECT marks_hash FROM speech_audio WHERE marks_hash IS NOT NULL)
   AND content_hash NOT IN (SELECT r.value FROM chapters c, json_each(c.resources) r)
   AND content_hash NOT IN (
       SELECT tree_text_hash FROM server_state WHERE tree_text_hash IS NOT NULL
@@ -140,6 +137,9 @@ SELECT content_hash FROM assets WHERE condemned_at IS NOT NULL;
 -- name: gc_finish  (?1 [hash])
 DELETE FROM assets
 WHERE condemned_at IS NOT NULL AND content_hash IN (SELECT value FROM json_each(?1));
+
+-- name: script_hashes
+SELECT DISTINCT speech_hash FROM chapters WHERE speech_hash IS NOT NULL;
 
 -- ── Publishing ───────────────────────────────────────────────────────────────
 
@@ -165,7 +165,7 @@ SELECT book_slug, rendition, lang FROM editions;
 -- What a publish must know of each chapter to decide whether it is current.
 -- name: chapter_states
 SELECT c.book_slug, c.rendition, c.lang, c.rel_path, c.content_hash, c.render_version,
-    c.body_hash, c.asset_hash, c.audio_hash, c.marks_hash, c.audio_voice,
+    c.body_hash, c.asset_hash, c.audio_hash, c.marks_hash, c.speech_hash,
     (c.body_hash IS NULL AND c.asset_hash IS NULL)
         OR (c.body_hash IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM assets a WHERE a.content_hash = c.body_hash))
@@ -217,14 +217,15 @@ WHERE (book_slug, rendition, lang, rel_path) IN (
       SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3 FROM json_each(?1))
   AND (SELECT batch_ok FROM server_state WHERE id = 1) = 1;
 
--- `created_at` is set once. `updated_at` moves when the book's subtree does.
+-- `created_at` and the audio switch are set once. `updated_at` moves when the book's subtree does.
 -- name: publish_books  (?1 [book], ?2 now)
 INSERT INTO books (slug, label, description, tags, collection, author, cover_hash, backdrop_hash,
-                   card_backdrop_hash, default_rendition, subtree_hash, created_at, updated_at)
+                   card_backdrop_hash, default_rendition, subtree_hash, pack_hash, audio_on,
+                   created_at, updated_at)
 SELECT value ->> 'slug', value ->> 'label', value ->> 'description', value -> 'tags',
        value ->> 'collection', value ->> 'author', value ->> 'cover_hash',
        value ->> 'backdrop_hash', value ->> 'card_backdrop_hash', value ->> 'default_rendition',
-       value ->> 'subtree_hash', ?2, ?2
+       value ->> 'subtree_hash', value ->> 'pack_hash', value ->> 'audio_on', ?2, ?2
 FROM json_each(?1) WHERE (SELECT batch_ok FROM server_state WHERE id = 1) = 1
 ON CONFLICT (slug) DO UPDATE SET
     label = excluded.label, description = excluded.description, tags = excluded.tags,
@@ -232,6 +233,7 @@ ON CONFLICT (slug) DO UPDATE SET
     cover_hash = excluded.cover_hash, backdrop_hash = excluded.backdrop_hash,
     card_backdrop_hash = excluded.card_backdrop_hash,
     default_rendition = excluded.default_rendition,
+    pack_hash = coalesce(excluded.pack_hash, books.pack_hash),
     created_at = CASE WHEN books.created_at = 0 THEN excluded.created_at
                       ELSE books.created_at END,
     updated_at = CASE WHEN books.updated_at = 0 OR books.subtree_hash <> excluded.subtree_hash
@@ -253,45 +255,53 @@ FROM json_each(?1) WHERE (SELECT batch_ok FROM server_state WHERE id = 1) = 1
 ON CONFLICT (book_slug, rendition, lang) DO UPDATE SET
     label = excluded.label, ord = excluded.ord;
 
--- Audio follows the text it was made from: a new text drops it, a new rendering
--- of the same text keeps it. Otherwise marks would name sentences that moved.
--- name: publish_chapters  (?1 [{b,r,l,p,t,c,v,y,n,a}])
+-- Audio follows what it says. It stays when the text is the same, or when a new
+-- text says the same in the same units. Otherwise its marks would name sentences
+-- that moved.
+-- name: publish_chapters  (?1 [{b,r,l,p,t,c,v,y,n,a,s}])
 INSERT INTO chapters (book_slug, rendition, lang, rel_path, file_type, content_hash,
-                      render_version, body_hash, html_bytes, asset_hash)
+                      render_version, body_hash, html_bytes, asset_hash, speech_hash)
 SELECT value ->> 'b', value ->> 'r', value ->> 'l', value ->> 'p', value ->> 't',
-       value ->> 'c', value ->> 'v', value ->> 'y', value ->> 'n', value ->> 'a'
+       value ->> 'c', value ->> 'v', value ->> 'y', value ->> 'n', value ->> 'a',
+       value ->> 's'
 FROM json_each(?1) WHERE (SELECT batch_ok FROM server_state WHERE id = 1) = 1
 ON CONFLICT (book_slug, rendition, lang, rel_path) DO UPDATE SET
     file_type = excluded.file_type, render_version = excluded.render_version,
     body_hash = excluded.body_hash, html_bytes = excluded.html_bytes,
     asset_hash = excluded.asset_hash,
-    audio_hash = CASE WHEN chapters.content_hash = excluded.content_hash
-                      THEN chapters.audio_hash END,
-    marks_hash = CASE WHEN chapters.content_hash = excluded.content_hash
-                      THEN chapters.marks_hash END,
-    audio_voice = CASE WHEN chapters.content_hash = excluded.content_hash
-                       THEN chapters.audio_voice END,
-    audio_speech_hash = CASE WHEN chapters.content_hash = excluded.content_hash
-                             THEN chapters.audio_speech_hash END,
+    audio_hash = CASE
+        WHEN chapters.content_hash = excluded.content_hash
+            OR chapters.audio_speech_hash = excluded.speech_hash
+        THEN chapters.audio_hash END,
+    marks_hash = CASE
+        WHEN chapters.content_hash = excluded.content_hash
+            OR chapters.audio_speech_hash = excluded.speech_hash
+        THEN chapters.marks_hash END,
+    audio_voice = CASE
+        WHEN chapters.content_hash = excluded.content_hash
+            OR chapters.audio_speech_hash = excluded.speech_hash
+        THEN chapters.audio_voice END,
+    audio_speech_hash = CASE
+        WHEN chapters.content_hash = excluded.content_hash
+            OR chapters.audio_speech_hash = excluded.speech_hash
+        THEN chapters.audio_speech_hash END,
     body_version = excluded.body_version, resources = excluded.resources,
     content_hash = excluded.content_hash, speech_hash = excluded.speech_hash;
 
--- name: publish_drop_stale_variants  (?1 [book])
-DELETE FROM speech_audio
+-- Another script for the same text, after an edit of its narration.
+-- name: publish_scripts  (?1 [[book, rendition, lang, path, speech hash]])
+UPDATE chapters SET speech_hash = j.value ->> 4 FROM json_each(?1) j
+WHERE book_slug = j.value ->> 0 AND rendition = j.value ->> 1 AND lang = j.value ->> 2
+  AND rel_path = j.value ->> 3 AND (SELECT batch_ok FROM server_state WHERE id = 1) = 1;
+
+-- A job belongs to the script it says. Another script ends it.
+-- name: publish_drop_stale_jobs  (?1 [book])
+DELETE FROM speech_jobs
 WHERE book_slug IN (SELECT value FROM json_each(?1))
   AND (SELECT batch_ok FROM server_state WHERE id = 1) = 1
-  AND content_hash IS NOT (SELECT c.content_hash FROM chapters c
-      WHERE c.book_slug = speech_audio.book_slug AND c.rendition = speech_audio.rendition
-        AND c.lang = speech_audio.lang AND c.rel_path = speech_audio.rel_path);
-
--- name: publish_narration  (?1 [[key, kind, lang, text]])
-INSERT INTO narration (key, kind, lang, text)
-SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3
-FROM json_each(?1) WHERE (SELECT batch_ok FROM server_state WHERE id = 1) = 1
-ON CONFLICT (key) DO UPDATE SET
-    kind = excluded.kind, lang = excluded.lang, text = excluded.text
-WHERE narration.text <> excluded.text OR narration.kind <> excluded.kind
-   OR narration.lang <> excluded.lang;
+  AND speech_hash IS NOT (SELECT c.speech_hash FROM chapters c
+      WHERE c.book_slug = speech_jobs.book_slug AND c.rendition = speech_jobs.rendition
+        AND c.lang = speech_jobs.lang AND c.rel_path = speech_jobs.rel_path);
 
 -- name: publish_policies  (?1 [[book, rendition, config]])
 INSERT INTO speech_policy (book_slug, rendition, config)
@@ -308,47 +318,27 @@ WHERE book_slug <> '' AND (SELECT batch_ok FROM server_state WHERE id = 1) = 1
            WHERE r.book_slug = speech_policy.book_slug AND r.kind = speech_policy.rendition)));
 
 -- name: publish_drop_variants  (?1 [[book, rendition, lang, path, profile]])
-DELETE FROM speech_audio
+DELETE FROM speech_jobs
 WHERE (SELECT batch_ok FROM server_state WHERE id = 1) = 1
   AND (book_slug, rendition, lang, rel_path, profile) IN (
       SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4 FROM json_each(?1));
 
--- Forget audio whose object is lost, or whose marks no longer fit the text.
+-- Forget audio whose object is lost.
 -- name: publish_clear_audio  (?1 [[book, rendition, lang, path, audio hash]])
-UPDATE chapters SET audio_hash = NULL, marks_hash = NULL, audio_voice = NULL
+UPDATE chapters SET audio_hash = NULL, marks_hash = NULL, audio_voice = NULL,
+    audio_speech_hash = NULL
 WHERE (SELECT batch_ok FROM server_state WHERE id = 1) = 1
   AND (book_slug, rendition, lang, rel_path, audio_hash) IN (
       SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4 FROM json_each(?1));
 
--- name: publish_audio_voices  (?1 [[book, rendition, lang, path, voice]])
-UPDATE chapters SET audio_voice = j.value ->> 4 FROM json_each(?1) j
-WHERE book_slug = j.value ->> 0 AND rendition = j.value ->> 1 AND lang = j.value ->> 2
-  AND rel_path = j.value ->> 3 AND audio_voice IS NULL AND audio_hash IS NOT NULL
-  AND (SELECT batch_ok FROM server_state WHERE id = 1) = 1;
-
--- An identical task keeps its state; a new source or transform runs again.
--- name: publish_audio_tasks  (?1 [[book, rendition, lang, path, content hash, leaf kind, voice]], ?2 now)
-INSERT INTO audio_tasks (book_slug, rendition, lang, rel_path, content_hash, leaf_kind, voice,
-                         enqueued_at)
-SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4, value ->> 5, value ->> 6, ?2
-FROM json_each(?1) WHERE (SELECT batch_ok FROM server_state WHERE id = 1) = 1
-ON CONFLICT (book_slug, rendition, lang, rel_path) DO UPDATE SET
-    status = CASE WHEN audio_tasks.content_hash <> excluded.content_hash
-                    OR audio_tasks.leaf_kind <> excluded.leaf_kind
-                  THEN 'queued' ELSE audio_tasks.status END,
-    attempts = CASE WHEN audio_tasks.content_hash <> excluded.content_hash
-                      OR audio_tasks.leaf_kind <> excluded.leaf_kind
-                    THEN 0 ELSE audio_tasks.attempts END,
-    error = CASE WHEN audio_tasks.content_hash <> excluded.content_hash
-                   OR audio_tasks.leaf_kind <> excluded.leaf_kind
-                 THEN NULL ELSE audio_tasks.error END,
-    content_hash = excluded.content_hash, leaf_kind = excluded.leaf_kind, voice = excluded.voice;
-
--- name: publish_requeue_audio  (?1 [[book, rendition, lang, path]])
-UPDATE audio_tasks SET status = 'queued', attempts = 0, error = NULL
+-- Audio that does not fit its text any more is made again, where audio is made
+-- at all. Until then the old one plays.
+-- name: publish_remake_audio  (?1 [[book, rendition, lang, path, audio hash]])
+UPDATE chapters SET audio_speech_hash = NULL
 WHERE (SELECT batch_ok FROM server_state WHERE id = 1) = 1
-  AND (book_slug, rendition, lang, rel_path) IN (
-      SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3 FROM json_each(?1));
+  AND (book_slug, rendition, lang, rel_path, audio_hash) IN (
+      SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4 FROM json_each(?1))
+  AND (SELECT audio_on FROM books WHERE slug = chapters.book_slug) = 1;
 
 -- Every publish moves the epoch, so a root and epoch never name two states. The
 -- lease stays: the publisher still collects garbage under it.
@@ -380,7 +370,7 @@ SELECT ?1, ?2, ?3 FROM server_state WHERE id = 1 AND policy_revision = ?4
 ON CONFLICT (book_slug, rendition) DO UPDATE SET config = excluded.config;
 
 -- name: policy_prune  (?1 [[book, rendition, lang, path, profile]], ?2 policy revision)
-DELETE FROM speech_audio
+DELETE FROM speech_jobs
 WHERE (SELECT policy_revision FROM server_state WHERE id = 1) = ?2
   AND (book_slug, rendition, lang, rel_path, profile) IN (
       SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4 FROM json_each(?1));
@@ -395,281 +385,242 @@ SELECT speech_paused FROM server_state WHERE id = 1;
 -- name: speech_pause  (?1 paused)
 UPDATE server_state SET speech_paused = ?1 WHERE id = 1;
 
--- ── Default narration ────────────────────────────────────────────────────────
+-- name: speech_variants  (?1 book or null, ?2 rendition or null)
+SELECT book_slug, rendition, lang, rel_path, profile, recipe FROM speech_jobs
+WHERE profile <> '' AND (?1 IS NULL OR book_slug = ?1) AND (?2 IS NULL OR rendition = ?2);
 
--- name: audio_tasks
-SELECT book_slug, rendition, lang, rel_path, content_hash, leaf_kind, voice, status, priority,
-    attempts, automatic
-FROM audio_tasks;
+-- ── The audio of a book ──────────────────────────────────────────────────────
 
--- name: audio_task_rollup
-SELECT book_slug,
-    count(*) FILTER (WHERE status = 'done') AS done,
+-- name: audio_on  (?1 book)
+SELECT audio_on FROM books WHERE slug = ?1;
+
+-- name: audio_switch  (?1 book, ?2 on)
+UPDATE books SET audio_on = ?2 WHERE slug = ?1 AND audio_on <> ?2;
+
+-- Switching off ends the work and keeps what it made.
+-- name: audio_drop_unfinished  (?1 book)
+DELETE FROM speech_jobs WHERE book_slug = ?1 AND status <> 'ready'
+  AND (SELECT audio_on FROM books WHERE slug = ?1) = 0;
+
+-- name: epoch_move
+UPDATE server_state SET content_epoch = content_epoch + 1 WHERE id = 1;
+
+-- The chapters that have no audio, or audio of another script, and no job. The
+-- chapters of a book that is off are not read at all.
+-- name: audio_missing  (?1 book or null)
+SELECT c.book_slug, c.rendition, c.lang, c.rel_path, c.speech_hash
+FROM books b CROSS JOIN chapters c ON c.book_slug = b.slug
+WHERE b.audio_on = 1 AND (?1 IS NULL OR b.slug = ?1)
+  AND c.file_type = 'markdown' AND c.speech_hash IS NOT NULL
+  AND (c.audio_hash IS NULL OR c.audio_speech_hash IS NOT c.speech_hash)
+  AND NOT EXISTS (SELECT 1 FROM speech_jobs j
+      WHERE j.book_slug = c.book_slug AND j.rendition = c.rendition AND j.lang = c.lang
+        AND j.rel_path = c.rel_path AND j.profile = '')
+ORDER BY c.book_slug, c.rendition, c.lang, c.rel_path;
+
+-- The chapters that have audio, or a job for it, in books that are on.
+-- name: audio_made  (?1 book or null, ?2 rendition or null)
+SELECT c.book_slug, c.rendition, c.lang, c.rel_path, c.speech_hash
+FROM books b CROSS JOIN chapters c ON c.book_slug = b.slug
+WHERE b.audio_on = 1 AND (?1 IS NULL OR b.slug = ?1) AND (?2 IS NULL OR c.rendition = ?2)
+  AND c.file_type = 'markdown' AND c.speech_hash IS NOT NULL
+  AND (c.audio_hash IS NOT NULL OR EXISTS (SELECT 1 FROM speech_jobs j
+      WHERE j.book_slug = c.book_slug AND j.rendition = c.rendition AND j.lang = c.lang
+        AND j.rel_path = c.rel_path AND j.profile = ''))
+ORDER BY c.book_slug, c.rendition, c.lang, c.rel_path;
+
+-- The voice that a rendition names, or else the audiobook of the same book.
+-- name: rendition_voices
+SELECT r.book_slug, r.kind, coalesce(r.voice, a.voice) AS voice FROM renditions r
+LEFT JOIN renditions a ON a.book_slug = r.book_slug AND a.kind = 'audio';
+
+-- name: audio_rollup
+SELECT c.book_slug,
+    count(*) FILTER (WHERE j.status IS NULL) AS done,
     count(*) AS total,
-    count(*) FILTER (WHERE status = 'failed') AS failed,
-    count(*) FILTER (WHERE status IN ('queued', 'running')) AS pending
-FROM audio_tasks GROUP BY book_slug ORDER BY book_slug;
+    count(*) FILTER (WHERE j.status = 'failed') AS failed,
+    count(*) FILTER (WHERE j.status IN ('queued', 'running')) AS pending
+FROM chapters c
+LEFT JOIN speech_jobs j ON j.book_slug = c.book_slug AND j.rendition = c.rendition
+    AND j.lang = c.lang AND j.rel_path = c.rel_path AND j.profile = ''
+WHERE c.audio_hash IS NOT NULL OR j.status IS NOT NULL
+GROUP BY c.book_slug ORDER BY c.book_slug;
 
--- name: audio_task_claim  (?1 now, ?2 interactive only)
-UPDATE audio_tasks SET status = 'running', started_at = ?1, attempts = attempts + 1
-WHERE (book_slug, rendition, lang, rel_path) = (
-    SELECT book_slug, rendition, lang, rel_path FROM audio_tasks
-    WHERE status = 'queued' AND (?2 = 0 OR priority >= 100)
-      AND (priority >= 100 OR (SELECT speech_paused FROM server_state WHERE id = 1) = 0)
-    ORDER BY priority DESC, enqueued_at, book_slug, rendition, lang, rel_path LIMIT 1)
-RETURNING book_slug, rendition, lang, rel_path, content_hash, leaf_kind, voice, status, priority,
-    attempts, automatic;
-
--- name: audio_task_drop  (?1..?4 key, ?5 attempts)
-DELETE FROM audio_tasks
-WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4
-  AND status = 'running' AND attempts = ?5;
-
--- name: audio_task_finish  (?1..?4 key, ?5 content hash, ?6 leaf kind, ?7 now)
-UPDATE audio_tasks SET status = 'done', finished_at = ?7, error = NULL
-WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4
-  AND status = 'running' AND content_hash = ?5 AND leaf_kind = ?6;
-
--- name: audio_task_fail  (?1..?4 key, ?5 content hash, ?6 leaf kind, ?7 now, ?8 error, ?9 max attempts)
-UPDATE audio_tasks SET status = CASE WHEN attempts >= ?9 THEN 'failed' ELSE 'queued' END,
-    error = ?8, finished_at = ?7
-WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4
-  AND status = 'running' AND content_hash = ?5 AND leaf_kind = ?6;
-
--- name: audio_task_requeue_running
-UPDATE audio_tasks SET status = 'queued', started_at = NULL WHERE status = 'running';
-
--- name: audio_task_revive  (?1 max attempts, ?2 silent error, ?3 finished before, ?4 enqueued after)
-UPDATE audio_tasks SET status = 'queued', attempts = ?1 - 1, started_at = NULL
-WHERE status = 'failed' AND error IS NOT ?2 AND finished_at <= ?3 AND enqueued_at >= ?4;
-
--- name: audio_task_retry  (?1 book or null)
-UPDATE audio_tasks SET status = 'queued', attempts = 0, error = NULL
-WHERE status = 'failed' AND (?1 IS NULL OR book_slug = ?1);
-
--- The epoch moves with the audio, because the manifest lists it.
--- name: audio_bake_epoch  (?1..?4 key, ?5 content hash, ?6 voice, ?7 policy revision)
-UPDATE server_state SET content_epoch = content_epoch + 1
-WHERE id = 1 AND batch_ok = 1 AND policy_revision = ?7
-  AND EXISTS (SELECT 1 FROM chapters
-      WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4
-        AND content_hash = ?5
-        AND (audio_hash IS NULL OR marks_hash IS NULL OR audio_voice IS NOT ?6));
-
--- name: audio_bake  (?1..?4 key, ?5 content hash, ?6 voice, ?7 policy revision, ?8 audio, ?9 marks)
-UPDATE chapters SET audio_hash = ?8, marks_hash = ?9, audio_voice = ?6
-WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND content_hash = ?5
-  AND (audio_hash IS NULL OR marks_hash IS NULL OR audio_voice IS NOT ?6)
-  AND (SELECT batch_ok AND policy_revision = ?7 FROM server_state WHERE id = 1);
-
--- ── Voice variants ───────────────────────────────────────────────────────────
+-- name: preparation_counts
+SELECT count(*) AS total,
+    count(*) FILTER (WHERE j.status IS NULL AND c.audio_hash IS NOT NULL) AS ready,
+    count(*) FILTER (WHERE j.status = 'running') AS running,
+    count(*) FILTER (WHERE j.status = 'failed') AS failed
+FROM books b CROSS JOIN chapters c ON c.book_slug = b.slug
+LEFT JOIN speech_jobs j ON j.book_slug = c.book_slug AND j.rendition = c.rendition
+    AND j.lang = c.lang AND j.rel_path = c.rel_path AND j.profile = ''
+WHERE b.audio_on = 1 AND c.file_type = 'markdown' AND c.speech_hash IS NOT NULL;
 
 -- name: speech_sources  (?1 book)
 SELECT c.rendition, c.lang, c.rel_path, c.audio_voice, c.audio_hash, c.marks_hash,
-    a.size AS audio_size, t.voice AS task_voice, t.status AS task_status
+    a.size AS audio_size, j.status AS job_status
 FROM chapters c
 LEFT JOIN assets a ON a.content_hash = c.audio_hash
-LEFT JOIN audio_tasks t ON t.book_slug = c.book_slug AND t.rendition = c.rendition
-    AND t.lang = c.lang AND t.rel_path = c.rel_path AND t.content_hash = c.content_hash
+LEFT JOIN speech_jobs j ON j.book_slug = c.book_slug AND j.rendition = c.rendition
+    AND j.lang = c.lang AND j.rel_path = c.rel_path AND j.profile = ''
 WHERE c.book_slug = ?1 AND c.file_type = 'markdown'
 ORDER BY c.rendition, c.lang, c.rel_path;
 
 -- name: speech_assets  (?1 book or null)
-SELECT s.book_slug, s.rendition, s.lang, s.rel_path, s.profile, s.recipe, s.content_hash,
-    s.status, s.priority, s.attempts, s.audio_hash, s.marks_hash,
-    a.size AS audio_size, m.size AS marks_size
-FROM speech_audio s
-JOIN chapters c USING (book_slug, rendition, lang, rel_path)
-LEFT JOIN assets a ON a.content_hash = s.audio_hash
-LEFT JOIN assets m ON m.content_hash = s.marks_hash
-WHERE c.content_hash = s.content_hash AND (?1 IS NULL OR s.book_slug = ?1)
-ORDER BY s.book_slug, s.rendition, s.lang, s.rel_path, s.profile;
+SELECT j.book_slug, j.rendition, j.lang, j.rel_path, j.profile, j.status, j.audio_hash,
+    j.marks_hash, a.size AS audio_size, m.size AS marks_size
+FROM speech_jobs j
+LEFT JOIN assets a ON a.content_hash = j.audio_hash
+LEFT JOIN assets m ON m.content_hash = j.marks_hash
+WHERE j.profile <> '' AND (?1 IS NULL OR j.book_slug = ?1)
+ORDER BY j.book_slug, j.rendition, j.lang, j.rel_path, j.profile;
 
--- name: speech_variants  (?1 book or null, ?2 rendition or null)
-SELECT book_slug, rendition, lang, rel_path, profile, recipe FROM speech_audio
-WHERE (?1 IS NULL OR book_slug = ?1) AND (?2 IS NULL OR rendition = ?2);
+-- ── Speech jobs ──────────────────────────────────────────────────────────────
 
--- What a request for a voice must know of the chapter and its default task.
--- name: speech_request  (?1..?4 key, ?5 content hash, ?6 encoded recipe)
-SELECT
-    EXISTS (SELECT 1 FROM chapters
-        WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4
-          AND content_hash = ?5 AND audio_voice = ?6
-          AND audio_hash IS NOT NULL AND marks_hash IS NOT NULL) AS baked,
-    (SELECT status FROM audio_tasks
-        WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4
-          AND content_hash = ?5 AND voice = ?6) AS task_status;
-
--- name: audio_task_promote  (?1..?4 key, ?5 content hash, ?6 voice, ?7 priority, ?8 policy revision)
-UPDATE audio_tasks SET priority = max(priority, ?7)
-WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4
-  AND content_hash = ?5 AND voice = ?6 AND status IN ('queued', 'running')
-  AND (SELECT policy_revision FROM server_state WHERE id = 1) = ?8;
-
--- name: speech_enqueue  (?1..?4 key, ?5 profile, ?6 recipe, ?7 content hash, ?8 priority, ?9 policy revision)
-INSERT INTO speech_audio (book_slug, rendition, lang, rel_path, profile, recipe, content_hash,
-                          priority)
-SELECT book_slug, rendition, lang, rel_path, ?5, ?6, content_hash, ?8 FROM chapters
-WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND content_hash = ?7
-  AND (SELECT policy_revision FROM server_state WHERE id = 1) = ?9
+-- One queue. The profile '' is the default voice of the chapter: its result goes
+-- to the chapter, and the job is deleted. Any other profile names a recipe, and
+-- its result stays in the row. Nothing is queued for a book that is off.
+-- name: job_enqueue  (?1 [[book, rendition, lang, path, profile, recipe, speech hash, priority, automatic]], ?2 now, ?3 policy revision)
+INSERT INTO speech_jobs (book_slug, rendition, lang, rel_path, profile, recipe,
+                         speech_hash, priority, automatic, enqueued_at)
+SELECT c.book_slug, c.rendition, c.lang, c.rel_path, j.value ->> 4, j.value ->> 5,
+       c.speech_hash, j.value ->> 7, j.value ->> 8, ?2
+FROM json_each(?1) j
+JOIN chapters c ON c.book_slug = j.value ->> 0 AND c.rendition = j.value ->> 1
+    AND c.lang = j.value ->> 2 AND c.rel_path = j.value ->> 3 AND c.speech_hash = j.value ->> 6
+WHERE (SELECT policy_revision FROM server_state WHERE id = 1) = ?3
+  AND (SELECT audio_on FROM books WHERE slug = c.book_slug) = 1
 ON CONFLICT (book_slug, rendition, lang, rel_path, profile) DO UPDATE SET
-    content_hash = excluded.content_hash, status = 'queued', attempts = speech_audio.attempts + 1,
-    lease_until = NULL, error = NULL, audio_hash = NULL, marks_hash = NULL,
-    priority = excluded.priority
-WHERE speech_audio.content_hash <> excluded.content_hash
-   OR (speech_audio.status = 'failed' AND ?8 >= 100);
+    status = CASE WHEN speech_jobs.speech_hash = excluded.speech_hash
+                   AND speech_jobs.recipe = excluded.recipe
+                   AND speech_jobs.status = 'running' THEN 'running' ELSE 'queued' END,
+    lease_token = CASE WHEN speech_jobs.speech_hash = excluded.speech_hash
+                        AND speech_jobs.recipe = excluded.recipe THEN speech_jobs.lease_token END,
+    lease_until = CASE WHEN speech_jobs.speech_hash = excluded.speech_hash
+                        AND speech_jobs.recipe = excluded.recipe THEN speech_jobs.lease_until END,
+    recipe = excluded.recipe, speech_hash = excluded.speech_hash,
+    priority = max(speech_jobs.priority, excluded.priority),
+    automatic = min(speech_jobs.automatic, excluded.automatic), attempts = 0, error = NULL,
+    enqueued_at = excluded.enqueued_at, finished_at = NULL, audio_hash = NULL, marks_hash = NULL
+WHERE speech_jobs.speech_hash <> excluded.speech_hash OR speech_jobs.recipe <> excluded.recipe
+   OR (speech_jobs.status = 'failed' AND excluded.priority >= 100)
+   OR (speech_jobs.status IN ('queued', 'running') AND excluded.priority > speech_jobs.priority);
 
--- The chapter that was asked for comes first, then the rest of its book.
--- name: speech_promote  (?1..?4 key, ?5 profile, ?6 policy revision)
-UPDATE speech_audio SET priority = max(priority,
-    CASE WHEN rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND profile = ?5 THEN 100 ELSE 50 END)
-WHERE book_slug = ?1 AND status = 'queued'
-  AND (SELECT policy_revision FROM server_state WHERE id = 1) = ?6;
+-- What a request for the default voice must know of the chapter.
+-- name: audio_is_made  (?1..?4 key, ?5 speech hash, ?6 voice)
+SELECT 1 FROM chapters
+WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4
+  AND audio_speech_hash = ?5 AND audio_voice = ?6
+  AND audio_hash IS NOT NULL AND marks_hash IS NOT NULL;
 
--- name: speech_claim  (?1 now, ?2 interactive only)
-UPDATE speech_audio SET status = 'running', attempts = attempts + 1, lease_until = ?1 + 120000
+-- The other waiting chapters of a book in which one was asked for.
+-- name: job_promote_book  (?1 book, ?2 priority)
+UPDATE speech_jobs SET priority = ?2
+WHERE book_slug = ?1 AND status = 'queued' AND priority < ?2;
+
+-- name: job_claim  (?1 new token, ?2 now, ?3 interactive only)
+UPDATE speech_jobs SET status = 'running', attempts = attempts + 1,
+    lease_token = ?1, lease_until = ?2 + 120000
 WHERE (book_slug, rendition, lang, rel_path, profile) = (
-    SELECT s.book_slug, s.rendition, s.lang, s.rel_path, s.profile
-    FROM speech_audio s JOIN chapters c USING (book_slug, rendition, lang, rel_path)
-    WHERE s.content_hash = c.content_hash AND (?2 = 0 OR s.priority >= 100)
-      AND (s.priority >= 100 OR (SELECT speech_paused FROM server_state WHERE id = 1) = 0)
-      AND (s.status = 'queued' OR (s.status = 'running' AND s.lease_until < ?1))
-    ORDER BY s.priority DESC, s.attempts, s.book_slug, s.rel_path, s.rendition, s.lang, s.profile
-    LIMIT 1)
-RETURNING book_slug, rendition, lang, rel_path, profile, recipe, content_hash, status, priority,
-    attempts, audio_hash, marks_hash, NULL AS audio_size, NULL AS marks_size;
+    SELECT j.book_slug, j.rendition, j.lang, j.rel_path, j.profile
+    FROM speech_jobs j JOIN chapters c USING (book_slug, rendition, lang, rel_path)
+    WHERE j.status IN ('queued', 'running') AND (j.status = 'queued' OR j.lease_until < ?2)
+      AND j.speech_hash = c.speech_hash AND (?3 = 0 OR j.priority >= 100)
+      AND (j.priority >= 100 OR (SELECT speech_paused FROM server_state WHERE id = 1) = 0)
+    ORDER BY j.priority DESC, j.attempts, j.enqueued_at, j.book_slug, j.rendition, j.lang,
+        j.rel_path, j.profile LIMIT 1)
+RETURNING book_slug, rendition, lang, rel_path, profile, recipe, speech_hash, automatic, attempts,
+    lease_token;
 
--- name: speech_drop  (?1..?5 key, ?6 attempts)
-DELETE FROM speech_audio
+-- name: job_renew  (?1..?5 key, ?6 token, ?7 now)
+UPDATE speech_jobs SET lease_until = ?7 + 120000
 WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND profile = ?5
-  AND status = 'running' AND attempts = ?6;
+  AND lease_token = ?6 AND status = 'running';
 
--- name: speech_renew  (?1..?5 key, ?6 content hash, ?7 attempts, ?8 now)
-UPDATE speech_audio SET lease_until = ?8 + 120000
-WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND profile = ?5
-  AND content_hash = ?6 AND attempts = ?7 AND status = 'running';
+-- The result of a job, in one batch behind `objects_fence`. The statements prove
+-- the same: this claim still holds the job, the chapter has the same script, and
+-- the settings are the ones that were read. The job itself changes last.
+-- name: job_finish_chapter  (?1..?5 key, ?6 token, ?7 policy revision, ?8 audio, ?9 marks, ?10 voice)
+UPDATE chapters SET audio_hash = ?8, marks_hash = ?9, audio_voice = ?10,
+    audio_speech_hash = speech_hash
+WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4
+  AND (SELECT batch_ok AND policy_revision = ?7 FROM server_state WHERE id = 1)
+  AND speech_hash = (SELECT j.speech_hash FROM speech_jobs j
+      WHERE j.book_slug = ?1 AND j.rendition = ?2 AND j.lang = ?3 AND j.rel_path = ?4
+        AND j.profile = ?5 AND j.lease_token = ?6 AND j.status = 'running');
 
--- The result of a job, in one batch. `attempts` is the token of a claim: a
--- later claim has a higher one, so a worker whose lease ended changes nothing.
--- name: speech_finish_chapter  (?1..?5 key, ?6 content hash, ?7 attempts, ?8 policy revision, ?9 audio, ?10 marks, ?11 voice)
-UPDATE chapters SET audio_hash = ?9, marks_hash = ?10, audio_voice = ?11
-WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND content_hash = ?6
-  AND (SELECT batch_ok AND policy_revision = ?8 FROM server_state WHERE id = 1)
-  AND EXISTS (SELECT 1 FROM speech_audio s
-      WHERE s.book_slug = ?1 AND s.rendition = ?2 AND s.lang = ?3 AND s.rel_path = ?4
-        AND s.profile = ?5 AND s.content_hash = ?6 AND s.attempts = ?7 AND s.status = 'running');
-
--- name: speech_finish_task  (?1..?5 key, ?6 content hash, ?7 attempts, ?8 policy revision, ?9 voice)
-UPDATE audio_tasks SET voice = ?9, status = 'done', error = NULL
-WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND content_hash = ?6
-  AND (SELECT batch_ok AND policy_revision = ?8 FROM server_state WHERE id = 1)
-  AND EXISTS (SELECT 1 FROM speech_audio s
-      JOIN chapters c USING (book_slug, rendition, lang, rel_path)
-      WHERE s.book_slug = ?1 AND s.rendition = ?2 AND s.lang = ?3 AND s.rel_path = ?4
-        AND s.profile = ?5 AND s.content_hash = ?6 AND s.attempts = ?7 AND s.status = 'running'
-        AND c.content_hash = s.content_hash);
-
--- name: speech_finish_epoch  (?1..?5 key, ?6 content hash, ?7 attempts, ?8 policy revision)
+-- The epoch moves with the audio, because the manifest lists it.
+-- name: job_finish_epoch  (?1..?5 key, ?6 token, ?7 policy revision)
 UPDATE server_state SET content_epoch = content_epoch + 1
-WHERE id = 1 AND batch_ok = 1 AND policy_revision = ?8
-  AND EXISTS (SELECT 1 FROM speech_audio s
+WHERE id = 1 AND batch_ok = 1 AND policy_revision = ?7
+  AND EXISTS (SELECT 1 FROM speech_jobs j
       JOIN chapters c USING (book_slug, rendition, lang, rel_path)
-      WHERE s.book_slug = ?1 AND s.rendition = ?2 AND s.lang = ?3 AND s.rel_path = ?4
-        AND s.profile = ?5 AND s.content_hash = ?6 AND s.attempts = ?7 AND s.status = 'running'
-        AND c.content_hash = s.content_hash);
+      WHERE j.book_slug = ?1 AND j.rendition = ?2 AND j.lang = ?3 AND j.rel_path = ?4
+        AND j.profile = ?5 AND j.lease_token = ?6 AND j.status = 'running'
+        AND j.speech_hash = c.speech_hash);
 
--- name: speech_finish  (?1..?5 key, ?6 content hash, ?7 attempts, ?8 policy revision, ?9 audio, ?10 marks, ?11 error)
-UPDATE speech_audio SET audio_hash = ?9, marks_hash = ?10, error = ?11, lease_until = NULL,
-    status = CASE WHEN ?11 IS NULL THEN 'ready' ELSE 'failed' END
+-- name: job_finish_default  (?1..?5 key, ?6 token, ?7 policy revision)
+DELETE FROM speech_jobs
 WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND profile = ?5
-  AND content_hash = ?6 AND attempts = ?7 AND status = 'running'
-  AND (SELECT batch_ok AND policy_revision = ?8 FROM server_state WHERE id = 1)
-  AND content_hash = (SELECT c.content_hash FROM chapters c
+  AND lease_token = ?6 AND status = 'running'
+  AND (SELECT batch_ok AND policy_revision = ?7 FROM server_state WHERE id = 1)
+  AND speech_hash = (SELECT c.speech_hash FROM chapters c
       WHERE c.book_slug = ?1 AND c.rendition = ?2 AND c.lang = ?3 AND c.rel_path = ?4);
 
--- ── Automatic preparation ────────────────────────────────────────────────────
+-- name: job_finish_variant  (?1..?5 key, ?6 token, ?7 policy revision, ?8 audio, ?9 marks, ?10 now)
+UPDATE speech_jobs SET status = 'ready', audio_hash = ?8, marks_hash = ?9, error = NULL,
+    lease_token = NULL, lease_until = NULL, finished_at = ?10
+WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND profile = ?5
+  AND lease_token = ?6 AND status = 'running'
+  AND (SELECT batch_ok AND policy_revision = ?7 FROM server_state WHERE id = 1)
+  AND speech_hash = (SELECT c.speech_hash FROM chapters c
+      WHERE c.book_slug = ?1 AND c.rendition = ?2 AND c.lang = ?3 AND c.rel_path = ?4);
 
--- One page of chapters with the preparation state stored for them. Queue state
--- is only returned where it can still change the decision.
--- name: preparation_page  (?1..?4 key to start after)
-SELECT c.*,
-    p.content_hash = c.content_hash AS prepared_current,
-    p.profile AS prepared_profile,
-    p.ready AS prepared_ready,
-    t.voice AS task_voice,
-    t.status AS task_status,
-    coalesce(p.ready = 0 AND EXISTS (
-        SELECT 1 FROM speech_audio s
-        WHERE s.book_slug = c.book_slug AND s.rendition = c.rendition AND s.lang = c.lang
-          AND s.rel_path = c.rel_path AND s.profile = p.profile
-          AND s.content_hash = c.content_hash), 0) AS has_variant,
-    (p.book_slug IS NULL AND EXISTS (
-        SELECT 1 FROM speech_audio s
-        WHERE s.book_slug = c.book_slug AND s.rendition = c.rendition AND s.lang = c.lang
-          AND s.rel_path = c.rel_path AND s.priority < 100 AND s.status = 'queued'))
-        AS has_automatic_variant
-FROM (
-    SELECT book_slug, rendition, lang, rel_path, file_type, body_hash, asset_hash, audio_hash,
-        marks_hash, content_hash, render_version, audio_voice
-    FROM chapters
-    WHERE file_type = 'markdown' AND (book_slug, rendition, lang, rel_path) > (?1, ?2, ?3, ?4)
-    ORDER BY book_slug, rendition, lang, rel_path LIMIT 32) c
-LEFT JOIN speech_preparation p ON p.book_slug = c.book_slug AND p.rendition = c.rendition
-    AND p.lang = c.lang AND p.rel_path = c.rel_path
-LEFT JOIN audio_tasks t ON t.book_slug = c.book_slug AND t.rendition = c.rendition
-    AND t.lang = c.lang AND t.rel_path = c.rel_path AND t.content_hash = c.content_hash
-    AND p.ready = 0
-ORDER BY c.book_slug, c.rendition, c.lang, c.rel_path;
+-- Work made for settings that changed meanwhile was no failed attempt.
+-- name: job_release  (?1..?5 key, ?6 token)
+UPDATE speech_jobs SET status = 'queued', attempts = attempts - 1,
+    lease_token = NULL, lease_until = NULL
+WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND profile = ?5
+  AND lease_token = ?6 AND status = 'running';
 
--- name: preparation_drop_variants  (?1..?4 key, ?5 policy revision)
-DELETE FROM speech_audio
-WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4
-  AND priority < 100 AND status = 'queued'
-  AND (SELECT policy_revision FROM server_state WHERE id = 1) = ?5;
+-- name: job_fail  (?1..?5 key, ?6 token, ?7 error, ?8 max attempts, ?9 now)
+UPDATE speech_jobs SET status = CASE WHEN attempts >= ?8 THEN 'failed' ELSE 'queued' END,
+    error = ?7, finished_at = ?9, lease_token = NULL, lease_until = NULL
+WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND profile = ?5
+  AND lease_token = ?6 AND status = 'running';
 
--- name: preparation_drop  (?1..?4 key, ?5 policy revision)
-DELETE FROM speech_preparation
-WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4
-  AND (SELECT policy_revision FROM server_state WHERE id = 1) = ?5;
+-- name: job_revive  (?1 max attempts, ?2 finished before, ?3 enqueued after)
+UPDATE speech_jobs SET status = 'queued', attempts = ?1 - 1, automatic = 1
+WHERE status = 'failed' AND profile = '' AND finished_at <= ?2 AND enqueued_at >= ?3;
 
--- name: preparation_put  (?1..?4 key, ?5 content hash, ?6 profile, ?7 ready, ?8 policy revision)
-INSERT INTO speech_preparation (book_slug, rendition, lang, rel_path, content_hash, profile, ready)
-SELECT book_slug, rendition, lang, rel_path, content_hash, ?6, ?7 FROM chapters
-WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND content_hash = ?5
-  AND (SELECT policy_revision FROM server_state WHERE id = 1) = ?8
-ON CONFLICT (book_slug, rendition, lang, rel_path) DO UPDATE SET
-    content_hash = excluded.content_hash, profile = excluded.profile, ready = excluded.ready
-WHERE (speech_preparation.content_hash, speech_preparation.profile, speech_preparation.ready)
-   IS NOT (excluded.content_hash, excluded.profile, excluded.ready);
+-- name: job_retry  (?1 book or null)
+UPDATE speech_jobs SET status = 'queued', attempts = 0, error = NULL
+WHERE status = 'failed' AND (?1 IS NULL OR book_slug = ?1);
 
--- A failed or running task stays; only a new source or voice, or a finished
--- task whose audio is gone, starts new work.
--- name: preparation_enqueue  (?1..?4 key, ?5 content hash, ?6 leaf kind, ?7 voice, ?8 now, ?9 policy revision)
-INSERT INTO audio_tasks (book_slug, rendition, lang, rel_path, content_hash, leaf_kind, voice,
-                         enqueued_at, automatic)
-SELECT book_slug, rendition, lang, rel_path, content_hash, ?6, ?7, ?8, 1 FROM chapters
-WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND content_hash = ?5
-  AND (audio_hash IS NULL OR marks_hash IS NULL OR audio_voice IS NOT ?7)
-  AND (SELECT policy_revision FROM server_state WHERE id = 1) = ?9
-ON CONFLICT (book_slug, rendition, lang, rel_path) DO UPDATE SET
-    content_hash = excluded.content_hash, leaf_kind = excluded.leaf_kind, voice = excluded.voice,
-    status = 'queued', attempts = 0, error = NULL, automatic = 1, priority = 0
-WHERE audio_tasks.content_hash <> excluded.content_hash OR audio_tasks.voice <> excluded.voice
-   OR audio_tasks.status = 'done';
+-- Audio that a request made itself, for a chapter without any.
+-- name: audio_bake_epoch  (?1..?4 key, ?5 speech hash, ?6 voice, ?7 policy revision)
+UPDATE server_state SET content_epoch = content_epoch + 1
+WHERE id = 1 AND batch_ok = 1 AND policy_revision = ?7
+  AND EXISTS (SELECT 1 FROM chapters
+      WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4
+        AND speech_hash = ?5 AND (audio_hash IS NULL OR marks_hash IS NULL
+            OR audio_voice IS NOT ?6 OR audio_speech_hash IS NOT ?5));
 
--- name: preparation_counts
-SELECT count(*) AS total,
-    count(*) FILTER (WHERE p.ready = 1 OR s.status = 'ready') AS ready,
-    count(*) FILTER (WHERE p.ready = 0 AND coalesce(s.status, t.status) = 'running') AS running,
-    count(*) FILTER (WHERE p.ready = 0 AND coalesce(s.status, t.status) = 'failed') AS failed
-FROM speech_preparation p
-JOIN chapters c USING (book_slug, rendition, lang, rel_path)
-LEFT JOIN speech_audio s ON s.book_slug = p.book_slug AND s.rendition = p.rendition
-    AND s.lang = p.lang AND s.rel_path = p.rel_path AND s.profile = p.profile
-    AND s.content_hash = p.content_hash
-LEFT JOIN audio_tasks t ON t.book_slug = p.book_slug AND t.rendition = p.rendition
-    AND t.lang = p.lang AND t.rel_path = p.rel_path AND t.content_hash = p.content_hash
-WHERE p.content_hash = c.content_hash;
+-- name: audio_bake  (?1..?4 key, ?5 speech hash, ?6 voice, ?7 policy revision, ?8 audio, ?9 marks)
+UPDATE chapters SET audio_hash = ?8, marks_hash = ?9, audio_voice = ?6, audio_speech_hash = ?5
+WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND speech_hash = ?5
+  AND (audio_hash IS NULL OR marks_hash IS NULL
+       OR audio_voice IS NOT ?6 OR audio_speech_hash IS NOT ?5)
+  AND (SELECT batch_ok AND policy_revision = ?7 FROM server_state WHERE id = 1);
+
+-- The waiting job has nothing left to do.
+-- name: audio_bake_job  (?1..?4 key, ?5 speech hash, ?6 voice, ?7 policy revision)
+DELETE FROM speech_jobs
+WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND profile = ''
+  AND (SELECT batch_ok AND policy_revision = ?7 FROM server_state WHERE id = 1)
+  AND EXISTS (SELECT 1 FROM chapters
+      WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4
+        AND audio_speech_hash = ?5 AND audio_voice = ?6);
 
 -- ── Reader state ─────────────────────────────────────────────────────────────
 
@@ -751,8 +702,41 @@ SELECT content_hash, mime, size FROM assets ORDER BY content_hash;
 -- name: import_unregistered  (D1 takes at most five terms in one compound SELECT)
 SELECT DISTINCT item.value AS hash FROM (
     SELECT json_array(body_hash, asset_hash, audio_hash, marks_hash) AS hashes FROM chapters
-    UNION ALL SELECT json_array(cover_hash, backdrop_hash, card_backdrop_hash) FROM books
-    UNION ALL SELECT json_array(audio_hash, marks_hash) FROM speech_audio) AS named,
+    UNION ALL SELECT json_array(cover_hash, backdrop_hash, card_backdrop_hash, pack_hash)
+        FROM books
+    UNION ALL SELECT json_array(audio_hash, marks_hash) FROM speech_jobs) AS named,
     json_each(named.hashes) AS item
 WHERE item.value IS NOT NULL AND item.value NOT IN (SELECT content_hash FROM assets)
 ORDER BY hash;
+
+-- name: book_pack  (?1 book)
+SELECT pack_hash FROM books WHERE slug = ?1;
+
+-- name: book_packs
+SELECT slug, pack_hash FROM books WHERE pack_hash IS NOT NULL;
+
+-- name: default_langs
+SELECT book_slug, kind, default_lang FROM renditions;
+
+-- name: import_packs  (?1 [[book, pack hash]])
+UPDATE books SET pack_hash = j.value ->> 1 FROM json_each(?1) j WHERE slug = j.value ->> 0;
+
+-- name: import_scripts  (?1 [[book, rendition, lang, path, speech hash]])
+UPDATE chapters SET speech_hash = j.value ->> 4,
+    audio_speech_hash = CASE WHEN audio_hash IS NOT NULL THEN j.value ->> 4 END
+FROM json_each(?1) j
+WHERE book_slug = j.value ->> 0 AND rendition = j.value ->> 1 AND lang = j.value ->> 2
+  AND rel_path = j.value ->> 3;
+
+-- name: import_voices  (?1 [[book, rendition, lang, path, profile, recipe, speech hash, audio, marks]])
+INSERT INTO speech_jobs (book_slug, rendition, lang, rel_path, profile, recipe, speech_hash,
+                         status, priority, attempts, enqueued_at, audio_hash, marks_hash)
+SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4, value ->> 5, value ->> 6,
+    'ready', 0, 1, 0, value ->> 7, value ->> 8
+FROM json_each(?1);
+
+-- name: import_audio  (?1 [book])
+UPDATE books SET audio_on = slug IN (SELECT value FROM json_each(?1));
+
+-- name: import_speech
+SELECT book_slug, rendition, lang, rel_path, speech_hash, audio_speech_hash FROM chapters;

@@ -113,9 +113,8 @@ pub fn unit_speech(unit: &Unit, lang: &str, store: &NarrationStore) -> String {
     }
 }
 
-/// The narration keys a chapter's non-prose units resolve against — so the synth
-/// can pre-load the whole chapter's narration in one store query, not one per
-/// unit. (May contain duplicates; the store query dedups.)
+/// The narration keys that a chapter's non-prose units resolve against.
+#[cfg(test)]
 pub fn narration_keys(units: &[Unit], lang: &str) -> Vec<String> {
     units
         .iter()

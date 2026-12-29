@@ -18,7 +18,7 @@ The TypeScript IndexedDB replica MUST own reader content in both native and brow
 The manifest protocol is version 1. The client MUST reject a newer protocol before applying it; the manifest carries a root and resource rows with path, hash, kind, bytes and URL. Incompatible protocol changes require a version bump. The server manifest root incorporates the media epoch after audio baking changes it, so a new audio identity can refresh independently of a corpus deploy.
 
 - Verified-by: `test:web/src/replica/replica.test.ts::protocol_version newer than 1 is rejected`
-- Verified-by: `test:src/store/tasks.rs::audio_is_recorded_only_for_the_text_and_voice_it_was_made_from`
+- Verified-by: `test:src/store/jobs.rs::audio_is_recorded_only_for_the_script_and_voice_it_was_made_from`
 
 ### req-rp0003: Conditional manifest refresh
 

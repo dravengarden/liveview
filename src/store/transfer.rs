@@ -6,7 +6,7 @@
 //! object with the export. Only a store without any difference gets its name, so
 //! a server never opens an unfinished one.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
@@ -16,9 +16,13 @@ use sha2::{Digest, Sha256};
 
 use super::bodies::{self, Body};
 use super::content::{BlobStore, ContentStore};
-use super::db::{Statement, Value, generated, statement};
+use super::db::{Statement, Value, generated, lists, statement};
 use super::files::{create_private_dir, try_lock};
+use super::migrate::script_of;
+use super::scripts;
 use super::sqlite::{DATABASE, SqliteStore};
+use crate::content::narration::NarrationStore;
+use crate::speech::SpeechConfig;
 
 /// The name of the database until the import is verified.
 const IMPORTING: &str = "liveview.db.import";
@@ -41,7 +45,7 @@ const fn table(name: &'static str, key: usize, columns: &'static str) -> Table {
 }
 
 /// In an order that satisfies the foreign keys.
-const TABLES: [Table; 14] = [
+const TABLES: [Table; 10] = [
     table(
         "books",
         1,
@@ -62,28 +66,21 @@ const TABLES: [Table; 14] = [
     ),
     table("assets", 1, "content_hash mime size touched_at"),
     table("speech_policy", 2, "book_slug rendition config"),
-    table(
-        "audio_tasks",
-        4,
-        "book_slug rendition lang rel_path content_hash leaf_kind voice status priority \
-         attempts error enqueued_at started_at finished_at automatic",
-    ),
-    table(
-        "speech_audio",
-        5,
-        "book_slug rendition lang rel_path profile recipe content_hash status priority \
-         attempts lease_until error audio_hash marks_hash",
-    ),
-    table(
-        "speech_preparation",
-        4,
-        "book_slug rendition lang rel_path content_hash profile ready",
-    ),
-    table("narration", 1, "key kind lang text"),
     table("progress", 1, "path scroll updated_at"),
     table("settings", 1, "key value updated_at"),
     table("library_state", 1, "id revision snapshot"),
     table("library_history", 1, "revision snapshot created_at"),
+];
+
+/// Exported tables that have no table here: what they say is in the scripts, in
+/// `speech_jobs` and in the switch of each book. `audio_tasks` and
+/// `speech_preparation` are not needed at all, because the server finds missing
+/// audio by itself.
+const FOLDED: [&str; 4] = [
+    "audio_tasks",
+    "speech_audio",
+    "speech_preparation",
+    "narration",
 ];
 
 type Object = serde_json::Map<String, Json>;
@@ -153,6 +150,9 @@ pub struct Import<'a> {
     pub export: &'a Path,
     /// The objects of the earlier store, one file for each key.
     pub objects: Option<&'a Path>,
+    /// The books whose audio is on from the start. It is off for all others,
+    /// which keep and play the audio they have.
+    pub audio: &'a [String],
 }
 
 /// An import that is complete and verified, but has no name yet.
@@ -226,7 +226,12 @@ pub async fn import(job: &Import<'_>) -> Result<Imported, String> {
         .map_or_else(|| job.export.join("objects"), Path::to_owned);
     let (derivatives, ignored) = copy_objects(&store, job.export, &source).await?;
     write_rows(&store, job.export, &export).await?;
+    let narrated = write_speech(&store, job).await?;
+    let packs = store.pack_all().await?;
     verify(&store, job.export, &export).await?;
+    verify_speech(&store, job, &narrated).await?;
+    let books = store.list_books().await?;
+    let on = job.audio.iter().collect::<HashSet<_>>().len();
     let rows: u64 = export.rows.values().sum();
     let objects = &export.rows["assets"];
     Ok(Imported {
@@ -235,7 +240,11 @@ pub async fn import(job: &Import<'_>) -> Result<Imported, String> {
         _lock: lock,
         summary: format!(
             "imported and verified {rows} rows, {objects} objects and {derivatives} derivatives; \
-             left out {ignored} files that the export does not name"
+             left out {ignored} files that the export does not name; wrote {} scripts and took over \
+             {} other voices; wrote {packs} book packs; audio is on for {on} books and off for {}",
+            narrated.scripts,
+            narrated.voices.len(),
+            books.len() - on
         ),
     })
 }
@@ -247,6 +256,8 @@ impl Imported {
 
     /// Give the store its name. Nothing is overwritten.
     pub async fn finish(self) -> Result<String, String> {
+        // The devices learn of the switches, which the lists of voices name.
+        self.store.db.batch(vec![statement("epoch_move")]).await?;
         self.store.db.close().await?;
         let importing = self.dir.join(IMPORTING);
         let named = self.dir.join(DATABASE);
@@ -380,6 +391,9 @@ async fn write_rows(store: &SqliteStore, export: &Path, all: &Export) -> Result<
     for table in &TABLES {
         let mut batch = Vec::new();
         let count = read_rows(export, table.name, async |mut row| {
+            if table.name == "speech_policy" {
+                row = policy_row(row)?;
+            }
             if table.name == "chapters" {
                 check_texts(&row)?;
                 let hash = match body_of(&row) {
@@ -397,13 +411,11 @@ async fn write_rows(store: &SqliteStore, export: &Path, all: &Export) -> Result<
         .await
         .map_err(explain)?;
         store.db.batch(batch).await.map_err(explain)?;
-        let expected = all.rows.get(table.name).copied();
-        if expected != Some(count) {
-            return Err(format!(
-                "{}: the file has {count} rows, and the export counted {expected:?}",
-                table.name
-            ));
-        }
+        check_count(all, table.name, count)?;
+    }
+    for table in FOLDED {
+        let count = read_rows(export, table, async |_| Ok(())).await?;
+        check_count(all, table, count)?;
     }
     let mut trees = Vec::new();
     for column in ["tree_text", "tree_audio"] {
@@ -435,6 +447,205 @@ async fn write_rows(store: &SqliteStore, export: &Path, all: &Export) -> Result<
     Ok(())
 }
 
+fn check_count(all: &Export, table: &str, count: u64) -> Result<(), String> {
+    let expected = all.rows.get(table).copied();
+    if expected == Some(count) {
+        return Ok(());
+    }
+    Err(format!(
+        "{table}: the file has {count} rows, and the export counted {expected:?}"
+    ))
+}
+
+/// The exported setting without `generation`, which the audio switch replaces.
+fn policy_row(mut row: Object) -> Result<Object, String> {
+    let config = text(&row, "config").unwrap_or_default();
+    if config.contains("\"generation\"") {
+        let config: SpeechConfig =
+            serde_json::from_str(config).map_err(|error| format!("speech_policy: {error}"))?;
+        let plain = serde_json::to_string(&config.without_generation())
+            .map_err(|error| error.to_string())?;
+        row.insert("config".into(), json!(plain));
+    }
+    Ok(row)
+}
+
+/// What [`write_speech`] made of the export.
+struct Narrated {
+    scripts: usize,
+    /// The other voices that were taken over: key, profile, audio, marks.
+    voices: BTreeSet<Vec<Option<String>>>,
+}
+
+async fn narration_of(export: &Path) -> Result<NarrationStore, String> {
+    let mut texts = Vec::new();
+    read_rows(export, "narration", async |row| {
+        let (Some(key), Some(spoken)) = (text(&row, "key"), text(&row, "text")) else {
+            return Err("narration: a row without a key or a text".into());
+        };
+        texts.push((key.to_owned(), spoken.to_owned()));
+        Ok(())
+    })
+    .await?;
+    Ok(NarrationStore::from_pairs(texts))
+}
+
+fn key_of(row: &Object) -> [&str; 4] {
+    ["book_slug", "rendition", "lang", "rel_path"].map(|part| text(row, part).unwrap_or_default())
+}
+
+/// The script of an exported chapter.
+fn exported_script(row: &Object, narration: &NarrationStore) -> Option<bodies::Packed> {
+    if text(row, "file_type") != Some("markdown") {
+        return None;
+    }
+    let [_, rendition, lang, _] = key_of(row);
+    script_of(rendition, lang, text(row, "markdown")?, narration)
+}
+
+/// Write the script of each chapter, take over the finished voices, and set the
+/// switch of each book. Audio counts as made from the script of now: the export
+/// does not say what it was made from.
+async fn write_speech(store: &SqliteStore, job: &Import<'_>) -> Result<Narrated, String> {
+    let narration = narration_of(job.export).await?;
+    let mut scripts = HashSet::new();
+    let mut current = HashMap::new();
+    let mut batch = Vec::new();
+    read_rows(job.export, "chapters", async |row| {
+        let Some(script) = exported_script(&row, &narration) else {
+            return Ok(());
+        };
+        let hash = scripts::write(store.scripts(), script).await?;
+        let key = key_of(&row).map(str::to_owned);
+        batch.push(json!([key[0], key[1], key[2], key[3], hash]));
+        let content = text(&row, "content_hash").unwrap_or_default().to_owned();
+        current.insert(key, (content, hash.clone()));
+        scripts.insert(hash);
+        Ok(())
+    })
+    .await?;
+    let scripted = lists(batch).into_iter();
+    let scripted = scripted.map(|list| statement("import_scripts").bind(list));
+    store.db.batch(scripted.collect()).await?;
+
+    let mut rows = Vec::new();
+    let mut voices = BTreeSet::new();
+    read_rows(job.export, "speech_audio", async |row| {
+        let key = key_of(&row).map(str::to_owned);
+        // Work that was not finished is asked for again, and a voice of an older
+        // text was not offered any more.
+        let Some((content, script)) = current.get(&key) else {
+            return Ok(());
+        };
+        if text(&row, "status") != Some("ready")
+            || text(&row, "content_hash") != Some(content.as_str())
+        {
+            return Ok(());
+        }
+        let part = |column| text(&row, column);
+        rows.push(json!([
+            key[0],
+            key[1],
+            key[2],
+            key[3],
+            part("profile"),
+            part("recipe"),
+            script,
+            part("audio_hash"),
+            part("marks_hash")
+        ]));
+        let named = ["profile", "audio_hash", "marks_hash"].map(part);
+        let named = key.iter().map(|part| Some(part.as_str())).chain(named);
+        voices.insert(named.map(|part| part.map(str::to_owned)).collect());
+        Ok(())
+    })
+    .await?;
+    let mut batch: Vec<_> = lists(rows)
+        .into_iter()
+        .map(|list| statement("import_voices").bind(list))
+        .collect();
+    let known: HashSet<String> = store.book_keys().await?.into_iter().collect();
+    let unknown: Vec<&str> = job
+        .audio
+        .iter()
+        .filter(|slug| !known.contains(*slug))
+        .map(String::as_str)
+        .collect();
+    if !unknown.is_empty() {
+        return Err(format!("--audio: no book {}", unknown.join(", ")));
+    }
+    batch.push(statement("import_audio").bind(json!(job.audio).to_string()));
+    store.db.batch(batch).await?;
+    Ok(Narrated {
+        scripts: scripts.len(),
+        voices,
+    })
+}
+
+/// Compare the scripts, voices and switches with the export.
+async fn verify_speech(
+    store: &SqliteStore,
+    job: &Import<'_>,
+    narrated: &Narrated,
+) -> Result<(), String> {
+    let mut problems = Problems::default();
+    let narration = narration_of(job.export).await?;
+    let mut stored: HashMap<Vec<String>, (Option<String>, Option<String>)> = HashMap::new();
+    type Row = (
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+    );
+    let rows: Vec<Row> = store.db.rows(statement("import_speech")).await?;
+    for (book, rendition, lang, path, script, made) in rows {
+        stored.insert(vec![book, rendition, lang, path], (script, made));
+    }
+    read_rows(job.export, "chapters", async |row| {
+        let key: Vec<String> = key_of(&row).map(str::to_owned).to_vec();
+        let script = exported_script(&row, &narration);
+        let hash = script.as_ref().map(|script| script.hash.clone());
+        let made = hash.clone().filter(|_| text(&row, "audio_hash").is_some());
+        let name = key.join("/");
+        if stored.remove(&key) != Some((hash, made)) {
+            problems.0.push(format!("chapter {name}: another script"));
+        }
+        if let Some(script) = script
+            && store.scripts().get(&script.hash).await? != script.bytes
+        {
+            problems
+                .0
+                .push(format!("script {}: other content", script.hash));
+        }
+        Ok(())
+    })
+    .await?;
+    let voices: BTreeSet<Vec<Option<String>>> = store
+        .speech_assets(None)
+        .await?
+        .into_iter()
+        .map(|voice| {
+            let key = [voice.book_slug, voice.rendition, voice.lang, voice.rel_path];
+            let mut row: Vec<_> = key.into_iter().map(Some).collect();
+            row.extend([Some(voice.profile), voice.audio_hash, voice.marks_hash]);
+            row
+        })
+        .collect();
+    if voices != narrated.voices {
+        problems.0.push("the other voices: other values".into());
+    }
+    for slug in store.book_keys().await? {
+        if store.is_audio_on(&slug).await? != job.audio.contains(&slug) {
+            problems
+                .0
+                .push(format!("book {slug}: another audio switch"));
+        }
+    }
+    problems.stop()
+}
+
 fn explain(error: String) -> String {
     if error.contains("FOREIGN KEY") {
         return format!(
@@ -457,9 +668,9 @@ async fn verify(store: &SqliteStore, export: &Path, all: &Export) -> Result<(), 
             .map(|values| (table.name_of(&values), values))
             .collect();
         if table.name == "assets" {
-            // Bodies and trees are objects only in the new store.
+            // Bodies, trees and packs are objects only in the new store.
             stored.retain(|_, values| {
-                let own = [bodies::BODY_MIME, bodies::TREE_MIME];
+                let own = [bodies::BODY_MIME, bodies::TREE_MIME, bodies::PACK_MIME];
                 !matches!(&values[1], Value::Text(mime) if own.contains(&mime.as_str()))
             });
         }
@@ -473,6 +684,9 @@ async fn verify(store: &SqliteStore, export: &Path, all: &Export) -> Result<(), 
                     }
                 };
                 row = chapter_row(row, hash);
+            }
+            if table.name == "speech_policy" {
+                row = policy_row(row)?;
             }
             let expected = table.values(&row)?;
             let name = table.name_of(&expected);
@@ -616,7 +830,10 @@ mod tests {
         dir: tempfile::TempDir,
         tables: BTreeMap<&'static str, Vec<Json>>,
         state: Json,
-        audio: String,
+        /// The object of the audio.
+        sound: String,
+        /// The books whose audio is on.
+        audio: Vec<String>,
     }
 
     fn sha256(text: &str) -> String {
@@ -750,9 +967,10 @@ mod tests {
                 dir,
                 tables,
                 state,
-                audio,
+                sound: audio,
+                audio: vec!["tide".into()],
             };
-            exported.object(&exported.audio, b"sound");
+            exported.object(&exported.sound, b"sound");
             exported
         }
 
@@ -776,6 +994,7 @@ mod tests {
                 store: &self.dir.path().join("store"),
                 export: self.dir.path(),
                 objects: None,
+                audio: &self.audio,
             })
             .await
         }
@@ -795,7 +1014,7 @@ mod tests {
     #[tokio::test]
     async fn an_import_keeps_every_value() {
         let exported = Exported::new();
-        let tail = format!("{}.tail.x", exported.audio);
+        let tail = format!("{}.tail.x", exported.sound);
         exported.object(&tail, b"end");
         exported.object("unknown", b"?");
         let imported = exported.import().await.unwrap();
@@ -811,7 +1030,7 @@ mod tests {
             .await
             .unwrap();
         let root = store.manifest_root().await.unwrap();
-        assert_eq!(root.as_deref(), Some("root.7"));
+        assert_eq!(root.as_deref(), Some("root.8"));
         let book = store.list_books().await.unwrap().remove(0);
         assert_eq!(book.tags, ["field-notes", "subject.\"sea\""]);
         assert_eq!((book.created_at, book.updated_at), (5, 6));
@@ -836,11 +1055,11 @@ mod tests {
     #[tokio::test]
     async fn any_difference_stops_the_import() {
         let mut exported = Exported::new();
-        exported.object(&exported.audio, b"noise");
+        exported.object(&exported.sound, b"noise");
         assert!(exported.refused().await.contains("other content"));
 
         // The copy of the last attempt is not trusted.
-        exported.object(&exported.audio, b"sound");
+        exported.object(&exported.sound, b"sound");
         exported.import().await.unwrap();
 
         let text = exported.tables.get_mut("chapters").unwrap()[0]["markdown"].take();
@@ -850,26 +1069,87 @@ mod tests {
 
         exported.tables.get_mut("chapters").unwrap()[0]["audio_hash"] = json!("lost");
         assert!(exported.refused().await.contains("object lost: referred"));
-        let audio = json!(exported.audio);
+        let audio = json!(exported.sound);
         exported.tables.get_mut("chapters").unwrap()[0]["audio_hash"] = audio;
 
         // Also when an earlier attempt has copied it.
-        std::fs::remove_file(exported.dir.path().join("objects").join(&exported.audio)).unwrap();
-        assert!(exported.refused().await.contains(&exported.audio));
-        exported.object(&exported.audio, b"sound");
+        std::fs::remove_file(exported.dir.path().join("objects").join(&exported.sound)).unwrap();
+        assert!(exported.refused().await.contains(&exported.sound));
+        exported.object(&exported.sound, b"sound");
 
-        exported.tables.get_mut("audio_tasks").unwrap()[0]["rel_path"] = json!("gone.md");
-        assert!(exported.refused().await.contains("run a sync"));
-        exported.tables.get_mut("audio_tasks").unwrap()[0]["rel_path"] = json!("01.md");
+        exported.audio.push("unknown".into());
+        assert!(
+            exported
+                .refused()
+                .await
+                .contains("--audio: no book unknown")
+        );
+        exported.audio.pop();
         // The store of the failed attempts does not get in the way.
         exported.import().await.unwrap().finish().await.unwrap();
         assert!(exported.is_named());
     }
 
     #[tokio::test]
+    async fn an_import_writes_scripts_voices_switches_and_packs() {
+        let table = "| a | b |\n|---|---|\n| 1 | 2 |\n";
+        let units = crate::content::spoken::spoken_units(table);
+        let key = crate::content::speakable::narration_keys(&units, "en").remove(0);
+        let mut exported = Exported::new();
+        let tables = &mut exported.tables;
+        tables
+            .get_mut("chapters")
+            .unwrap()
+            .push(chapter("03.md", table));
+        tables.get_mut("narration").unwrap()[0]["key"] = json!(key);
+        let voices = tables.get_mut("speech_audio").unwrap();
+        for (path, content) in [("01.md", "c"), ("02.md", "c"), ("03.md", "older")] {
+            let mut voice = voices[0].clone();
+            voice["rel_path"] = json!(path);
+            voice["profile"] = json!("finished");
+            voice["status"] = json!("ready");
+            voice["content_hash"] = json!(content);
+            voice["audio_hash"] = json!(exported.sound);
+            voice["marks_hash"] = json!(exported.sound);
+            voices.push(voice);
+        }
+        let policy = json!("{\"generation\":\"all\",\"bitrate_kbps\":128}");
+        tables.get_mut("speech_policy").unwrap()[1]["config"] = policy;
+        let mut second = tables["books"][0].clone();
+        second["slug"] = json!("ebb");
+        tables.get_mut("books").unwrap().push(second);
+
+        let imported = exported.import().await.unwrap();
+        let store = imported.store();
+        let row = async |path: &str| {
+            let row = store.get_chapter("tide", "text", "en", path).await;
+            row.unwrap().unwrap()
+        };
+        let texts = store.speech_script(&row("03.md").await).await.unwrap();
+        assert_eq!(texts, ["Two rows"]);
+        assert_eq!(row("02.md").await.speech_hash, None, "it says nothing");
+        // Only the voice of a text as it is now, and only a finished one.
+        let voices = store.speech_assets(None).await.unwrap();
+        assert_eq!(voices.len(), 1);
+        assert_eq!(
+            (&*voices[0].rel_path, &*voices[0].profile),
+            ("01.md", "finished")
+        );
+        assert!(store.audio_on("tide").await.unwrap());
+        assert!(!store.audio_on("ebb").await.unwrap());
+        // The audio of 01.md is there, and nothing else was asked for.
+        assert_eq!(store.queue_missing(None).await.unwrap(), 1);
+        let config = store.speech_config("tide", "text").await.unwrap();
+        assert_eq!(config.options.generation, None);
+        assert_eq!(config.options.bitrate_kbps, Some(128));
+        assert!(store.book_pack("tide").await.unwrap().is_some());
+        assert!(store.book_pack("ebb").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
     async fn a_retry_takes_derivatives_from_the_source() {
         let exported = Exported::new();
-        let [changed, gone] = ["x", "y"].map(|tag| format!("{}.tail.{tag}", exported.audio));
+        let [changed, gone] = ["x", "y"].map(|tag| format!("{}.tail.{tag}", exported.sound));
         exported.object(&changed, b"first");
         exported.object(&gone, b"first");
         exported.import().await.unwrap();
@@ -917,6 +1197,7 @@ mod tests {
             store: &path.join("store"),
             export: path,
             objects: None,
+            audio: &[],
         })
         .await;
         assert!(refused.err().unwrap().contains("the file has 0 rows"));
