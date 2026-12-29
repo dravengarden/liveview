@@ -29,7 +29,7 @@ export const SyncLive: Layer.Layer<SyncServices> = Layer.mergeAll(
   Layer.succeed(Reachability, {
     offline: readingOfflineStore,
     network: networkClassStore,
-    downloadedText: downloadedText(readingOfflineStore, storedTextPaths),
+    downloadedText: downloadedText(readingOfflineStore, () => storedTextPaths("readable")),
   }),
   Layer.sync(ReaderBuild, () => ({
     id: runningBuildId(),

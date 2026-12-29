@@ -39,7 +39,7 @@ import {
   removeFetches,
   withWorklistLock,
 } from "./worklist.ts";
-import { AGG_AUDIO, isAudioKind } from "./schema.domain.ts";
+import { AGG_AUDIO, isArtworkKind, isAudioKind } from "./schema.domain.ts";
 import { runWithTimeBudget, replicaWorkerSessionMessage, spawnReplicaWorker } from "./worker.ts";
 import { joinRemoteUrl, type ReplicaWorkerFill, type ReplicaWorkerOut } from "./worker-messages.ts";
 
@@ -170,7 +170,7 @@ async function fillOne(item: ReplicaWorkerFillItem): Promise<void> {
     enqueueCacheFromUrl(item.hash, url, item.bytes);
     return;
   }
-  if (!persistBodyForKind(item.kind) || waitForRoomMs(Date.now()) > 0) return;
+  if (!persistBodyForKind(item.kind) || waitForRoomMs(Date.now(), isArtworkKind(item.kind) ? "all" : "text") > 0) return;
   if (await hasBlob(item.hash)) return;
   const answer = await fetchBody(item, url);
   switch (answer.kind) {
@@ -323,10 +323,11 @@ function fillMessage(steps: readonly FillStep[]): ReplicaWorkerFill {
 
 /**
  * Replica paths (`<slug>/<rendition>/<lang>/<rel>`) of text chapters whose body
- * is stored, so offline navigation can tell readable chapters apart. `null`
+ * is complete. Navigation can also use a readable fallback or a published
+ * chapter with missing illustrations. `null`
  * when the replica cannot answer (disabled, or a layout without the index).
  */
-export async function storedTextPaths(): Promise<Set<string> | null> {
+export async function storedTextPaths(mode: "complete" | "readable" = "complete"): Promise<Set<string> | null> {
   if (!replicaUsable()) return null;
   try {
     if (!(await seedKnownBodies())) return null;
@@ -335,10 +336,11 @@ export async function storedTextPaths(): Promise<Set<string> | null> {
   }
   const out = new Set<string>();
   for (const rec of allPathRecords()) {
-    if (rec.kind === "document" && bodyKnownPresent(rec.hash) && rec.dependencies?.every(bodyKnownPresent)) {
+    if (rec.kind === "document" && bodyKnownPresent(rec.hash) && rec.dependencies?.every((hash) =>
+      bodyKnownPresent(hash) || (mode === "readable" && pathRecords().get(`@document/${hash}`)?.kind === "asset"))) {
       out.add(rec.path.slice(0, -"#document".length));
     }
-    if (rec.kind !== "text") continue;
+    if (rec.kind !== "text" || (mode === "complete" && pathRecords().has(rec.path + "#document"))) continue;
     if (bodyKnownPresent(rec.hash) || (rec.next && bodyKnownPresent(rec.next.hash))) out.add(rec.path);
   }
   return out;
@@ -468,14 +470,16 @@ async function runPull(): Promise<void> {
   }
   pruneStaleInFlight(now);
   if (inFlight.size > 0) return;
-  if (waitForRoomMs(now) > 0) {
-    schedulePull(waitForRoomMs(now));
-    return;
+  const wait = waitForRoomMs(now);
+  if (wait > 0) {
+    schedulePull(wait);
+    if (waitForRoomMs(now, "text") > 0) return;
   }
   const { missing, listed } = await missingBodies();
   // Bodies may have arrived in another tab, or before the app was closed.
   scheduleAdoption();
-  const items = missing.filter((item) => downloadLimits.mayTry(item.hash, now));
+  const items = missing.filter((item) =>
+    (!wait || !isArtworkKind(item.kind)) && downloadLimits.mayTry(item.hash, now));
   if (browserDownloadsPaused()) return;
   if (items.length === 0) {
     const next = Math.min(...missing.map((item) => downloadLimits.retryAt(item.hash) ?? Infinity));
@@ -533,6 +537,7 @@ export async function replayWorklist(): Promise<void> {
       // Audio resumes through the book scheduler, which rechecks the selected
       // voice, network policy, priority, and storage budget before dispatch.
       if (rec && isAudioKind(rec.kind)) continue;
+      if (waitForRoomMs(Date.now(), rec && isArtworkKind(rec.kind) ? "all" : "text")) continue;
       items.push({
         hash: item.hash,
         url: item.url,
@@ -540,15 +545,17 @@ export async function replayWorklist(): Promise<void> {
         bytes: rec?.bytes ?? 0,
       });
     }
+    if (!items.length) return;
+    const steps = fillSteps(items, { listed: () => 0, mayTry: () => false, failedBefore: () => true });
     const w = ensureWorker();
     if (w) {
       for (const item of items) replayPosted.add(item.hash);
-      w.postMessage(fillMessage([{ items }]));
+      w.postMessage(fillMessage(steps));
       return;
     }
     const policy = currentReplicaPolicy();
     if (policy.mode === "lazy") return;
-    await fillOnMainThread(items);
+    for (const step of steps) await fillOnMainThread([...step.items]);
     const done = new Set(await hashesDone(items));
     await mutateWorklistUnlocked((next) => {
       next.fetch = next.fetch.filter((item) => !done.has(item.hash));

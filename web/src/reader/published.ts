@@ -61,7 +61,7 @@ interface ImageFile {
   readonly height: number | null;
 }
 
-function localImages(html: string, files: ReadonlyMap<string, ImageFile>): string {
+export function localImages(html: string, files: ReadonlyMap<string, ImageFile>): string {
   return html.replace(/<img\b[^>]*>/g, (tag) => {
     const src = / src="([^"]+)"/.exec(tag)?.[1];
     if (!src) throw new Error("Missing image source");
@@ -78,6 +78,14 @@ function localImages(html: string, files: ReadonlyMap<string, ImageFile>): strin
       ? ` style="aspect-ratio:auto ${file.width}/${file.height}"` +
         (/ (?:width|height)=/.test(tag) ? "" : ` width="${file.width}" height="${file.height}"`)
       : "";
+    if (!file.url) {
+      // An img without a source ignores its dimensions in some engines.
+      // Keep the publisher's escaped alt text, without a broken network URL.
+      const alt = (/ alt="([^"]*)"/.exec(tag)?.[1] ?? "").replaceAll("<", "&lt;");
+      const box = file.width && file.height
+        ? `width:min(100%,${file.width}px);aspect-ratio:${file.width} / ${file.height};` : "";
+      return `<span role="img" aria-label="${alt}" style="display:inline-block;vertical-align:middle;overflow:auto;${box}">${alt}</span>`;
+    }
     const fragment = src.includes("#") ? src.slice(src.indexOf("#")) : "";
     return tag.replace(` src="${src}"`, () => ` src="${file.url}${fragment}"${size}`);
   });
@@ -129,6 +137,10 @@ async function prepare(stored: StoredDocument, lang: string, cleanup: (() => voi
     // The replica checks BLAKE3 before every write. Check executable bytes
     // again before handing them to the module loader.
     const data = stored.files.get(hash);
+    if (!data && name.startsWith("image:")) {
+      images.set(name.slice(6), { url: "", width, height });
+      continue;
+    }
     if (!data) throw new Error("Incomplete document");
     if (name === "client.js") script = { hash, data };
     else if (name === "style.css" || name === "math.css") {
@@ -144,7 +156,7 @@ async function prepare(stored: StoredDocument, lang: string, cleanup: (() => voi
   if (!styled || !script) throw new Error("Missing renderer");
   if (!warm && body.resources.some(({ name, hash }) =>
     (name === "style.css" || name === "math.css") && !sheets.has(hash))) releaseWarm?.();
-  const unknown = [...images].filter(([, file]) => !file.width || !file.height);
+  const unknown = [...images].filter(([, file]) => file.url && (!file.width || !file.height));
   const sizes = unknown.map(async ([name, { url }]) => {
     const image = new Image();
     image.src = url;

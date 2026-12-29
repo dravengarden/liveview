@@ -67,3 +67,12 @@ test("staged blocks remain searchable and restore the published math before prin
       stop();
     }
   }));
+
+test("a missing picture reserves its aspect ratio and keeps safe readable alt text", async () => {
+  const { localImages } = await import("./published.ts");
+  const html = localImages('<img src="lake.jpg" alt="Blue &amp; &lt;green&gt;">',
+    new Map([["lake.jpg", { url: "", width: 640, height: 320 }]]));
+  assert.doesNotMatch(html, /src=|<img/);
+  assert.match(html, /aspect-ratio:640 \/ 320/);
+  assert.match(html, />Blue &amp; &lt;green&gt;<\/span>/);
+});

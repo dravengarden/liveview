@@ -113,7 +113,8 @@ export function parseManifest(json: string): Manifest {
         hashes.push(asset.hash);
         if (dependencies.has(asset.hash)) continue;
         dependencies.add(asset.hash);
-        resources.push({ ...asset, path: `@document/${asset.hash}`, kind: "dependency" });
+        const picture = file && typeof file.name === "string" && file.name.startsWith("image:");
+        resources.push({ ...asset, path: `@document/${asset.hash}`, kind: picture ? "asset" : "dependency" });
       }
       const page = address(item);
       if (page.url !== `/api/blob/${page.hash}?body=2`) throw new Error("Invalid chapter URL");
