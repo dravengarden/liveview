@@ -1,5 +1,5 @@
 {
-  "contract": 5,
+  "contract": 4,
   "lang": "en",
   "blocks": [
     {
@@ -28,6 +28,7 @@
       "kind": "table",
       "tag": "table",
       "text": "Paper\tDays\tNotes\nNewsprint\t7\t“soft” and cheap\nBlotting paper\t4\tuse a | b\nRice paper\t10\t",
+      "headerRows": 1,
       "formulas": [],
       "targets": [],
       "line": 10
@@ -98,6 +99,7 @@
       "kind": "table",
       "tag": "table",
       "text": "Leaf\tWeight\nwet\tdry\nOak\t3 g\t1 g",
+      "headerRows": 2,
       "formulas": [],
       "targets": [],
       "line": 30

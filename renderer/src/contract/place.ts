@@ -1,6 +1,8 @@
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
 
+import type { BlockRecord } from "./blocks.domain.ts";
+
 export interface ReadingPlace {
   readonly block: string;
   readonly target: string;
@@ -23,15 +25,15 @@ function visible(node: Element): boolean {
   return true;
 }
 
-function tableParts(block: Element, key: string): Element[] {
+function tableParts(block: Element, key: string, headerRows?: number): Element[] {
   const table = block.querySelector("table");
   if (!table) return [];
   const row = /^row:([1-9]\d*)$/.exec(key);
   const column = /^col:([1-9]\d*)$/.exec(key);
   const cell = /^cell:([1-9]\d*),([1-9]\d*)$/.exec(key);
   if (column) return [...table.rows].flatMap(r => [...r.cells].slice(Number(column[1]) - 1, Number(column[1])));
-  const body = [...table.tBodies].flatMap(body => [...body.rows]);
-  const selected = body[Number(row?.[1] ?? cell?.[1]) - 1];
+  const offset = headerRows ?? table.tHead?.rows.length ?? 0;
+  const selected = table.rows[offset + Number(row?.[1] ?? cell?.[1]) - 1];
   if (!selected) return [];
   if (row) return [selected];
   const part = selected.cells[Number(cell?.[2]) - 1];
@@ -39,12 +41,12 @@ function tableParts(block: Element, key: string): Element[] {
 }
 
 /** Resolve anew after every change of layout or component state. */
-export function locate(root: Element, blockId: string, target = "block"): readonly Element[] {
-  const block = find(root, blockId);
+export function locate(root: Element, record: string | BlockRecord, target = "block"): readonly Element[] {
+  const block = find(root, typeof record === "string" ? record : record.id);
   if (!block || !visible(block)) return [];
   if (target === "block" || block.closest("[data-changed]")) return [block];
   const kind = block.getAttribute("data-kind");
-  if (kind === "table") return tableParts(block, target).filter(visible);
+  if (kind === "table") return tableParts(block, target, typeof record === "string" ? undefined : record.headerRows).filter(visible);
   const parts = [...block.querySelectorAll("[data-target]")].filter(node =>
     node.closest("[data-block]") === block && !node.closest("[data-chrome]"));
   if (kind === "code") {

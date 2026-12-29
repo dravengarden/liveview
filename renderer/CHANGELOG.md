@@ -3,7 +3,8 @@
 ## 0.1.0 (unreleased)
 
 - Add printable tabs with keyboard navigation and reading-place selection.
-- Contract 5 maps GitHub alerts and details to callouts and folds. Add the generated catalog, typed props, scope checks and shared view parts.
+- Table records include the header row count for narration and lookup. Their digests stay the same.
+- Contract 4 maps GitHub alerts and details to callouts and folds. Add the generated catalog, typed props, scope checks and shared view parts.
 
 - Preserve published Markdown heading fragments and leave full-width punctuation outside bare web links.
 - Contract 4 recognizes more inline formula endings. Only blocks with newly recognized formulas change canonical text and digest.

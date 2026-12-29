@@ -1,5 +1,5 @@
 {
-  "contract": 5,
+  "contract": 4,
   "lang": "zh",
   "blocks": [
     {
@@ -28,6 +28,7 @@
       "kind": "table",
       "tag": "table",
       "text": "纸\t天数\t说明\n报纸\t7\t“软”，便宜\n吸水纸\t4\t用 a | b\n宣纸\t10\t",
+      "headerRows": 1,
       "formulas": [],
       "targets": [],
       "line": 10
@@ -98,6 +99,7 @@
       "kind": "table",
       "tag": "table",
       "text": "叶子\t重量\n湿\t干\n橡树\t3 克\t1 克",
+      "headerRows": 2,
       "formulas": [],
       "targets": [],
       "line": 30

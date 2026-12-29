@@ -173,8 +173,9 @@ Each has a `level`, a stable `code`, a `message`, `line` and `column` from 1, an
 - In contract 2 each inline formula occupies one U+FFFC. Its entry in `formulas` has the UTF-16 offset `at` in the final text and the original `tex` without delimiters. A display block has kind `math`, tag `div` and the TeX itself as text, trimmed at both ends.
 - Contract 4 recognizes additional formula endings, including a final operator, comma, period, question mark, degree sign, combining mark or a number followed by 万 or 亿. Blocks containing newly recognized formulas get the U+FFFC text, TeX entries and corresponding ids. Heading fragments and code numbering are outside the digest.
 - Contract 3 gives code kind `code`, tag `pre`, and the Markdown body with LF line endings, without fence delimiters or the newline separating the closing fence. Spaces, tabs and blank lines count. As elsewhere, an empty body has no record. A line has target `line:3`, and a range such as `line:3-5` includes both ends. Like table cells these are implicit, absent from `targets`. Language, title and marks are outside the digest.
-- Contract 5 gives alerts and details component titles and their own ids. The body follows as ordinary blocks. Unchanged text retains its digest.
+- Contract 4 gives alerts and details component titles and their own ids. The body follows as ordinary blocks. Unchanged text retains its digest.
 - Contract 4 adds component targets and inline values. A component's description provides its text. Its slots follow in order as separate blocks. Only the initial text of a value contributes to the digest.
+- Every table record has `headerRows`, outside the digest. Markdown contributes one header row. HTML may have none, one or several. `row:n` and `cell:r,c` count body rows from 1, skipping all header rows. For example, with two header rows, `cell:1,2` is the second cell of the third row in the canonical text. Columns count cells from 1 in source order. `col:c` includes header cells. Pass the record to `locate(root, record, target)` to use its count. The id form reads the count from the rendered table.
 - Call `announce(root, { block: id, target })` before scrolling. It opens enclosing details and dispatches one `place` event. Pass null at the end. Then `locate(root, id, target)` returns visible matches for `block`, a code line or range, `row:1`, `col:2`, `cell:1,2` (header excluded from row numbers), or a component key. Changed blocks resolve as a whole. Stale ids match nothing.
 - The id is the digest of kind, text and inline formulas, then `.2`, `.3` for repeated content. Moving a block keeps its id.
 - In the page, `data-block`, `data-kind` and `data-line` are on the element. Text inside a nested `data-block`, such as a list in a list item, belongs to that block alone.
@@ -235,10 +236,10 @@ Speed is part of the contract. `just renderer-check` fails when one of these doe
 | Diagram styles, font declaration and imports after gzip | 3,200 bytes | 2,715 |
 | Component styles after gzip | 1,100 bytes | 955 |
 | Inter WOFF2 | 50,000 bytes | 48,256 |
-| The package's own code, minified, after gzip | 46,000 bytes | 44,795 |
+| The package's own code, minified, after gzip | 46,000 bytes | 44,822 |
 | Language registry with grammars, minified and gzipped | 170,000 bytes | 159,807 |
 | Reader script, minified and gzipped | 3,500 bytes | 3,106 |
-| Contract with DOM lookup, minified and gzipped | 2,200 bytes | 1,182 |
+| Contract with DOM lookup, minified and gzipped | 2,200 bytes | 1,229 |
 
 The publishing budget includes 15,000 additional bytes for the lazy checker, state and expression evaluation, and component definitions. Shared controls and callout styles have a separate budget. The diagram model, drawing checks and static SVG adapter add 10,000 bytes to the publishing budget. The viewer adds 2,500 bytes to the reader budget. The catalog, raw syntax, parallel preparation and validated slot views add 3,000 bytes to the own-code budget. The code listing, registry and Shiki adapter add 3,000 bytes to the own-code budget. The two palettes, line numbers, marks, frame and controls add 700 to the theme budget. Grammar data and reader behaviour have separate budgets. The time limits for prose are unchanged.
 
