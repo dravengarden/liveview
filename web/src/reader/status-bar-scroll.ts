@@ -1,6 +1,9 @@
 // Scroll gestures owned by the app chrome: the bottom bar's jump-to-end and
 // the iOS status-bar tap-to-top.
 
+import { onNativeStatusBarTap } from "@/native-nav";
+import { isAnyDetentSheetOpen } from "@/shell/detent-sheet-open.ts";
+
 // Tap the BOTTOM nav bar's title to jump the reader to the BOTTOM (the bar sits
 // at the bottom, so down-to-the-end is the spatially natural direction; the
 // scroll-to-top FAB owns the other direction). The reader's scroll container is
@@ -12,14 +15,46 @@ export function scrollReaderBottom(): void {
   el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
 }
 
-// Scroll whichever view is showing back to the top. Every scrollable view
-// tags its container `data-lv-scroller` (the shelf, and the book/audiobook
-// reader), so scrolling them all is safe — the hidden one is a no-op. Drives
-// the status-bar tap target below.
-function scrollAllTop(): void {
-  for (const el of document.querySelectorAll<HTMLElement>("[data-lv-scroller]")) {
-    el.scrollTo({ top: 0, behavior: "smooth" });
+/** Take a scroller back to its top, as the reader's own scroll: narration stops
+ *  following, a position still to be restored is given up, the new one is saved. */
+export function returnToTop(scroller: HTMLElement): void {
+  if (scroller.scrollTop <= 0) return;
+  // What each of them listens for. A script's scroll alone means the page moved itself.
+  scroller.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -1 }));
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  scroller.scrollTo({ top: 0, behavior: still ? "instant" : "smooth" });
+}
+
+const scrolls = (el: HTMLElement): boolean =>
+  el.scrollHeight > el.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(el).overflowY);
+
+/** The page a person looks at: around what is in the middle of the screen, the
+ *  outermost element that scrolls. None while a sheet or a dialog is open. */
+function pageInFront(): HTMLElement | null {
+  const front = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  if (isAnyDetentSheetOpen() || front === null || front.closest("[role=dialog]")) return null;
+  let page: HTMLElement | null = null;
+  for (let el: Element | null = front; el !== null; el = el.parentElement) {
+    if (el instanceof HTMLElement && scrolls(el)) page = el;
   }
+  return page;
+}
+
+/** The strip and the native shell may both report the same tap. */
+const SAME_TAP_MS = 500;
+let tappedAt = -Infinity;
+
+function scrollPageToTop(): void {
+  const now = performance.now();
+  if (now - tappedAt < SAME_TAP_MS) return;
+  tappedAt = now;
+  const page = pageInFront();
+  if (page) returnToTop(page);
+}
+
+/** On an iPhone iOS keeps these taps for itself; the native shell passes them on. */
+export function listenForStatusBarTap(): () => void {
+  return onNativeStatusBarTap(scrollPageToTop);
 }
 
 // Wire the status-bar tap target (below) with NATIVE pointer events, not React
@@ -48,7 +83,7 @@ export function statusBarTap(el: HTMLElement | null): void | (() => void) {
   };
   const up = (e: PointerEvent): void => {
     if (tap && e.timeStamp - startedAt <= 700 && travel(e) <= 12) {
-      scrollAllTop();
+      scrollPageToTop();
     }
     tap = false;
   };

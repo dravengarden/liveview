@@ -176,6 +176,11 @@ static id lv_wk_init(id self, SEL _cmd, CGRect frame, id configuration) {
         if (navCls && [navCls respondsToSelector:installSel]) {
             ((void (*)(id, SEL, id))objc_msgSend)(navCls, installSel, wv);
         }
+        // Taps on the status bar (StatusBarTapController.swift).
+        Class statusBarCls = NSClassFromString(@"StatusBarTapController");
+        if (statusBarCls && [statusBarCls respondsToSelector:installSel]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(statusBarCls, installSel, wv);
+        }
         // Sign-in and the session of native requests (NativeSessionController.swift).
         // Before the audio engine, which can load a track at once.
         Class sessionCls = NSClassFromString(@"NativeSessionController");

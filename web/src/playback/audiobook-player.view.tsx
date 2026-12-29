@@ -100,9 +100,9 @@ export function AudiobookPlayerView(
       </Box>
 
       {
-        /* Reliable "back to chapter top": iOS reserves the status-bar tap (and it
-          never reaches an inner scroll container anyway), so the read-along needs
-          the same explicit FAB the text reader has, lifted above the dock. */
+        /* "Back to chapter top": a tap on the status bar does not work on every
+          device, so the read-along needs the same explicit FAB the text reader
+          has, lifted above the dock. */
       }
       {props.scrollToTop}
       {props.transport}

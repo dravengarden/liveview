@@ -74,3 +74,14 @@ export function onNativeBack(handler: () => void): () => void {
   globalThis.addEventListener("lv-native-back", listener);
   return () => globalThis.removeEventListener("lv-native-back", listener);
 }
+
+/**
+ * Subscribe to taps on the iOS status bar, which the web view itself never sees.
+ * The shell sends `lv-status-bar-tap` without data (StatusBarTapController.swift);
+ * shells before it send nothing. Returns an unsubscribe.
+ */
+export function onNativeStatusBarTap(handler: () => void): () => void {
+  const listener = (): void => handler();
+  globalThis.addEventListener("lv-status-bar-tap", listener);
+  return () => globalThis.removeEventListener("lv-status-bar-tap", listener);
+}
