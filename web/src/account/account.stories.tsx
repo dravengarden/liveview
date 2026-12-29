@@ -1,9 +1,9 @@
 import { type ClosedFixture, composeFixtures, mergeFixtures, scene, scriptPlay, step } from "@construct/core";
-import type { StoryContext } from "@storybook/react";
+import type { StoryContext } from "@construct/react/story";
 import { Connected } from "@/app/connection.fixtures.ts";
 import { Verbose } from "@/i18n/i18n.fixtures.ts";
 import { BookOpen, OnShelf } from "@/reader/reader.fixtures.ts";
-import preview from "../../.storybook/preview.tsx";
+import preview from "../../.construct/preview.tsx";
 import { AccountPromptConnector, AccountSettingsConnector } from "./account.connector.tsx";
 import {
   problems,
