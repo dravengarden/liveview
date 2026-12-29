@@ -199,7 +199,6 @@ A pack is a shortcut and never a condition. What a pack did not bring, for whate
 - Verified-by: `test:web/src/replica/packs.test.ts::what failed before, and a pack that has to wait, are asked for one by one`
 - Verified-by: `test:web/src/replica/packs.test.ts::the way into the books comes first, large pictures last`
 
-
 ## Known Implementation Deviations
 
 - S01 — A list, a rendered chapter, a transcript and units are named by hashes derived from source and render metadata, so [the check of a downloaded body](../../web/src/replica/body-check.ts) can only tell that the response has the right form, not that it is the listed version.
