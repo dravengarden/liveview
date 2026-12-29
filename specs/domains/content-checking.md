@@ -124,6 +124,13 @@ command exits 0, including when only notices are present. Collection,
 selection and worker failures exit 2 with a diagnostic on stderr instead
 of a partial JSON report.
 
+To repeat a check, the CLI remembers up to 32,768 hashes of clean v2 pages
+without image resources under `$XDG_CACHE_HOME/liveview/check-v2` (default
+`~/.cache/liveview/check-v2`). The key covers the worker, language and exact
+source. The cache holds no paths, diagnostics or text. House rules, including
+checks of relative links, run on every invocation. Use `--body-v2 --no-cache`
+for a fresh report without reading or writing this file.
+
 After the last v1 book migrates, retire the Markdown KaTeX pass, Mermaid
 type check, inline SVG XML check and legacy Interactive View fence pass
 for text chapters. Retain standalone validators and house rules. Retire
@@ -134,3 +141,5 @@ budgets have their replacement policy.
 - Verified-by: `test:src/check/body.rs::worker_reports_all_problems_and_catalog_suggestions`
 - Verified-by: `test:src/check/body.rs::selected_text_uses_edition_fallback_and_preserves_notices`
 - Verified-by: `test:src/check/body.rs::confirm_emphasis_against_published_text`
+- Verified-by: `test:src/check/body.rs::cached_pages_recheck_links_and_never_hide_missing_pictures`
+- Verified-by: `test:src/check/body/cache.rs::only_exact_worker_inputs_hit`

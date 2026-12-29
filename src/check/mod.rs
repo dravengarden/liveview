@@ -133,7 +133,7 @@ pub fn run(args: &CheckArgs) -> i32 {
         collect(&args.paths)
     } else {
         collect_files(&args.paths).and_then(|files| {
-            let diags = body::check(&files, &args.body_v2)?;
+            let diags = body::check(&files, &args.body_v2, !args.no_cache)?;
             Ok((files, diags))
         })
     };

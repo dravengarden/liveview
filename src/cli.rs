@@ -241,6 +241,10 @@ pub struct CheckArgs {
         default_missing_value = "*", value_delimiter = ',')]
     pub body_v2: Vec<String>,
 
+    /// Render even previously clean v2 pages and leave the local cache untouched.
+    #[arg(long, requires = "body_v2")]
+    pub no_cache: bool,
+
     /// Treat warnings as failures (exit non-zero if any warning is found).
     #[arg(long)]
     pub deny_warnings: bool,

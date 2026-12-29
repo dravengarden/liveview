@@ -1,10 +1,12 @@
 //! Optional migration report. Only text editions use the publication worker.
 //! Audio scripts, sidecars and unselected books keep their existing checks.
+mod cache;
 use super::{
     CheckCtx, CheckFile, Diagnostic, FileType, Severity, legacy_checks, markdown::MarkdownValidator,
 };
 use crate::config::{BookManifest, RenditionKind, slugify};
 use crate::content::document::{Pool, Request};
+use cache::Cache;
 use futures_util::{StreamExt, stream};
 use serde::Deserialize;
 use std::{
@@ -239,7 +241,11 @@ fn confirm_markers(bytes: &[u8], checks: &mut Vec<Diagnostic>) -> Result<(), Str
     Ok(())
 }
 
-async fn page(pool: &Pool, file: &CheckFile, edition: &Edition) -> Result<Vec<Diagnostic>, String> {
+async fn page(
+    pool: &Pool,
+    file: &CheckFile,
+    edition: &Edition,
+) -> Result<(Vec<Diagnostic>, bool), String> {
     let ctx = CheckCtx {
         dir: file.path.parent().unwrap().to_owned(),
     };
@@ -273,19 +279,42 @@ async fn page(pool: &Pool, file: &CheckFile, edition: &Edition) -> Result<Vec<Di
         }
     }
     let mut checks = MarkdownValidator.house_rules(file, &ctx, false);
+    let clean = page.resources.is_empty() && page.problems.is_empty() && checks.is_empty();
     confirm_markers(&bytes, &mut checks)?;
     checks.extend(page.problems.into_iter().map(|p| p.diagnostic(file)));
     checks.sort_by_key(|d| (d.line, d.col));
-    Ok(checks)
+    Ok((checks, clean))
 }
 
-pub(super) fn check(files: &[CheckFile], names: &[String]) -> Result<Vec<Diagnostic>, String> {
+pub(super) fn check(
+    files: &[CheckFile],
+    names: &[String],
+    use_cache: bool,
+) -> Result<Vec<Diagnostic>, String> {
     let editions = editions(files, names)?;
+    let cache = (use_cache && editions.iter().any(Option::is_some))
+        .then(Cache::open)
+        .flatten();
+    run(files, &editions, cache.as_ref())
+}
+
+fn run(
+    files: &[CheckFile],
+    editions: &[Option<Edition>],
+    cache: Option<&Cache>,
+) -> Result<Vec<Diagnostic>, String> {
     let mut jobs: Vec<_> = editions
         .iter()
         .enumerate()
         .filter_map(|(i, e)| e.as_ref().map(|e| (i, e)))
         .collect();
+    let keys: Vec<_> = editions
+        .iter()
+        .zip(files)
+        .map(|(ed, file)| Some(cache?.key(&ed.as_ref()?.lang, &file.source)))
+        .collect();
+    let hit = |i: usize| keys[i].is_some_and(|k| cache.is_some_and(|c| c.contains(&k)));
+    jobs.retain(|(i, _)| !hit(*i));
     jobs.sort_by_key(|(i, _)| std::cmp::Reverse(files[*i].source.len()));
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -296,8 +325,20 @@ pub(super) fn check(files: &[CheckFile], names: &[String]) -> Result<Vec<Diagnos
             files
                 .iter()
                 .enumerate()
-                .filter(|(i, _)| editions[*i].is_none())
-                .map(|(i, file)| (i, Ok(legacy_checks(file))))
+                .filter(|(i, _)| editions[*i].is_none() || hit(*i))
+                .map(|(i, file)| {
+                    if editions[i].is_none() {
+                        return (i, Ok((legacy_checks(file), false)));
+                    }
+                    // The cached worker answer never replaces local link checks.
+                    let ctx = CheckCtx {
+                        dir: file.path.parent().unwrap().to_owned(),
+                    };
+                    (
+                        i,
+                        Ok((MarkdownValidator.house_rules(file, &ctx, false), false)),
+                    )
+                })
                 .collect::<Vec<_>>()
         });
         // Start the longest documents first. Reassemble by input index so
@@ -318,8 +359,19 @@ pub(super) fn check(files: &[CheckFile], names: &[String]) -> Result<Vec<Diagnos
         results.extend(legacy.join().unwrap());
         results.sort_by_key(|(i, _)| *i);
         let mut diagnostics = Vec::new();
-        for (_, result) in results {
-            diagnostics.extend(result?);
+        let mut additions = Vec::new();
+        for (i, result) in results {
+            let (checks, clean) = result?;
+            if clean && let Some(key) = keys[i] {
+                additions.push(key);
+            }
+            diagnostics.extend(checks);
+        }
+        if !additions.is_empty()
+            && let Some(cache) = cache
+        {
+            // A read-only home or concurrent writer must never fail a check.
+            let _ = cache.save(additions.into_iter());
         }
         Ok(diagnostics)
     })
@@ -341,9 +393,35 @@ mod tests {
         fs::write(&path, "**出发。**然后休息\n\nA **literal marker\n").unwrap();
         let files = collect_files(&[path]).unwrap();
         assert!(legacy_checks(&files[0]).len() > 1);
-        let found = check(&files, &["*".into()]).unwrap();
+        let found = check(&files, &["*".into()], false).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].line, 3);
+    }
+
+    #[test]
+    fn cached_pages_recheck_links_and_never_hide_missing_pictures() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        fs::write(path.join("next.md"), "Continue").unwrap();
+        fs::write(path.join("pic.svg"), "<svg/>").unwrap();
+        fs::write(path.join("link.md"), "[Continue](next.md)").unwrap();
+        fs::write(path.join("image.md"), "![Grid](pic.svg)").unwrap();
+        let files = collect_files(&[path.join("link.md"), path.join("image.md")]).unwrap();
+        let editions = editions(&files, &["*".into()]).unwrap();
+        let load = || Cache::load(path.join("cache"), blake3::Hasher::new());
+        assert!(run(&files, &editions, Some(&load())).unwrap().is_empty());
+        let cache = load();
+        assert!(cache.contains(&cache.key("en", &files[0].source)));
+        assert!(!cache.contains(&cache.key("en", &files[1].source)));
+        fs::remove_file(path.join("next.md")).unwrap();
+        fs::remove_file(path.join("pic.svg")).unwrap();
+        let cached = run(&files, &editions, Some(&cache)).unwrap();
+        let fresh = run(&files, &editions, None).unwrap();
+        assert_eq!(cached.len(), 2);
+        assert_eq!(
+            super::super::render_json(&cached),
+            super::super::render_json(&fresh)
+        );
     }
 
     #[test]
@@ -364,7 +442,7 @@ mod tests {
         let path = dir.path().join("draft.md");
         fs::write(&path, ":::calout\nOne\n:::\n\n:::callout {knd=tip}\nTwo\n:::\n\n![A](a.svg)\n\n![B](b.svg)\n\n[Next](next.md)\n").unwrap();
         let files = collect_files(&[path]).unwrap();
-        let found = check(&files, &["*".into()]).unwrap();
+        let found = check(&files, &["*".into()], false).unwrap();
         let rules: Vec<_> = found.iter().map(|d| (d.rule.as_str(), d.line)).collect();
         assert_eq!(
             rules,
@@ -406,11 +484,11 @@ mod tests {
             .unwrap();
         }
         let files = collect_files(&[dir.path().to_owned()]).unwrap();
-        let found = check(&files, &["red".into()]).unwrap();
+        let found = check(&files, &["red".into()], false).unwrap();
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].rule, "md/missing-asset");
         assert_eq!(found[1].rule, "unknown-language");
         assert_eq!(found[1].severity, Severity::Info);
-        assert!(check(&files, &["missing".into()]).is_err());
+        assert!(check(&files, &["missing".into()], false).is_err());
     }
 }
