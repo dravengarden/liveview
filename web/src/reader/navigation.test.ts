@@ -184,12 +184,13 @@ test("a chapter that was offline opens by itself when the server answers again",
     Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
     world.answer = () => new Error("offline");
     // No other test may open this one: the replica would answer from its copy.
-    navigation.openFile("book/never-downloaded.md", "zh", "text", "shelf");
+    navigation.openChapter("book/never-downloaded.md", "link", "shore");
     await until(() => navigation.chapter.get().error === "offline", "the offline state");
     world.answer = chapter;
     Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
     offline.set(false);
     await shows(world, "book/never-downloaded.md");
+    assert.equal(navigation.chapter.get().owner?.section, "shore");
     assert.equal(navigation.chapter.get().error, null);
   }));
 
@@ -203,11 +204,12 @@ test("a chapter that failed opens by itself once the slow library is in use", ()
     try {
       world.answer = () => new Error("no network");
       // Not opened by another test, as above.
-      navigation.openFile("book/late-library.md", "zh", "text", "shelf");
+      navigation.openChapter("book/late-library.md", "link", "shore");
       await until(() => navigation.chapter.get().error !== null, "the failure");
       world.answer = chapter;
       enableReplica();
       await shows(world, "book/late-library.md");
+      assert.equal(navigation.chapter.get().owner?.section, "shore");
       assert.equal(navigation.chapter.get().error, null);
     } finally {
       enableReplica();
@@ -415,4 +417,17 @@ test("Back owns navigation until a stored page replaces the narrated page", () =
       resetPathIndex();
       if (!enabled) disableReplica();
     }
+  }));
+
+test("manual retry carries a failed link's section into the committed chapter", () =>
+  withReader(async (world) => {
+    const { navigation, books } = world;
+    books.set([book]);
+    world.answer = () => new Response(null, { status: 500 });
+    navigation.openChapter("book/retry.md", "link", "shore");
+    await until(() => navigation.chapter.get().error !== null, "the failed link");
+    world.answer = chapter;
+    navigation.retry();
+    await shows(world, "book/retry.md");
+    assert.equal(navigation.chapter.get().owner?.section, "shore");
   }));

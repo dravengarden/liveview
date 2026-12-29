@@ -188,7 +188,13 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
         run: () => {
           moved = false;
           unsaved = false;
-          placed = root ? 0 : offset();
+          // The scroller survives the chapter. Establish the new baseline
+          // before painting, scroll events or late speech timings can run.
+          if (followsVoice()) {
+            el.scrollTop = 0;
+            placed = 0;
+            showProgress(0);
+          } else placed = root ? 0 : offset();
         },
       },
       {

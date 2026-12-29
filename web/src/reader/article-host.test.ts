@@ -170,3 +170,52 @@ test("a shrinking placeholder can clamp the offset without a reader gesture", ()
     assert.equal(el.scrollTop, 750);
     detach();
   }));
+
+for (const view of ["legacy", "published", "staged"]) for (const timing of ["late", "never"]) {
+  test(`read-along keeps the narrated chapter across a loading gap to ${view} with ${timing} marks`, () =>
+    withDocument(async () => {
+      const { createReadAlong } = await import("./read-along.ts");
+      const el = document.body.appendChild(document.createElement("div"));
+      const { stageBlocks, paintChapter } = await import("./paint.ts");
+      el.innerHTML = '<article class="markdown-body"><p>Lake</p></article>';
+      const incoming = document.createElement("article");
+      incoming.className = view === "legacy" ? "markdown-body" : "doc";
+      const template = document.createElement("template");
+      template.innerHTML = '<p data-block="bay" data-line="1">Bay</p>' + "<p>Wave</p>".repeat(64);
+      if (view === "staged") stageBlocks(template.content);
+      incoming.append(template.content);
+      let stopPainting: (() => void) | undefined;
+      const reader = createReadAlong({ seekToSentence() {}, buzz() {} });
+      const detach = reader.attach(el);
+      const original = globalThis.fetch;
+      let release = (): void => undefined;
+      const marks = new Promise<void>(resolve => { release = resolve; });
+      globalThis.fetch = Object.assign(async (url: RequestInfo | URL) => {
+        if (String(url).includes("units")) return Response.json({ units: [{ kind: "prose", line: 1, idx: 0, blk: 0, text: "Bay" }] });
+        await marks;
+        return Response.json([{ idx: 0, start_ms: 0, end_ms: 5000 }]);
+      }, { preconnect: () => undefined });
+      const play = (path: string, chapterPath: string) => reader.narrate({
+        path, page: path === "bay/b.md" && view !== "legacy" ? path : undefined, playing: true, engineIdx: -1, currentTime: 0,
+        nowPlaying: { bookSlug: "bay", bookLabel: "", chapterPath, chapterLabel: "", lang: "en", rendition: "text", cover: false },
+      });
+      try {
+        el.scrollTop = 1600;
+        play("bay/a.md", "bay/a.md");
+        play("bay/a.md", "bay/b.md");
+        assert.equal(el.scrollTop, 1600);
+        el.replaceChildren(incoming);
+        if (view === "staged") stopPainting = paintChapter(incoming, el);
+        play("bay/b.md", "bay/b.md");
+        assert.equal(el.scrollTop, 0);
+        if (timing === "late") release();
+        await new Promise(done => setTimeout(done, 60));
+        assert.equal(el.scrollTop, 0);
+      } finally {
+        stopPainting?.();
+        detach();
+        release();
+        globalThis.fetch = original;
+      }
+    }));
+}
