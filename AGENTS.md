@@ -45,6 +45,7 @@ Before changing `web/src/`, read
 layers, how state reaches a component, and who owns each file. A component names
 its layer (`.view.tsx`, `.frame.tsx`, `.connector.tsx`); `web/unlayered.json`
 records the two that have none, and why.
+Before writing TypeScript, read [specs/architecture/typescript.md](specs/architecture/typescript.md).
 
 ## Development rules
 
