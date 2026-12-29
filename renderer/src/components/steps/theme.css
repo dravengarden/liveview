@@ -2,8 +2,16 @@
 :where(.doc) li:where([data-step]) { padding: .25em .55em .65em; border-radius: var(--doc-corner-xs); }
 :where(.doc li[data-step])::marker { color: var(--doc-muted); font-variant-numeric: tabular-nums; }
 :where(.doc [data-step], .doc [data-guide]) > p:where([data-header]) { color: var(--doc-text); font-size: 1em; margin: 0 0 .25em; }
-:where(.doc [data-focus]) > p:where([data-header]:has(button)) { position: relative; padding-block: .55em; }
-:where(.doc [data-focus] > [data-header]) > button { position: absolute; inset: 0; width: 100%; min-height: 44px; background: transparent; border: 0; cursor: pointer; }
-:where(.doc) li:where([data-step]:has(> [data-header] > button[aria-pressed="true"])) { background: color-mix(in srgb, var(--doc-accent) 9%, var(--doc-surface)); }
+@media screen {
+  :where(.doc [data-guide]) > ol:where(:has(> li > [data-header] > button)) { padding-inline-start: 0; list-style: none; }
+  :where(.doc) li:where([data-focus]:has(> [data-header] > button)) { padding-inline-start: 52px; }
+  :where(.doc [data-focus]) > p:where([data-header]:has(button)) { position: relative; display: flex; align-items: center; min-height: 44px; }
+  :where(.doc [data-focus] > [data-header]) > button { position: absolute; inset-inline-start: -50px; width: 44px; height: 44px; border: 1px solid var(--doc-line); border-radius: 50%; background: var(--doc-surface); color: var(--doc-accent); font: inherit; cursor: pointer; }
+  :where(.doc [data-focus] > [data-header]) > button:where([aria-pressed="true"]) { background: var(--doc-accent); color: var(--doc-page); }
+}
+@media print {
+  :where(.doc [data-focus] > [data-header]) > button { display: none; }
+}
+:where(.doc) li:where([data-step]:has(> [data-header] > button[aria-pressed="true"])) { --doc-ground: color-mix(in srgb, var(--doc-accent) 9%, var(--doc-surface)); background: var(--doc-ground); }
 :where(.doc [data-step]) > p:where(:has(> button[aria-pressed="true"])) { text-decoration: underline var(--doc-accent) 2px; text-underline-offset: .25em; }
 :where(.doc [data-code]) span:where([data-on]) { background: color-mix(in srgb, var(--doc-accent) 17%, var(--doc-surface)); box-shadow: inset 3px 0 var(--doc-accent); }

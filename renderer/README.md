@@ -253,15 +253,15 @@ Speed is part of the contract. `just renderer-check` fails when one of these doe
 | Time for four times the length, for ordinary documents and about 40 hostile ones. In step it is 4, with the square of the length 16 | 8 | 1 to 7.1 |
 | Core `base.css` after gzip | 700 bytes | 652 |
 | Core `theme.css` after gzip | 3,000 bytes | 2,755 |
-| Diagram styles, font declaration and imports after gzip | 3,200 bytes | 2,744 |
-| Component styles after gzip | 2,000 bytes | 1,827 |
+| Diagram styles, font declaration and imports after gzip | 3,200 bytes | 2,764 |
+| Component styles after gzip | 2,000 bytes | 1,911 |
 | Inter WOFF2 | 50,000 bytes | 48,256 |
 | The package's own code, minified, after gzip | 48,000 bytes | 47,140 |
 | Language registry with grammars, minified and gzipped | 170,000 bytes | 159,807 |
-| Reader script, minified and gzipped | 4,600 bytes | 4,591 |
+| Reader script, minified and gzipped | 4,700 bytes | 4,609 |
 | Contract with DOM lookup, minified and gzipped | 2,200 bytes | 1,229 |
 
-Image metadata, captions and line-note validation add 2,000 bytes to the publishing limit. The image viewer and listing layout add 400 bytes to the component style limit. The guide adds 500 bytes to the component style limit for the ordered rail and diagram surface, and 1,100 bytes to the reader limit for place lookup, buttons and resize handling. The publishing budget includes 15,000 additional bytes for the lazy checker, state and expression evaluation, and component definitions. Shared controls and callout styles have a separate budget. The diagram model, drawing checks and static SVG adapter add 10,000 bytes to the publishing budget. The viewer adds 2,500 bytes to the reader budget. The catalog, raw syntax, parallel preparation and validated slot views add 3,000 bytes to the own-code budget. The code listing, registry and Shiki adapter add 3,000 bytes to the own-code budget. The two palettes, line numbers, marks, frame and controls add 700 to the theme budget. Grammar data and reader behaviour have separate budgets. The time limits for prose are unchanged.
+Image metadata, captions and line-note validation add 2,000 bytes to the publishing limit. The image viewer and listing layout add 400 bytes to the component style limit. The numbered buttons add 100 bytes to the reader allowance. The guide adds 500 bytes to the component style limit for the ordered rail and diagram surface, and 1,100 bytes to the reader limit for place lookup, buttons and resize handling. The publishing budget includes 15,000 additional bytes for the lazy checker, state and expression evaluation, and component definitions. Shared controls and callout styles have a separate budget. The diagram model, drawing checks and static SVG adapter add 10,000 bytes to the publishing budget. The viewer adds 2,500 bytes to the reader budget. The catalog, raw syntax, parallel preparation and validated slot views add 3,000 bytes to the own-code budget. The code listing, registry and Shiki adapter add 3,000 bytes to the own-code budget. The two palettes, line numbers, marks, frame and controls add 700 to the theme budget. Grammar data and reader behaviour have separate budgets. The time limits for prose are unchanged.
 
 `bun run bench` prints the numbers, including the time per formula (about 0.09 ms for a fraction and a power on a workstation). The generated documents, which are dense with marks, take 4 to 7 ms for 10,000 characters; real chapters take about 3 ms, and 2 ms is the median for a whole one. More than nine tenths of that is Markdown parsing.
 
