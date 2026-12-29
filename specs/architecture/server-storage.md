@@ -36,6 +36,11 @@ writer waits until it is gone. An object's file is complete or absent, and never
 changes. Artwork routes serve stored bytes rather than a URL-derived identity;
 absent artwork returns 404.
 
+A chapter's body is named by what it says, so rendering MUST give the same bytes
+for the same source in every process of one version. A stored body whose source
+and render version are unchanged is not rendered again.
+
+- Verified-by: `test:src/content/renderer.rs::a_body_has_the_same_bytes_in_every_process`
 - Verified-by: `test:src/http/tests.rs::artwork_routes_serve_stored_bytes_and_404_when_absent`
 - Verified-by: `test:src/store/publish.rs::a_condemned_object_is_written_again_only_after_it_is_gone`
 
