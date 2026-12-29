@@ -31,8 +31,8 @@ pub(crate) use server::encoding::{AUDIO_ENCODING_VERSION, AUDIO_VARIANT, transco
 use server::state::{ApmSink, AppState, SharedState};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use store::objstore::ObjStore;
-use store::pg::PgStore;
+use store::content::ContentStore;
+use store::sqlite::SqliteStore;
 use tokio::sync::{RwLock, broadcast};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -103,7 +103,7 @@ fn main() {
         .unwrap_or_else(|| tokio::runtime::Runtime::new().expect("Failed to create tokio runtime"));
 
     match cli.command.clone() {
-        // `liveview sync` — reconcile the corpus into pg + rustfs.
+        // `liveview sync` — publish the corpus to the store.
         Some(Command::Dir(args)) => {
             if let Err(error) = rt.block_on(run_dir(args)) {
                 eprintln!("dir error: {error}");
@@ -134,7 +134,7 @@ fn main() {
             unreachable!("narrate-plan handled before the tokio runtime")
         }
         // `liveview preview` — serve ONE local corpus from the filesystem (no
-        // pg/rustfs, no sync), rendering on demand. For local QA / chart-review.
+        // store, no sync), rendering on demand. For local QA / chart-review.
         Some(Command::Preview(args)) => {
             if let Err(e) = rt.block_on(run_preview(args)) {
                 eprintln!("preview error: {e}");
@@ -148,6 +148,20 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        // `liveview import-store` — fill a new store from a PostgreSQL export.
+        Some(Command::ImportStore(args)) => {
+            if let Err(e) = rt.block_on(run_import_store(args)) {
+                eprintln!("import-store error: {e}");
+                std::process::exit(1);
+            }
+        }
+        // `liveview export-reader` — the reader's own state as JSON.
+        Some(Command::ExportReader(args)) => {
+            if let Err(e) = rt.block_on(run_export_reader(args)) {
+                eprintln!("export-reader error: {e}");
+                std::process::exit(1);
+            }
+        }
         // `liveview tasks` — inspect / retry the async audio queue.
         Some(Command::Tasks(args)) => {
             if let Err(e) = rt.block_on(run_tasks(args)) {
@@ -156,7 +170,7 @@ fn main() {
             }
         }
         // Default — run the server. It reads only the `[server]` block (host /
-        // port / open) from the config; content comes from pg + rustfs, so it
+        // port / open) from the config; content comes from the store, so it
         // never resolves or touches the corpus filesystem.
         None => {
             let server = load_server_cfg(cli.config.as_deref());

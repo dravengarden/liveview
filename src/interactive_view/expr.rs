@@ -20,7 +20,7 @@
 //!   postfix := primary (`.`ident | `[`expr`]`)*
 //!   primary := number | string | `true` | `false` | ident (`(`args`)`)? | `(`expr`)`
 //!
-//! Lexical rules match the renderer's lexer (`web/.../interactive-view/expr.ts`)
+//! Lexical rules match the renderer's lexer (`renderer/src/expression/expr.domain.ts`)
 //! exactly: whitespace is ASCII space/tab/CR/LF only, and a numeric literal must
 //! be finite (`1e999` is rejected on both sides). Both parsers bound expression
 //! nesting at [`MAX_EXPR_DEPTH`], so an accepted expression can never exhaust
@@ -164,7 +164,7 @@ fn wrap(s: S, origin: Option<String>) -> Ty {
 /// and an optional `Z` / `±HH:MM` / `±HHMM` offset. A value without an offset
 /// reads as UTC. Calendar-invalid dates (`2024-02-30`) are rejected.
 ///
-/// This is the temporal grammar the renderer's `isoInstant` (expr.ts) shares:
+/// This is the temporal grammar the renderer's `isoInstant` (expr.domain.ts) shares:
 /// two temporal values order chronologically through it, and anything else
 /// orders as a plain string.
 pub fn iso_instant(s: &str) -> Option<f64> {

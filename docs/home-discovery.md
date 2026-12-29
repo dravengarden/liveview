@@ -36,7 +36,7 @@ acknowledged tree remains available through the IDB metadata cache offline.
 
 The UI and CLI share `/api/library`. Each atomic plan includes its expected
 revision; stale plans receive HTTP 409, refresh and require a deliberate retry.
-Dry runs return the proposed snapshot without persisting it. PostgreSQL stores
+Dry runs return the proposed snapshot without persisting it. The store keeps
 organization and change history outside the deployed content tables.
 See [the directory CLI](library-cli.md) for AI organization examples.
 

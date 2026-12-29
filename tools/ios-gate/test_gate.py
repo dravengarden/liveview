@@ -6,6 +6,8 @@ import json
 import os
 import shutil
 import signal
+import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -13,11 +15,13 @@ import time
 import types
 import unittest
 import urllib.error
+import urllib.request
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import backend as backends  # noqa: E402
 import build  # noqa: E402
 import checks  # noqa: E402
 import device  # noqa: E402
@@ -1617,6 +1621,117 @@ class State(Fixture):
         self.assertEqual(gate.State(path, "two").results, {})
 
 
+STAND_IN = """#!%s -BSE
+import http.server, json, os, sys
+with open(os.environ["LIVEVIEW_STORE_DIR"] + ".calls", "a") as out:
+    out.write(json.dumps(sys.argv[1:]) + "\\n")
+if sys.argv[1] == "sync":
+    sys.exit()
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(str(os.getpid()).encode())
+    def log_message(self, *_):
+        pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[-1])), Handler).serve_forever()
+"""
+
+
+class Server(Fixture):
+    """The server's side of the gate, with a stand-in for the server."""
+
+    def backend(self):
+        os.makedirs(self.out)
+        ports = []
+        for _ in range(2):
+            with socket.socket() as free:
+                free.bind(("127.0.0.1", 0))
+                ports.append(free.getsockname()[1])
+        for name, port in zip(("ORIGIN_PORT", "SERVER_PORT"), ports):
+            patch = mock.patch.object(backends, name, port)
+            patch.start()
+            self.addCleanup(patch.stop)
+        program = os.path.join(self.out, "liveview")
+        with open(program, "w", encoding="utf-8") as out:
+            out.write(STAND_IN % sys.executable)
+        os.chmod(program, 0o755)
+        children = Children()
+        self.addCleanup(children.stop_all)
+        return backends.Backend(self.cache, program, self.out, children)
+
+    def test_both_bundles_run_against_one_server(self):
+        backend = self.backend()
+        backend.start()
+        self.addCleanup(backend.stop)
+        gate_ = gate.Gate.__new__(gate.Gate)
+        gate_.backend, gate_.device, gate_.recorder = backend, mock.Mock(), ""
+        for side in ("old", "new"):
+            directory = os.path.join(self.out, side)
+            os.makedirs(directory)
+            with open(os.path.join(directory, "index.html"), "w", encoding="utf-8") as page_:
+                page_.write(f'<script src="index-{side}.js">')
+            setattr(gate_, side, gate.netlib.Bundle(directory))
+
+        def ask(path):
+            url = f"http://127.0.0.1:{backends.ORIGIN_PORT}{path}"
+            with urllib.request.urlopen(url, timeout=10) as answer:
+                return answer.read().decode()
+
+        seen = []
+        for side in ("old", "new", "old"):
+            gate_.swap(side)
+            seen.append((json.loads(ask("/app-dist/manifest.json"))["version"], ask("/api")))
+        process = str(backend.server.pid)
+        self.assertEqual(
+            seen, [(f"index-{side}.js", process) for side in ("old", "new", "old")]
+        )
+        with open(backend.store + ".calls", encoding="utf-8") as calls:
+            self.assertEqual(len(calls.readlines()), 1)
+        self.assertEqual(backend.children.running, [backend.server])
+
+    def test_the_server_and_a_publish_use_the_same_store(self):
+        backend = self.backend()
+        with mock.patch.dict(os.environ, {"LIVEVIEW_STORE_DIR": "/elsewhere"}):
+            backend.start()
+            self.addCleanup(backend.stop)
+            backend.sync("--no-audio")
+        with open(backend.store + ".calls", encoding="utf-8") as calls:
+            first, second = map(json.loads, calls)
+        self.assertEqual(first[-2:], ["--port", str(backends.SERVER_PORT)])
+        self.assertEqual((second[0], second[-1]), ("sync", "--no-audio"))
+        self.assertTrue(backend.store.startswith(self.cache))
+
+    def test_the_statements_fit_the_schema_of_the_store(self):
+        backend = self.backend()
+        os.makedirs(backend.store)
+        with contextlib.closing(sqlite3.connect(backend.database)) as database:
+            for name in ("schema.sql", "transition.sql"):
+                path = os.path.join(build.CHECKOUT, "src", "store", "sql", name)
+                with open(path, encoding="utf-8") as source:
+                    database.executescript(source.read())
+            database.execute("insert into books (slug, label, default_rendition) values ('b', 'B', 'text')")
+            database.execute("insert into settings (key, value, updated_at) values ('k', '1', 5)")
+            database.execute("insert into progress (path, scroll, updated_at) values ('b', 1, 5)")
+            database.commit()
+        self.assertEqual(backend.narrated(), (0, 0))
+        backend.same_order()
+        self.assertEqual(backend.query("select created_at, updated_at from books"), [(1, 1)])
+        backend.forget_reader()
+        for table in ("settings", "progress"):
+            self.assertEqual(backend.query(f"select count(*) from {table}"), [(0,)])
+        with contextlib.closing(sqlite3.connect(backend.database)) as database:
+            database.execute("pragma foreign_keys = off")
+            for number, status in enumerate(("done", "done", "queued")):
+                database.execute(
+                    "insert into audio_tasks (book_slug, rendition, lang, rel_path, content_hash,"
+                    " leaf_kind, voice, status, enqueued_at) values ('b', 'audio', 'en', ?, '', '', '', ?, 1)",
+                    (str(number), status),
+                )
+            database.commit()
+        self.assertEqual(backend.narrated(), (2, 3))
+
+
 class Build(Fixture):
     def builder(self, left=100):
         os.makedirs(self.out)
@@ -1641,6 +1756,11 @@ class Build(Fixture):
             builder.fetch("bun")
         self.assertEqual(os.listdir(os.path.join(self.cache, "downloads")), [])
         self.assertFalse(os.path.exists(os.path.join(builder.steps, "tool-bun")))
+
+    def test_a_changed_statement_of_the_store_builds_the_server_again(self):
+        sources = list(build.walk(build.CHECKOUT, build.SERVER_PATHS))
+        for name in ("schema.sql", "transition.sql", "queries.sql"):
+            self.assertIn(os.path.join("src", "store", "sql", name), sources)
 
     def test_a_build_stops_when_the_time_is_over(self):
         begun = time.monotonic()

@@ -50,7 +50,7 @@ async fn book_artwork(
     response.unwrap_or_else(|| (StatusCode::NOT_FOUND, missing).into_response())
 }
 
-/// A book's cover image (from rustfs). 404 when the book is unknown or coverless.
+/// A book's cover image (from the object store). 404 when the book is unknown or coverless.
 pub(crate) async fn api_cover(
     State(state): State<SharedState>,
     Query(q): Query<CoverQuery>,
@@ -103,7 +103,7 @@ pub(crate) async fn api_card_backdrop(
 }
 
 /// Media Session artwork — never 404s for a known book: the real cover from
-/// rustfs, else a deterministic slug-keyed gradient PNG (iOS lock-screen tiles
+/// the object store, else a deterministic slug-keyed gradient PNG (iOS lock-screen tiles
 /// need a real raster URL, not CSS/data:).
 pub(crate) async fn api_artwork(
     State(state): State<SharedState>,

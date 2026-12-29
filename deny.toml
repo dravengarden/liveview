@@ -31,7 +31,7 @@ highlight = "all"
 # These upstream stacks intentionally bridge protocol or platform generations.
 # Their full trees remain covered by advisory, license, and source policy.
 skip-tree = [
-  { name = "aws-sdk-s3" },
+  { name = "ring" },
   { name = "sqlx" },
   { name = "typst-syntax" },
   { name = "katex" },

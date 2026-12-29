@@ -1,59 +1,57 @@
-//! `liveview sync` orchestration — the git-driven incremental content deploy.
+//! `liveview sync`: publish the corpus, incrementally.
 //!
-//! Walks the resolved corpus, builds a Merkle DAG of its content, diffs it
-//! against the last-deployed DAG (from `merkle_nodes`), and applies only the
-//! difference: render changed markdown → pg, upload changed blobs → rustfs,
-//! pre-generate changed audiobook chapters (edge-tts) → rustfs, delete what's
-//! gone, GC orphaned blobs, then advance the deploy root. Re-running with no
-//! source change is a no-op (the root matches and the diff is empty).
+//! A run walks the resolved corpus and compares each file with its chapter row,
+//! which is what the server really serves. It renders the chapters that differ,
+//! writes their objects, and then changes every row and the deploy root in one
+//! batch. So readers see the previous library or the new one, and a run that
+//! stops early changed nothing. Audio is not generated here: the run queues it
+//! for the worker in the server.
 //!
-//! Crash-safety: the deploy root is written last, so an interrupted run leaves
-//! the old root in place and the next run re-reconciles from it (idempotent).
+//! The root names the whole corpus: it is the root of a Merkle DAG over all
+//! content and catalog metadata.
 
-use crate::store::blobs::put_blob;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::config::{BookState, Layout, RenditionKind, Resolved};
 use crate::content::renderer;
 use crate::shared::FileType;
-use crate::store::model::{AudioTask, AudioTaskUpsert, BookUpsert, ChapterRecord, ChapterState};
-use crate::store::objstore::ObjStore;
-use crate::store::pg::PgStore;
-use crate::sync::diff::{Plan, plan};
-use crate::sync::merkle::{Build, Dag, Leaf, Node};
+use crate::speech::SpeechConfig;
+use crate::store::bodies::Body;
+use crate::store::content::BlobStore;
+use crate::store::model::{AudioTask, ChapterState};
+use crate::store::publish::{BookRow, Changes, ChapterKey, ChapterRow, Lease, Target};
+use crate::store::speech::Policies;
+use crate::store::sqlite::{ServerState, SqliteStore};
+use crate::sync::merkle::{Build, Dag, Node};
 
-/// Identity-record separator inside a leaf `path` (round-trips on delete).
+/// Separator inside a leaf `path`.
 pub(crate) const SEP: char = '\u{1f}';
 
-/// How long an unreferenced blob survives after its last registration before
-/// the orphan GC may delete it. Far longer than the gap between a writer's
-/// upload and its chapter-row update (seconds).
-const BLOB_GC_GRACE_MS: i64 = 30 * 60 * 1000;
+/// How long an object without references survives after its last registration.
+/// Far longer than the time between writing an object and the row that names it.
+const GC_GRACE: Duration = Duration::from_secs(30 * 60);
 
-/// Connection + knobs for a sync run.
+/// How often a run decides again because a narration setting changed meanwhile.
+const ATTEMPTS: usize = 5;
+
+/// Settings of a sync run.
 pub struct SyncCfg {
-    pub database_url: String,
-    pub s3_endpoint: String,
-    pub s3_access_key: String,
-    pub s3_secret_key: String,
-    pub s3_bucket: String,
+    /// The store directory.
+    pub store: PathBuf,
     pub tts_voice: Option<String>,
     /// Pre-generate the TEXT read-aloud audio for every markdown chapter (not just
     /// the audiobook rendition). Big one-time backfill; incremental thereafter.
     pub text_audio: bool,
     /// Bumped when the renderer changes, to force a full re-render.
     pub render_version: i32,
-    /// Full-verify mode: treat every leaf as a candidate (each is still gated on
-    /// its chapter row, so only drifted rows are re-applied) and additionally
-    /// check baked audio marks against the current text. Row drift itself is
-    /// reconciled on every sync. See `SyncArgs`.
+    /// Also check that the objects of every chapter exist, and that baked marks
+    /// fit the current text. Rows are compared on every sync. See `SyncArgs`.
     pub repair: bool,
-    /// Re-render content (HTML rows) but DON'T (re)generate audio: skip the
-    /// audio enqueue and keep each chapter's existing mp3/marks (via upsert
-    /// COALESCE), marking changed leaves done immediately. For a change that
-    /// didn't touch the spoken prose (e.g. a mermaid label) so a full re-synth
-    /// would be pure waste. See `SyncArgs`.
+    /// Re-render content but queue no audio, and keep each chapter's existing
+    /// mp3/marks. For a change that didn't touch the spoken prose (e.g. a
+    /// mermaid label) so a full re-synth would be pure waste. See `SyncArgs`.
     pub no_audio: bool,
 }
 
@@ -64,8 +62,7 @@ pub struct SyncReport {
     /// Audio leaves enqueued for the background worker this run (sync no longer
     /// generates audio inline — it queues it for the in-server worker).
     pub enqueued: usize,
-    /// Candidate leaves whose chapter row already held their content (applied by
-    /// a prior, possibly interrupted, run) — skipped this run.
+    /// `--repair` only: chapters that were looked at and are still right.
     pub skipped: usize,
     /// `--repair` only: chapters whose baked marks no longer matched their text
     /// (count desync) — the stale bake was dropped and the leaf re-enqueued.
@@ -81,22 +78,92 @@ pub struct SyncReport {
     pub root: String,
 }
 
-/// How to apply a content leaf — the side table the Merkle layer doesn't carry.
-struct LeafApply {
-    book_slug: String,
-    rendition: String,
-    lang: String,
-    rel_path: String,
+/// One file of an edition.
+struct SourceFile {
+    rel: String,
+    path: PathBuf,
     file_type: FileType,
-    source: PathBuf,
-    /// `Some(voice)` ⇒ an audiobook `.spoken.md` (pre-generate mp3 + marks).
-    voice: Option<String>,
-    /// `Some(voice)` ⇒ a TEXT markdown chapter to pre-generate read-aloud audio
-    /// for (units-driven synth, like the server's on-demand path). Set only when
-    /// `cfg.text_audio` is on. Mutually exclusive with `voice` above.
-    text_voice: Option<String>,
-    /// blake3 of the source bytes (= the Merkle leaf hash input).
+    /// blake3 of the source bytes.
     content_hash: String,
+}
+
+#[derive(Default)]
+struct Artwork {
+    cover: Option<String>,
+    backdrop: Option<String>,
+    card_backdrop: Option<String>,
+}
+
+/// The corpus as read from disk. It stays the same while a run decides again.
+#[derive(Default)]
+struct Corpus {
+    /// By (book, rendition, language), path-ordered.
+    files: HashMap<(String, String, String), Vec<SourceFile>>,
+    /// By book.
+    artwork: HashMap<String, Artwork>,
+    /// (key, kind, language, text)
+    narration: Vec<(String, String, String, String)>,
+    text_tree: Option<String>,
+    audio_tree: Option<String>,
+    check_warnings: usize,
+}
+
+/// A chapter or an asset that the library should have.
+struct Leaf<'a> {
+    book: &'a str,
+    rendition: &'static str,
+    lang: &'a str,
+    file: &'a SourceFile,
+    /// The transform and its version, so a renderer or voice change moves the
+    /// root and runs an audio task again although the source is the same.
+    kind: String,
+    /// The voice of its narration, when the run queues narration for it.
+    voice: Option<String>,
+}
+
+impl Leaf<'_> {
+    fn path(&self) -> String {
+        leaf_path(self.book, self.rendition, self.lang, &self.file.rel)
+    }
+
+    fn key(&self) -> ChapterKey {
+        (
+            self.book.to_owned(),
+            self.rendition.to_owned(),
+            self.lang.to_owned(),
+            self.file.rel.clone(),
+        )
+    }
+
+    /// Rendered as text, also as the script of an audiobook.
+    fn is_rendered(&self) -> bool {
+        is_text(&self.file.file_type)
+    }
+
+    /// The source, if it is still the file that was scanned.
+    fn read(&self) -> Result<Vec<u8>, String> {
+        let bytes = read(&self.file.path)?;
+        if blake3::hash(&bytes).to_hex().as_str() != self.file.content_hash {
+            let path = self.file.path.display();
+            return Err(format!("{path} changed during the sync; run it again"));
+        }
+        Ok(bytes)
+    }
+
+    fn read_text(&self) -> Result<String, String> {
+        String::from_utf8(self.read()?)
+            .map_err(|error| format!("read {}: {error}", self.file.path.display()))
+    }
+}
+
+fn read(path: &Path) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))
+}
+
+fn mime(path: &Path) -> String {
+    mime_guess::from_path(path)
+        .first_or_octet_stream()
+        .to_string()
 }
 
 pub(crate) fn leaf_path(slug: &str, rendition: &str, lang: &str, rel: &str) -> String {
@@ -221,452 +288,613 @@ fn catalog_hash(
 
 fn catalog_marker(hash: String) -> Build {
     // The digest is a child name because tree names are identity-bearing. The
-    // empty subtree contributes no leaves to the reconcile apply/delete plan.
+    // empty subtree contributes no leaves, so nothing is applied for it.
     Build::Tree(vec![(hash, Build::Tree(Vec::new()))])
 }
 
-/// Run a full reconcile. Returns the counts applied.
+/// Publish the corpus. Returns the counts applied.
 pub async fn run(resolved: &Resolved, cfg: &SyncCfg) -> Result<SyncReport, String> {
-    let store = PgStore::open(&cfg.database_url)
+    let store = SqliteStore::open(&cfg.store).await?;
+    let lease = store.lease().await?;
+    let result = publish(&store, &lease, resolved, cfg).await;
+    // The lease ends by itself, so a failure here only delays the next run.
+    if let Err(error) = store.release(lease).await {
+        tracing::warn!(%error, "publish lease was not released");
+    }
+    result
+}
+
+async fn publish(
+    store: &SqliteStore,
+    lease: &Lease,
+    resolved: &Resolved,
+    cfg: &SyncCfg,
+) -> Result<SyncReport, String> {
+    // An interrupted collection may have condemned what this run writes again.
+    // If it cannot be finished, only a run that needs such an object fails.
+    let mut orphans = store
+        .finish_garbage(lease)
         .await
-        .map_err(|e| format!("connect pg: {e}"))?;
-    store.migrate().await.map_err(|e| format!("migrate: {e}"))?;
-    let obj = ObjStore::connect(
-        &cfg.s3_endpoint,
-        &cfg.s3_access_key,
-        &cfg.s3_secret_key,
-        &cfg.s3_bucket,
-    );
-    obj.ensure_bucket().await?;
-
-    // ── Walk the corpus → structure rows + leaves + apply map. ──────────────
-    let mut applies: BTreeMap<String, LeafApply> = BTreeMap::new();
-    let mut book_nodes: Vec<(String, Build)> = Vec::new();
-    let mut corpus_slugs: Vec<String> = Vec::new();
-    // Warn-only content check, accumulated as we read each source file (the
-    // SyncReport isn't built until after this walk). Folded into the report and
-    // logged below; a non-zero count never fails the sync.
-    let mut check_warnings = 0usize;
-
-    for book in &resolved.books {
-        corpus_slugs.push(book.slug.clone());
-
-        // The voice text read-aloud uses for this book: its audiobook rendition's
-        // voice if any, else the global default — same choice the server's
-        // on-demand `ensure_text_audio` makes, so pre-gen ≡ on-demand output.
-        let text_voice_for_book = book
-            .renditions
-            .iter()
-            .find(|r| r.kind == RenditionKind::Audio)
-            .and_then(|r| r.voice.clone())
-            .or_else(|| cfg.tts_voice.clone());
-
-        // Cover → rustfs (content-addressed). Referenced by books.cover_hash, so
-        // the orphan GC spares it (see orphan_asset_hashes).
-        let cover_hash = match &book.cover {
-            Some(p) => {
-                let bytes =
-                    std::fs::read(p).map_err(|e| format!("read cover {}: {e}", p.display()))?;
-                let mime = mime_guess::from_path(p).first_or_octet_stream().to_string();
-                Some(put_blob(&store, &obj, bytes, &mime).await?)
-            }
-            None => None,
+        .unwrap_or_else(|error| cleanup_failed(&error));
+    let corpus = scan(store, resolved).await?;
+    if corpus.check_warnings > 0 {
+        tracing::warn!(
+            "content check: {} diagnostic(s) across the corpus \
+             (warn-only — deploy continues; run `liveview check <dir>` for details)",
+            corpus.check_warnings
+        );
+    }
+    let mut written = HashMap::new();
+    for _ in 0..ATTEMPTS {
+        let seen = store.state().await?;
+        let policies = store.policies().await?;
+        let run = Run {
+            store,
+            resolved,
+            cfg,
+            corpus: &corpus,
         };
-        let (backdrop_hash, card_backdrop_hash) = match &book.backdrop {
-            Some(p) => {
-                let bytes =
-                    std::fs::read(p).map_err(|e| format!("read backdrop {}: {e}", p.display()))?;
-                let card_bytes = crate::artwork::card_backdrop(&bytes)
-                    .map_err(|e| format!("derive card backdrop {}: {e}", p.display()))?;
-                let mime = mime_guess::from_path(p).first_or_octet_stream().to_string();
-                let backdrop_hash = put_blob(&store, &obj, bytes, &mime).await?;
-                let card_backdrop_hash = put_blob(&store, &obj, card_bytes, "image/jpeg").await?;
-                (Some(backdrop_hash), Some(card_backdrop_hash))
-            }
-            None => (None, None),
-        };
-        store
-            .upsert_book(&BookUpsert {
-                slug: &book.slug,
-                label: &book.label,
-                description: book.description.as_deref(),
-                tags: &book.tags,
-                collection: book.collection.as_deref(),
-                author: book.author.as_deref(),
-                cover_hash: cover_hash.as_deref(),
-                backdrop_hash: backdrop_hash.as_deref(),
-                card_backdrop_hash: card_backdrop_hash.as_deref(),
-                default_rendition: book.default_rendition.as_str(),
-            })
-            .await
-            .map_err(|e| format!("upsert book {}: {e}", book.slug))?;
-
-        let desired_renditions: Vec<String> = book
-            .renditions
-            .iter()
-            .map(|rendition| rendition.kind.as_str().to_string())
-            .collect();
-        if book.speech != Default::default() {
-            store
-                .set_speech_scope(Some(&book.slug), None, None, &book.speech)
-                .await?;
-        }
-        store
-            .retain_renditions(&book.slug, &desired_renditions)
-            .await
-            .map_err(|e| format!("prune renditions {}: {e}", book.slug))?;
-
-        let mut rendition_nodes: Vec<(String, Build)> = Vec::new();
-        for (r_ord, rend) in book.renditions.iter().enumerate() {
-            let r_kind = rend.kind.as_str();
-            store
-                .upsert_rendition(
-                    &book.slug,
-                    r_kind,
-                    &rend.label,
-                    &rend.default_lang,
-                    rend.voice.as_deref(),
-                    rend.manifest,
-                    r_ord as i32,
-                )
-                .await
-                .map_err(|e| format!("upsert rendition {}/{r_kind}: {e}", book.slug))?;
-            // A declared policy is author-owned. With no manifest policy, keep
-            // the reader's durable server configuration across content syncs.
-            if rend.speech != crate::speech::SpeechConfig::default() {
-                store
-                    .set_speech_config(&book.slug, r_kind, &rend.speech)
-                    .await?;
-            }
-            let speech = store.speech_policy(&book.slug, r_kind).await?;
-
-            let desired_editions: Vec<String> = rend
-                .editions
+        let (changes, target, mut report) = run.decide(&seen, policies, &mut written).await?;
+        if store.publish(lease, &seen, &changes, &target).await? {
+            let configured: HashSet<&str> = changes
+                .policies
                 .iter()
-                .map(|edition| edition.lang.clone())
+                .map(|(book, _, _)| book.as_str())
                 .collect();
-            store
-                .retain_editions(&book.slug, r_kind, &desired_editions)
+            // The library is published, whatever becomes of the cleanup.
+            for book in configured {
+                if let Err(error) = store.prune_variants(Some(book), None).await {
+                    cleanup_failed(&error);
+                }
+            }
+            orphans += store
+                .collect_garbage(lease, GC_GRACE)
                 .await
-                .map_err(|e| format!("prune editions {}/{r_kind}: {e}", book.slug))?;
+                .unwrap_or_else(|error| cleanup_failed(&error));
+            report.orphans_gc = orphans;
+            return Ok(report);
+        }
+        if !store.holds(lease).await? {
+            return Err("another publish took over; nothing was changed".into());
+        }
+    }
+    Err("the store kept changing during the sync; nothing was changed".into())
+}
 
-            let mut edition_nodes: Vec<(String, Build)> = Vec::new();
-            for (e_ord, ed) in rend.editions.iter().enumerate() {
-                store
-                    .upsert_edition(&book.slug, r_kind, &ed.lang, &ed.label, e_ord as i32)
-                    .await
-                    .map_err(|e| {
-                        format!("upsert edition {}/{r_kind}/{}: {e}", book.slug, ed.lang)
-                    })?;
+/// Say that a cleanup is left to a later run. Nothing was collected.
+fn cleanup_failed(error: &str) -> usize {
+    tracing::warn!(%error, "cleanup failed; the library is not affected, and the next sync tries again");
+    0
+}
 
-                // Ingest this edition's read-aloud narration sidecar
-                // (`<book_root>/.narration/<lang>.json`, a skill's output) into the
-                // content-addressed `narration` table, so the text synth resolves
-                // each non-prose resource's spoken text by key — no model in the
-                // deploy path. Only the TEXT rendition has read-aloud narration;
-                // idempotent (ON CONFLICT), so re-syncs are cheap no-ops.
-                if RenditionKind::Text.is(r_kind)
-                    && let Some(book_root) = ed.source.parent()
+/// Read the corpus, and store what does not depend on any setting.
+async fn scan(store: &SqliteStore, resolved: &Resolved) -> Result<Corpus, String> {
+    let mut corpus = Corpus::default();
+    for book in &resolved.books {
+        let mut artwork = Artwork::default();
+        if let Some(path) = &book.cover {
+            artwork.cover = Some(store.put_blob(read(path)?, &mime(path)).await?);
+        }
+        if let Some(path) = &book.backdrop {
+            let bytes = read(path)?;
+            let card = crate::artwork::card_backdrop(&bytes)
+                .map_err(|e| format!("derive card backdrop {}: {e}", path.display()))?;
+            artwork.backdrop = Some(store.put_blob(bytes, &mime(path)).await?);
+            artwork.card_backdrop = Some(store.put_blob(card, "image/jpeg").await?);
+        }
+        corpus.artwork.insert(book.slug.clone(), artwork);
+        for rendition in &book.renditions {
+            let kind = rendition.kind.as_str();
+            for edition in &rendition.editions {
+                // The narration sidecar (`<book_root>/.narration/<lang>.json`, a
+                // skill's output) gives each non-prose resource its spoken text,
+                // so synthesis needs no model. Only read-aloud uses it.
+                if rendition.kind == RenditionKind::Text
+                    && let Some(root) = edition.source.parent()
                 {
-                    match crate::content::narration::Sidecar::load(book_root, &ed.lang) {
-                        Ok(sc) => {
-                            for (key, e) in &sc.entries {
-                                store
-                                    .upsert_narration(key, &e.kind, &ed.lang, &e.text)
-                                    .await
-                                    .map_err(|err| {
-                                        format!("upsert narration {}/{}: {err}", book.slug, ed.lang)
-                                    })?;
-                            }
+                    match crate::content::narration::Sidecar::load(root, &edition.lang) {
+                        Ok(sidecar) => {
+                            corpus
+                                .narration
+                                .extend(sidecar.entries.iter().map(|(key, entry)| {
+                                    (
+                                        key.clone(),
+                                        entry.kind.clone(),
+                                        edition.lang.clone(),
+                                        entry.text.clone(),
+                                    )
+                                }));
                         }
                         Err(e) => {
-                            tracing::warn!("narration sidecar {}/{}: {e}", book.slug, ed.lang)
+                            tracing::warn!("narration sidecar {}/{}: {e}", book.slug, edition.lang);
                         }
                     }
                 }
-
-                // Files included by this edition's globsets, relative to source.
-                let mut files: Vec<(String, PathBuf)> = Vec::new();
-                walk(&ed.source, &ed.source, ed, &mut files)?;
+                let mut files = Vec::new();
+                walk(&edition.source, &edition.source, edition, &mut files)?;
                 files.sort_by(|a, b| a.0.cmp(&b.0));
-
-                let mut leaf_nodes: Vec<(String, Build)> = Vec::new();
-                for (rel, abs) in files {
-                    let bytes =
-                        std::fs::read(&abs).map_err(|e| format!("read {}: {e}", abs.display()))?;
-                    let content_hash = blake3::hash(&bytes).to_hex().to_string();
-                    let ft = FileType::from_path(&rel);
-
-                    // Warn-only structural check on the bytes we just read. Logs
-                    // each finding with its source location; never blocks deploy.
-                    if let Ok(src) = std::str::from_utf8(&bytes) {
-                        let dir = abs.parent().unwrap_or_else(|| Path::new("."));
-                        for d in crate::check::check_source(&rel, src, dir, ft.clone()) {
+                let mut sources = Vec::with_capacity(files.len());
+                for (rel, path) in files {
+                    let bytes = read(&path)?;
+                    let file_type = FileType::from_path(&rel);
+                    // Warn-only structural check. It never blocks a deploy.
+                    if let Ok(text) = std::str::from_utf8(&bytes) {
+                        let dir = path.parent().unwrap_or_else(|| Path::new("."));
+                        for d in crate::check::check_source(&rel, text, dir, file_type.clone()) {
                             tracing::warn!(
                                 rule = %d.rule,
-                                "check {}/{}/{} {}:{}:{}: {}",
-                                book.slug, r_kind, ed.lang, d.file, d.line, d.col, d.message
+                                "check {}/{kind}/{} {}:{}:{}: {}",
+                                book.slug, edition.lang, d.file, d.line, d.col, d.message
                             );
-                            check_warnings += 1;
+                            corpus.check_warnings += 1;
                         }
                     }
-                    let is_audio = rend.kind == RenditionKind::Audio && rel.ends_with(".spoken.md");
-                    let voice = if is_audio {
-                        Some(speech.resolve(
-                            &ed.lang,
-                            &rel,
-                            rend.voice.as_deref().or(cfg.tts_voice.as_deref()),
-                        ))
-                    } else {
-                        None
-                    };
-                    // Text read-aloud pre-gen target: a markdown chapter of the
-                    // text rendition, when enabled. (Never an audiobook chapter —
-                    // that's `voice` above.)
-                    let text_voice = (cfg.text_audio
-                        && rend.kind == RenditionKind::Text
-                        && matches!(&ft, FileType::Markdown))
-                    .then(|| {
-                        speech.resolve(
-                            &ed.lang,
-                            &rel,
-                            rend.voice.as_deref().or(text_voice_for_book.as_deref()),
-                        )
-                    });
-
-                    // Leaf kind folds the transform + version so a renderer or
-                    // voice change re-applies the leaf even with identical source.
-                    // A text-audio leaf folds its voice too, so enabling pre-gen
-                    // (or changing the voice) re-applies the leaf and backfills it.
-                    let kind = if is_audio {
-                        format!(
-                            "audio:{}:{}:{}",
-                            cfg.render_version,
-                            voice.as_deref().unwrap_or(""),
-                            crate::AUDIO_ENCODING_VERSION,
-                        )
-                    } else if let Some(tv) = &text_voice {
-                        format!(
-                            "text:{}:tts:{tv}:{}",
-                            cfg.render_version,
-                            crate::AUDIO_ENCODING_VERSION
-                        )
-                    } else if is_text(&ft) {
-                        format!("text:{}", cfg.render_version)
-                    } else {
-                        "asset".to_string()
-                    };
-
-                    let path = leaf_path(&book.slug, r_kind, &ed.lang, &rel);
-                    leaf_nodes.push((
-                        rel.clone(),
-                        Build::Leaf {
-                            path: path.clone(),
-                            kind,
-                            content_hash: content_hash.clone(),
-                        },
-                    ));
-                    applies.insert(
+                    sources.push(SourceFile {
+                        content_hash: blake3::hash(&bytes).to_hex().to_string(),
+                        rel,
                         path,
-                        LeafApply {
-                            book_slug: book.slug.clone(),
-                            rendition: r_kind.to_string(),
-                            lang: ed.lang.clone(),
-                            rel_path: rel,
-                            file_type: ft,
-                            source: abs,
-                            voice,
-                            text_voice,
-                            content_hash,
-                        },
-                    );
+                        file_type,
+                    });
                 }
-                edition_nodes.push((ed.lang.clone(), Build::Tree(leaf_nodes)));
+                corpus.files.insert(
+                    (book.slug.clone(), kind.to_owned(), edition.lang.clone()),
+                    sources,
+                );
             }
-            rendition_nodes.push((r_kind.to_string(), Build::Tree(edition_nodes)));
-        }
-        rendition_nodes.push((
-            "@catalog".to_string(),
-            catalog_marker(catalog_hash(
-                book,
-                cover_hash.as_deref(),
-                backdrop_hash.as_deref(),
-                card_backdrop_hash.as_deref(),
-            )),
-        ));
-        book_nodes.push((book.slug.clone(), Build::Tree(rendition_nodes)));
-    }
-
-    let new = Dag::build(Build::Tree(book_nodes));
-
-    // Store the sidebar forest now — it's cheap, filesystem-derived, and
-    // independent of the slow content apply below, so the reader's sidebar works
-    // as soon as a sync starts (even while audiobook TTS backfills for minutes).
-    for kind in [RenditionKind::Text, RenditionKind::Audio] {
-        let tree = crate::content::tree::build_virtual_tree(&resolved.books, kind);
-        let json = serde_json::to_string(&tree).map_err(|e| format!("encode tree: {e}"))?;
-        store
-            .set_site_tree(kind.as_str(), &json)
-            .await
-            .map_err(|e| format!("set site_tree {}: {e}", kind.as_str()))?;
-    }
-
-    // ── Load the last-deployed DAG + the live chapter rows, and plan. ────────
-    //
-    // The Merkle diff names what changed since the last deploy, but the
-    // chapters table is the truth of what is actually served. Stored Merkle
-    // nodes only say "this leaf was applied at some point": an A→B→A revert
-    // finds A's old node, and a lost row keeps its node. So every candidate
-    // leaf is gated on its ROW (see `row_current`), and the plan is widened by
-    // any leaf whose row drifted from the corpus. Deletes are likewise computed
-    // from rows (actual − expected), so rows the stored DAG never recorded (an
-    // audio leaf deleted before its node was committed) are removed too.
-    let stored = load_stored(&store).await?;
-    let rows = load_rows(&store).await?;
-    let leaves = leaves_by_path(&new);
-    let diff = plan(&new, &stored);
-    let put = put_candidates(&leaves, &diff, &applies, &rows, cfg)?;
-    let extra: Vec<&ChapterState> = rows
-        .iter()
-        .filter(|(path, _)| !leaves.contains_key(path.as_str()))
-        .map(|(_, row)| row)
-        .collect();
-    let drifted = put.len().saturating_sub(diff.put.len());
-    if !cfg.repair && (drifted > 0 || extra.len() > diff.delete.len()) {
-        tracing::warn!(
-            drifted,
-            extra_rows = extra.len(),
-            "chapter rows differ from the deployed Merkle state; reconciling"
-        );
-    }
-
-    // ── Stamp book deploy-times. created_at on a book's first appearance;
-    // updated_at on each sync where its subtree hash differs from the last
-    // deploy (the root's per-book child hash). Pure pg metadata. ─────────────
-    {
-        let now = crate::store::pg::now_millis();
-        let root_children =
-            |dag: &crate::sync::merkle::Dag| -> std::collections::HashMap<String, String> {
-                match dag.nodes.get(&dag.root) {
-                    Some(crate::sync::merkle::Node::Tree(c)) => c.iter().cloned().collect(),
-                    _ => std::collections::HashMap::new(),
-                }
-            };
-        let new_books = root_children(&new);
-        let stored_books = root_children(&stored);
-        for (slug, hash) in &new_books {
-            let changed = stored_books.get(slug) != Some(hash);
-            store
-                .mark_book(slug, now, changed)
-                .await
-                .map_err(|e| format!("mark book {slug}: {e}"))?;
         }
     }
-
-    // ── Apply. ──────────────────────────────────────────────────────────────
-    let mut report = SyncReport {
-        books: resolved.books.len(),
-        check_warnings,
-        ..Default::default()
-    };
-    if check_warnings > 0 {
-        tracing::warn!(
-            "content check: {check_warnings} diagnostic(s) across the corpus \
-             (warn-only — deploy continues; run `liveview check <dir>` for details)"
-        );
+    for (kind, tree) in [
+        (RenditionKind::Text, &mut corpus.text_tree),
+        (RenditionKind::Audio, &mut corpus.audio_tree),
+    ] {
+        let forest = crate::content::tree::build_virtual_tree(&resolved.books, kind);
+        let json = serde_json::to_string(&forest).map_err(|e| format!("encode tree: {e}"))?;
+        *tree = Some(store.put_tree(&json).await?);
     }
-    // Fast pass: structure + text + binaries + audio chapter ROWS (no mp3 yet),
-    // so the reader is fully navigable in seconds.
-    apply_plan(
-        &put,
-        &extra,
-        &applies,
-        &rows,
-        &store,
-        &obj,
-        cfg,
-        &mut report,
-    )
-    .await?;
-    // Audio is no longer generated here — sync only ENQUEUES each audio leaf
-    // that lacks current audio onto the `audio_tasks` queue. The in-server
-    // worker drains it in the background (so this oneshot returns in seconds and
-    // never blocks the deploy; the on-demand HTTP fallback still covers a
-    // chapter requested before its task runs). `cfg.text_audio` still gates
-    // whether text read-aloud is queued. --no-audio skips this entirely:
-    // existing mp3/marks are preserved (upsert COALESCE).
-    if !cfg.no_audio {
-        enqueue_audio(&leaves, &applies, &store, &obj, cfg, &mut report).await?;
-    }
-    store
-        .delete_orphan_audio_tasks()
-        .await
-        .map_err(|e| format!("delete orphan audio tasks: {e}"))?;
+    Ok(corpus)
+}
 
-    // Persist the TREE Merkle nodes. Leaf nodes are committed per-leaf as their
-    // content lands (audio leaves only after their mp3), so an interrupted run
-    // resumes instead of marking un-generated audio as done.
-    for (hash, node) in &new.nodes {
-        if matches!(node, crate::sync::merkle::Node::Leaf(_)) {
-            continue;
+struct Run<'a> {
+    store: &'a SqliteStore,
+    resolved: &'a Resolved,
+    cfg: &'a SyncCfg,
+    corpus: &'a Corpus,
+}
+
+impl<'a> Run<'a> {
+    /// Decide what to change, and write the objects of the changed chapters.
+    /// `written` keeps their rows for the case that the run decides again.
+    async fn decide(
+        &self,
+        seen: &ServerState,
+        policies: Policies,
+        written: &mut HashMap<String, ChapterRow>,
+    ) -> Result<(Changes, Target, SyncReport), String> {
+        let mut report = SyncReport {
+            books: self.resolved.books.len(),
+            check_warnings: self.corpus.check_warnings,
+            ..Default::default()
+        };
+        let mut changes = Changes {
+            narration: self.corpus.narration.clone(),
+            ..Default::default()
+        };
+        let policies = self.declare_policies(policies, &mut changes).await?;
+        let (leaves, dag) = self.catalog(&policies, &mut changes);
+        self.drop_catalog(&mut changes).await?;
+
+        let rows: HashMap<String, ChapterState> = self
+            .store
+            .chapter_states()
+            .await?
+            .into_iter()
+            .map(|row| {
+                let path = leaf_path(&row.book_slug, &row.rendition, &row.lang, &row.rel_path);
+                (path, row)
+            })
+            .collect();
+        for (path, leaf) in &leaves {
+            if self.is_current(leaf, rows.get(path)).await? {
+                report.skipped += usize::from(self.cfg.repair);
+                continue;
+            }
+            if !written.contains_key(path) {
+                written.insert(path.clone(), self.write(leaf).await?);
+            }
+            changes.chapters.push(written[path].clone());
+            // A chapter with narration to come is counted when it is queued.
+            report.put += usize::from(self.cfg.no_audio || leaf.voice.is_none());
         }
-        let (kind, payload) = encode_node(node);
-        store
-            .put_merkle_node(hash, kind, &payload)
-            .await
-            .map_err(|e| format!("put merkle node: {e}"))?;
-    }
-
-    // Prune books dropped from the corpus (cascades renditions/editions,
-    // chapters, and audio tasks; the chapters were normally already deleted as
-    // extra rows above).
-    for slug in store.book_slugs().await.map_err(|e| e.to_string())? {
-        if !corpus_slugs.contains(&slug) {
-            store.delete_book(&slug).await.map_err(|e| e.to_string())?;
+        for (path, row) in &rows {
+            if !leaves.contains_key(path) {
+                changes.drop_chapters.push((
+                    row.book_slug.clone(),
+                    row.rendition.clone(),
+                    row.lang.clone(),
+                    row.rel_path.clone(),
+                ));
+            }
         }
-    }
-
-    // GC blobs nothing references anymore (in pg and rustfs) — but only once
-    // they have been unreferenced for a grace period: the in-server audio
-    // worker and on-demand synth upload a blob before the chapter row points
-    // at it, and must not lose it to a sync running in between.
-    let cutoff = crate::store::pg::now_millis() - BLOB_GC_GRACE_MS;
-    for hash in store
-        .orphan_asset_hashes(cutoff)
-        .await
-        .map_err(|e| e.to_string())?
-    {
-        if store
-            .gc_orphan_asset(&hash, cutoff, || obj.delete(&hash))
-            .await
-            .map_err(|e| format!("gc blob {hash}: {e}"))?
+        report.deleted = changes.drop_chapters.len();
+        if seen.root_hash.as_ref() == Some(&dag.root)
+            && !(changes.chapters.is_empty() && changes.drop_chapters.is_empty())
         {
-            report.orphans_gc += 1;
+            tracing::warn!(
+                changed = changes.chapters.len(),
+                extra = changes.drop_chapters.len(),
+                "chapter rows differ from the deployed root; reconciling"
+            );
         }
+        if !self.cfg.no_audio {
+            self.queue_audio(&leaves, &rows, &mut changes, &mut report)
+                .await?;
+        }
+        report.root.clone_from(&dag.root);
+        let target = Target {
+            root: dag.root,
+            text_tree: self.corpus.text_tree.clone(),
+            audio_tree: self.corpus.audio_tree.clone(),
+        };
+        Ok((changes, target, report))
     }
 
-    // Advance the root LAST — crash before this and the next run re-reconciles.
-    store
-        .set_deploy_root(&new.root)
-        .await
-        .map_err(|e| format!("set deploy root: {e}"))?;
-    // Nodes of superseded deploys are dead weight once the new root is live
-    // (nothing trusts a node as "applied" anymore). Best-effort: a failure only
-    // leaves garbage for the next run.
-    let keep: Vec<String> = new.nodes.keys().cloned().collect();
-    if let Err(e) = store.prune_merkle_nodes(&keep).await {
-        tracing::warn!(error = %e, "prune superseded merkle nodes failed");
+    /// The voice of a rendition that names none is the audiobook's, then the
+    /// server's: the same choice as the server makes on demand.
+    fn voice(&self, book: &BookState, own: Option<&String>) -> Option<String> {
+        own.or_else(|| {
+            let audio = |r: &&crate::config::RenditionState| r.kind == RenditionKind::Audio;
+            book.renditions.iter().find(audio)?.voice.as_ref()
+        })
+        .or(self.cfg.tts_voice.as_ref())
+        .cloned()
     }
-    report.root = new.root;
 
-    // The content is committed at this point, but clients must not be told the
-    // deploy completed cleanly if the running server could not be nudged to
-    // reload its catalog. Re-running sync is idempotent and retries this signal.
-    store
-        .notify_reload()
-        .await
-        .map_err(|e| format!("content committed but reload notification failed: {e}"))?;
-    Ok(report)
+    /// A declared policy is author-owned. Without one, the policy that readers
+    /// set on the server stays.
+    async fn declare_policies(
+        &self,
+        mut policies: Policies,
+        changes: &mut Changes,
+    ) -> Result<Policies, String> {
+        let mut voices = HashMap::new();
+        for book in &self.resolved.books {
+            let mut declare = |rendition: &str, config: &SpeechConfig| {
+                if *config == SpeechConfig::default()
+                    || policies.get(&book.slug, rendition) == *config
+                {
+                    return Ok(());
+                }
+                config.validate()?;
+                let text = serde_json::to_string(config).map_err(|e| e.to_string())?;
+                policies.set(&book.slug, rendition, config.clone());
+                changes
+                    .policies
+                    .push((book.slug.clone(), rendition.to_owned(), text));
+                Ok::<_, String>(())
+            };
+            declare("", &book.speech)?;
+            for rendition in &book.renditions {
+                let kind = rendition.kind.as_str();
+                declare(kind, &rendition.speech)?;
+                voices.insert(
+                    (book.slug.clone(), kind.to_owned()),
+                    self.voice(book, rendition.voice.as_ref()),
+                );
+            }
+        }
+        let configured: HashSet<&String> = changes.policies.iter().map(|(b, _, _)| b).collect();
+        let mut unwanted = Vec::new();
+        for book in configured {
+            unwanted.extend(
+                self.store
+                    .unwanted_variants(Some(book), None, &policies, &voices)
+                    .await?,
+            );
+        }
+        changes.drop_variants = unwanted;
+        Ok(policies)
+    }
+
+    /// The rows of books, renditions and editions, every leaf by its path, and
+    /// the DAG over all of it.
+    fn catalog(
+        &self,
+        policies: &Policies,
+        changes: &mut Changes,
+    ) -> (BTreeMap<String, Leaf<'a>>, Dag) {
+        let (corpus, resolved, cfg) = (self.corpus, self.resolved, self.cfg);
+        let mut leaves = BTreeMap::new();
+        let mut book_nodes = Vec::new();
+        for book in &resolved.books {
+            let mut rendition_nodes = Vec::new();
+            for (ord, rendition) in book.renditions.iter().enumerate() {
+                let kind = rendition.kind.as_str();
+                changes.renditions.push((
+                    book.slug.clone(),
+                    kind.to_owned(),
+                    rendition.label.clone(),
+                    rendition.default_lang.clone(),
+                    rendition.voice.clone(),
+                    rendition.manifest,
+                    ord as i32,
+                ));
+                let policy = policies.of(&book.slug, kind);
+                let voice = self.voice(book, rendition.voice.as_ref());
+                let mut edition_nodes = Vec::new();
+                for (ord, edition) in rendition.editions.iter().enumerate() {
+                    changes.editions.push((
+                        book.slug.clone(),
+                        kind.to_owned(),
+                        edition.lang.clone(),
+                        edition.label.clone(),
+                        ord as i32,
+                    ));
+                    let key = (book.slug.clone(), kind.to_owned(), edition.lang.clone());
+                    let mut leaf_nodes = Vec::new();
+                    for file in corpus.files.get(&key).into_iter().flatten() {
+                        let resolve = || policy.resolve(&edition.lang, &file.rel, voice.as_deref());
+                        let (version, encoding) =
+                            (cfg.render_version, crate::AUDIO_ENCODING_VERSION);
+                        let is_book = rendition.kind == RenditionKind::Audio
+                            && file.rel.ends_with(".spoken.md");
+                        let read_aloud = cfg.text_audio
+                            && rendition.kind == RenditionKind::Text
+                            && file.file_type == FileType::Markdown;
+                        let (leaf_kind, voice) = if is_book {
+                            let voice = resolve();
+                            (format!("audio:{version}:{voice}:{encoding}"), Some(voice))
+                        } else if read_aloud {
+                            let voice = resolve();
+                            (
+                                format!("text:{version}:tts:{voice}:{encoding}"),
+                                Some(voice),
+                            )
+                        } else if is_text(&file.file_type) {
+                            (format!("text:{version}"), None)
+                        } else {
+                            ("asset".to_owned(), None)
+                        };
+                        let leaf = Leaf {
+                            book: &book.slug,
+                            rendition: kind,
+                            lang: &edition.lang,
+                            file,
+                            kind: leaf_kind,
+                            voice,
+                        };
+                        leaf_nodes.push((
+                            file.rel.clone(),
+                            Build::Leaf {
+                                path: leaf.path(),
+                                kind: leaf.kind.clone(),
+                                content_hash: file.content_hash.clone(),
+                            },
+                        ));
+                        leaves.insert(leaf.path(), leaf);
+                    }
+                    edition_nodes.push((edition.lang.clone(), Build::Tree(leaf_nodes)));
+                }
+                rendition_nodes.push((kind.to_owned(), Build::Tree(edition_nodes)));
+            }
+            let artwork = &corpus.artwork[&book.slug];
+            rendition_nodes.push((
+                "@catalog".to_owned(),
+                catalog_marker(catalog_hash(
+                    book,
+                    artwork.cover.as_deref(),
+                    artwork.backdrop.as_deref(),
+                    artwork.card_backdrop.as_deref(),
+                )),
+            ));
+            book_nodes.push((book.slug.clone(), Build::Tree(rendition_nodes)));
+        }
+        let dag = Dag::build(Build::Tree(book_nodes));
+        let subtrees: HashMap<&String, &String> = match dag.nodes.get(&dag.root) {
+            Some(Node::Tree(children)) => {
+                children.iter().map(|(name, hash)| (name, hash)).collect()
+            }
+            _ => HashMap::new(),
+        };
+        for book in &resolved.books {
+            let artwork = &corpus.artwork[&book.slug];
+            changes.books.push(BookRow {
+                slug: book.slug.clone(),
+                label: book.label.clone(),
+                description: book.description.clone(),
+                tags: book.tags.clone(),
+                collection: book.collection.clone(),
+                author: book.author.clone(),
+                cover_hash: artwork.cover.clone(),
+                backdrop_hash: artwork.backdrop.clone(),
+                card_backdrop_hash: artwork.card_backdrop.clone(),
+                default_rendition: book.default_rendition.as_str().to_owned(),
+                subtree_hash: subtrees[&book.slug].clone(),
+            });
+        }
+        (leaves, dag)
+    }
+
+    /// The books, renditions and editions that the corpus no longer has.
+    async fn drop_catalog(&self, changes: &mut Changes) -> Result<(), String> {
+        let books: HashSet<_> = changes.books.iter().map(|row| &row.slug).collect();
+        let renditions: HashSet<_> = changes.renditions.iter().map(|r| (&r.0, &r.1)).collect();
+        let editions: HashSet<_> = changes
+            .editions
+            .iter()
+            .map(|r| (&r.0, &r.1, &r.2))
+            .collect();
+        let mut drop_books = self.store.book_keys().await?;
+        drop_books.retain(|slug| !books.contains(slug));
+        let mut drop_renditions = self.store.rendition_keys().await?;
+        drop_renditions.retain(|(book, kind)| !renditions.contains(&(book, kind)));
+        let mut drop_editions = self.store.edition_keys().await?;
+        drop_editions.retain(|(book, kind, lang)| !editions.contains(&(book, kind, lang)));
+        changes.drop_books = drop_books;
+        changes.drop_renditions = drop_renditions;
+        changes.drop_editions = drop_editions;
+        Ok(())
+    }
+
+    async fn is_current(
+        &self,
+        leaf: &Leaf<'_>,
+        row: Option<&ChapterState>,
+    ) -> Result<bool, String> {
+        let Some(row) = row else { return Ok(false) };
+        if !row_current(
+            Some(row),
+            &leaf.file.content_hash,
+            leaf.is_rendered(),
+            self.cfg.render_version,
+        ) {
+            return Ok(false);
+        }
+        Ok(!self.cfg.repair || !self.lacks([&row.body_hash, &row.asset_hash]).await?)
+    }
+
+    /// Whether the file of an object is lost.
+    async fn lacks(&self, hashes: [&Option<String>; 2]) -> Result<bool, String> {
+        for hash in hashes.into_iter().flatten() {
+            if self.store.files().size(hash).await?.is_none() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Render a chapter, or take an asset as it is, and store the object.
+    async fn write(&self, leaf: &Leaf<'_>) -> Result<ChapterRow, String> {
+        let mut row = ChapterRow {
+            book_slug: leaf.book.to_owned(),
+            rendition: leaf.rendition.to_owned(),
+            lang: leaf.lang.to_owned(),
+            rel_path: leaf.file.rel.clone(),
+            file_type: leaf.file.file_type.as_wire().to_string(),
+            content_hash: leaf.file.content_hash.clone(),
+            render_version: self.cfg.render_version,
+            body_hash: None,
+            html_bytes: None,
+            asset_hash: None,
+        };
+        if leaf.is_rendered() {
+            let source = leaf.read_text()?;
+            let html = renderer::render_file(&source, &leaf.file.file_type);
+            row.html_bytes = Some(html.len() as i64);
+            let body = Body::new(Some(html), Some(source));
+            row.body_hash = Some(self.store.put_body(&body).await?);
+        } else {
+            let mime = mime(Path::new(&leaf.file.rel));
+            row.asset_hash = Some(self.store.put_blob(leaf.read()?, &mime).await?);
+        }
+        Ok(row)
+    }
+
+    /// Queue every leaf that needs narration and has none for this text and
+    /// voice. An identical task is left alone, whatever its state: it is queued,
+    /// running, done without speech, or failed until a retry.
+    async fn queue_audio(
+        &self,
+        leaves: &BTreeMap<String, Leaf<'_>>,
+        rows: &HashMap<String, ChapterState>,
+        changes: &mut Changes,
+        report: &mut SyncReport,
+    ) -> Result<(), String> {
+        let tasks: HashMap<String, AudioTask> = self
+            .store
+            .all_audio_tasks()
+            .await?
+            .into_iter()
+            .map(|t| {
+                let path = leaf_path(&t.book_slug, &t.rendition, &t.lang, &t.rel_path);
+                (path, t)
+            })
+            .collect();
+        for (path, leaf) in leaves {
+            let Some(voice) = &leaf.voice else { continue };
+            let task = tasks.get(path);
+            // This publish drops the audio of a chapter whose text changed.
+            let baked = rows.get(path).filter(|row| {
+                row.content_hash == leaf.file.content_hash && row.audio_hash.is_some()
+            });
+            // Audio from before voices were recorded has the voice of its last
+            // task. Record it, so that a later voice change is noticed. The old
+            // audio is served until the new one replaces it.
+            let mut baked_voice = baked.and_then(|row| row.audio_voice.as_ref());
+            if let (Some(_), None, Some(task)) = (baked, baked_voice, task) {
+                let (book, rendition, lang, rel) = leaf.key();
+                changes
+                    .audio_voices
+                    .push((book, rendition, lang, rel, task.voice.clone()));
+                baked_voice = Some(&task.voice);
+            }
+            let baked = baked.filter(|row| {
+                row.marks_hash.is_some() && baked_voice.is_none_or(|baked| baked == voice)
+            });
+            let mut force = false;
+            if let Some(row) = baked {
+                // Audio without its object serves errors forever, and its done
+                // task never runs again.
+                if row.audio_dangling
+                    || (self.cfg.repair && self.lacks([&row.audio_hash, &row.marks_hash]).await?)
+                {
+                    report.dangling_audio += 1;
+                    tracing::warn!(path = %path, "audio blob missing — re-baking");
+                } else if self.cfg.repair && self.marks_are_stale(leaf, row).await? {
+                    report.stale_audio += 1;
+                    tracing::warn!(path = %path, "repair: stale audio marks — re-baking");
+                } else {
+                    continue;
+                }
+                let (book, rendition, lang, rel) = leaf.key();
+                let audio = row.audio_hash.clone().unwrap_or_default();
+                changes
+                    .clear_audio
+                    .push((book, rendition, lang, rel, audio));
+                force = true;
+            }
+            let same_task = task.is_some_and(|task| {
+                task.content_hash == leaf.file.content_hash && task.leaf_kind == leaf.kind
+            });
+            if same_task && !force {
+                continue;
+            }
+            let (book, rendition, lang, rel) = leaf.key();
+            changes.audio_tasks.push((
+                book,
+                rendition,
+                lang,
+                rel,
+                leaf.file.content_hash.clone(),
+                leaf.kind.clone(),
+                voice.clone(),
+            ));
+            if force {
+                changes.requeue_audio.push(leaf.key());
+            }
+            report.enqueued += 1;
+        }
+        Ok(())
+    }
+
+    /// Whether the marks count other segments than the reader shows (sentences
+    /// of a script, units of a text). One segment more or less shifts every
+    /// highlight after it. A reworded sentence only shifts the timing and is not
+    /// noticed here.
+    async fn marks_are_stale(&self, leaf: &Leaf<'_>, row: &ChapterState) -> Result<bool, String> {
+        let Some(hash) = &row.marks_hash else {
+            return Ok(false);
+        };
+        let text = leaf.read_text()?;
+        let expected = if leaf.rendition == RenditionKind::Audio.as_str() {
+            crate::content::spoken::spoken_sentences(&text).len()
+        } else {
+            crate::content::spoken::spoken_units(&text).len()
+        };
+        let bytes = self.store.files().get(hash).await?;
+        let marks: Vec<serde_json::Value> =
+            serde_json::from_slice(&bytes).map_err(|e| format!("decode marks: {e}"))?;
+        Ok(marks.len() != expected)
+    }
 }
 
 /// Recursively collect files under `root` that this edition includes, keyed by
@@ -696,33 +924,6 @@ pub(crate) fn walk(
     Ok(())
 }
 
-/// Chapter rows keyed by their leaf path.
-async fn load_rows(store: &PgStore) -> Result<HashMap<String, ChapterState>, String> {
-    Ok(store
-        .chapter_states()
-        .await
-        .map_err(|e| format!("load chapter rows: {e}"))?
-        .into_iter()
-        .map(|row| {
-            (
-                leaf_path(&row.book_slug, &row.rendition, &row.lang, &row.rel_path),
-                row,
-            )
-        })
-        .collect())
-}
-
-/// Every content leaf of `dag`, keyed (and so ordered) by leaf path.
-fn leaves_by_path(dag: &Dag) -> BTreeMap<String, &Leaf> {
-    dag.nodes
-        .values()
-        .filter_map(|node| match node {
-            Node::Leaf(l) => Some((l.path.clone(), l)),
-            Node::Tree(_) => None,
-        })
-        .collect()
-}
-
 /// Whether a chapter row already holds this leaf's content: same source bytes
 /// and, for rendered (text / audiobook script) rows, the same renderer version.
 /// Binary assets are not rendered, so a renderer bump leaves them current.
@@ -733,359 +934,10 @@ fn row_current(
     render_version: i32,
 ) -> bool {
     row.is_some_and(|row| {
-        row.content_hash == content_hash && (!rendered || row.render_version == render_version)
+        !row.content_missing
+            && row.content_hash == content_hash
+            && (!rendered || row.render_version == render_version)
     })
-}
-
-fn leaf_row_current(
-    a: &LeafApply,
-    rows: &HashMap<String, ChapterState>,
-    path: &str,
-    cfg: &SyncCfg,
-) -> bool {
-    let rendered = a.voice.is_some() || is_text(&a.file_type);
-    row_current(
-        rows.get(path),
-        &a.content_hash,
-        rendered,
-        cfg.render_version,
-    )
-}
-
-/// The leaves to (re)apply: every leaf under `--repair`, otherwise the Merkle
-/// diff's puts plus any leaf whose row drifted from the corpus. Path-ordered.
-fn put_candidates(
-    leaves: &BTreeMap<String, &Leaf>,
-    diff: &Plan,
-    applies: &BTreeMap<String, LeafApply>,
-    rows: &HashMap<String, ChapterState>,
-    cfg: &SyncCfg,
-) -> Result<Vec<Leaf>, String> {
-    let mut put: BTreeMap<&str, &Leaf> = diff.put.iter().map(|l| (l.path.as_str(), l)).collect();
-    for (path, leaf) in leaves {
-        let a = applies
-            .get(path)
-            .ok_or_else(|| format!("internal: no apply for {path}"))?;
-        if cfg.repair || !leaf_row_current(a, rows, path, cfg) {
-            put.insert(path.as_str(), leaf);
-        }
-    }
-    Ok(put.into_values().cloned().collect())
-}
-
-// Each argument is a distinct piece of reconcile state; bundling them into a
-// struct for this single call site would only add indirection.
-#[allow(clippy::too_many_arguments)]
-async fn apply_plan(
-    put: &[Leaf],
-    extra: &[&ChapterState],
-    applies: &BTreeMap<String, LeafApply>,
-    rows: &HashMap<String, ChapterState>,
-    store: &PgStore,
-    obj: &ObjStore,
-    cfg: &SyncCfg,
-    report: &mut SyncReport,
-) -> Result<(), String> {
-    for leaf in put {
-        let a = applies
-            .get(&leaf.path)
-            .ok_or_else(|| format!("internal: no apply for {}", leaf.path))?;
-        // Resume + revert safety: skip only when the ROW already holds this
-        // leaf's content (a prior, possibly interrupted, run applied it). A
-        // Merkle node alone proves nothing — it survives a later edit, so an
-        // A→B→A revert would otherwise keep serving B.
-        if leaf_row_current(a, rows, &leaf.path, cfg) {
-            report.skipped += 1;
-            continue;
-        }
-        apply_leaf(a, store, obj, cfg).await?;
-        // Audio chapters (audiobook OR text read-aloud pre-gen) land their row
-        // here; their Merkle node is committed by the worker once the audio is
-        // generated. Leaves with no audio are fully applied → commit now. Under
-        // --no-audio the existing mp3/marks are kept via upsert COALESCE, so an
-        // audio leaf IS fully applied here too.
-        if cfg.no_audio || (a.voice.is_none() && a.text_voice.is_none()) {
-            commit_leaf(store, leaf, &crate::sync::merkle::leaf_hash(leaf)).await?;
-            report.put += 1;
-        }
-    }
-    // Rows the corpus no longer declares — whether or not the stored DAG ever
-    // recorded their leaf — are deleted together with their audio task.
-    for row in extra {
-        store
-            .delete_chapter(&row.book_slug, &row.rendition, &row.lang, &row.rel_path)
-            .await
-            .map_err(|e| {
-                format!(
-                    "delete chapter {}/{}/{}/{}: {e}",
-                    row.book_slug, row.rendition, row.lang, row.rel_path
-                )
-            })?;
-        report.deleted += 1;
-    }
-    Ok(())
-}
-
-/// Record a leaf's Merkle node — the "this leaf is fully applied" commit marker.
-async fn commit_leaf(store: &PgStore, leaf: &Leaf, node_hash: &str) -> Result<(), String> {
-    let payload = serde_json::json!({
-        "path": leaf.path, "kind": leaf.kind, "content_hash": leaf.content_hash
-    })
-    .to_string();
-    store
-        .put_merkle_node(node_hash, "leaf", &payload)
-        .await
-        .map_err(|e| format!("commit leaf node: {e}"))
-}
-
-/// Enqueue each audio leaf without current audio onto the `audio_tasks` queue
-/// for the in-server worker (`server::audio_worker`). Covers BOTH the audiobook
-/// rendition (`voice`) and — when `cfg.text_audio` is on — the text read-aloud
-/// (`text_voice`). The task carries the leaf's `kind` + `content_hash` so the
-/// worker can commit the exact Merkle node when it finishes.
-///
-/// Decided from in-memory state (rows re-read after the apply pass + every
-/// task), not a per-leaf node lookup: a leaf whose row already carries audio
-/// for this content and voice is done; a leaf whose identical task already exists is
-/// left alone (queued / running / done-silent / failed-until-retry). Every
-/// other audio leaf is (re)queued — including one whose task was lost.
-async fn enqueue_audio(
-    leaves: &BTreeMap<String, &Leaf>,
-    applies: &BTreeMap<String, LeafApply>,
-    store: &PgStore,
-    obj: &ObjStore,
-    cfg: &SyncCfg,
-    report: &mut SyncReport,
-) -> Result<(), String> {
-    let rows = load_rows(store).await?;
-    let tasks: HashMap<String, AudioTask> = store
-        .all_audio_tasks()
-        .await
-        .map_err(|e| format!("load audio tasks: {e}"))?
-        .into_iter()
-        .map(|t| {
-            (
-                leaf_path(&t.book_slug, &t.rendition, &t.lang, &t.rel_path),
-                t,
-            )
-        })
-        .collect();
-    for (path, leaf) in leaves {
-        let a = applies
-            .get(path)
-            .ok_or_else(|| format!("internal: no apply for {path}"))?;
-        let voice = match (&a.voice, &a.text_voice) {
-            (Some(v), _) | (_, Some(v)) => v.clone(),
-            _ => continue, // not an audio leaf
-        };
-        let row = rows.get(path);
-        let task = tasks.get(path);
-        // The voice the row's audio was baked with. Rows baked before voices
-        // were recorded inherit the voice their last task was queued with, and
-        // it is persisted so the worker sees a later voice change as a mismatch
-        // (the old audio keeps serving until the re-bake replaces it).
-        let mut baked_voice = row.and_then(|r| r.audio_voice.clone());
-        if let (Some(r), Some(t)) = (row, task)
-            && baked_voice.is_none()
-            && r.audio_hash.is_some()
-        {
-            store
-                .backfill_audio_voice(&a.book_slug, &a.rendition, &a.lang, &a.rel_path, &t.voice)
-                .await
-                .map_err(|e| format!("backfill audio voice {}: {e}", a.rel_path))?;
-            baked_voice = Some(t.voice.clone());
-        }
-        let mut baked = row.is_some_and(|r| {
-            r.content_hash == a.content_hash && r.audio_hash.is_some() && r.marks_hash.is_some()
-        }) && baked_voice.as_deref().is_none_or(|v| v == voice);
-        let mut force = false;
-        // A bake whose blob is gone (lost to an earlier GC race) serves errors
-        // forever and its `done` task never re-runs. Detected on every sync from
-        // the row join, so it self-heals without `--repair`.
-        if baked && row.is_some_and(|r| r.audio_dangling) {
-            store
-                .clear_chapter_audio(&a.book_slug, &a.rendition, &a.lang, &a.rel_path)
-                .await
-                .map_err(|e| e.to_string())?;
-            report.dangling_audio += 1;
-            tracing::warn!(path = %leaf.path, "audio blob missing — re-baking");
-            baked = false;
-            force = true;
-        }
-        // Under --repair, verify the baked marks STILL match the current text: a
-        // chapter edited after its bake could keep its old audio/marks (the
-        // pre-fix upsert COALESCE), so the marks describe the PREVIOUS sentence
-        // segmentation while /api/spoken serves the new one → the read-along
-        // highlight lands on the wrong paragraph. Forget the stale bake and
-        // force a re-queue (an identical `done` task would otherwise stay done).
-        if baked && cfg.repair && audio_marks_stale(store, obj, a).await? {
-            store
-                .clear_chapter_audio(&a.book_slug, &a.rendition, &a.lang, &a.rel_path)
-                .await
-                .map_err(|e| e.to_string())?;
-            report.stale_audio += 1;
-            tracing::warn!(path = %leaf.path, "repair: stale audio marks — re-baking");
-            baked = false;
-            force = true;
-        }
-        if baked {
-            continue;
-        }
-        let same_task =
-            task.is_some_and(|t| t.content_hash == a.content_hash && t.leaf_kind == leaf.kind);
-        if same_task && !force {
-            continue;
-        }
-        store
-            .enqueue_audio_task(&AudioTaskUpsert {
-                book_slug: &a.book_slug,
-                rendition: &a.rendition,
-                lang: &a.lang,
-                rel_path: &a.rel_path,
-                content_hash: &a.content_hash,
-                leaf_kind: &leaf.kind,
-                voice: &voice,
-                priority: 0, // backfill; an on-demand request promotes to 100
-                force,
-            })
-            .await
-            .map_err(|e| format!("enqueue audio {}: {e}", a.rel_path))?;
-        report.enqueued += 1;
-    }
-    Ok(())
-}
-
-/// True when a chapter's baked timing marks no longer match its current text: the
-/// number of marks differs from the number of segments the reader renders (audio
-/// rendition = `spoken_sentences`; text read-aloud = `spoken_units`). A count
-/// mismatch is a definitive desync — an inserted / removed / reordered segment
-/// shifts every `data-sent` index against the marks, so the highlight tracks the
-/// wrong paragraph. Same-count edits (a reworded sentence) mis-TIME but don't
-/// index-shift; they aren't caught here and are covered going forward by
-/// `upsert_chapter`'s content-change guard. Only consulted under `--repair`.
-async fn audio_marks_stale(store: &PgStore, obj: &ObjStore, a: &LeafApply) -> Result<bool, String> {
-    let Some(row) = store
-        .get_chapter(&a.book_slug, &a.rendition, &a.lang, &a.rel_path)
-        .await
-        .map_err(|e| e.to_string())?
-    else {
-        return Ok(false); // row gone — apply_plan's repair path handles that case
-    };
-    let Some(marks_hash) = row.marks_hash else {
-        return Ok(false); // not baked yet — the normal enqueue path will bake it
-    };
-    let md = row.markdown.unwrap_or_default();
-    let expected = if RenditionKind::Audio.is(&a.rendition) {
-        crate::content::spoken::spoken_sentences(&md).len()
-    } else {
-        crate::content::spoken::spoken_units(&md).len()
-    };
-    let bytes = obj.get(&marks_hash).await.map_err(|e| e.to_string())?;
-    // Count-only decode: the marks blob is a JSON array; we don't need the Mark
-    // shape here, just its length against the segment count.
-    let marks: Vec<serde_json::Value> =
-        serde_json::from_slice(&bytes).map_err(|e| format!("decode marks: {e}"))?;
-    Ok(marks.len() != expected)
-}
-
-async fn apply_leaf(
-    a: &LeafApply,
-    store: &PgStore,
-    obj: &ObjStore,
-    cfg: &SyncCfg,
-) -> Result<(), String> {
-    let mut row = ChapterRecord {
-        book_slug: a.book_slug.clone(),
-        rendition: a.rendition.clone(),
-        lang: a.lang.clone(),
-        rel_path: a.rel_path.clone(),
-        file_type: a.file_type.as_wire().to_string(),
-        html: None,
-        markdown: None,
-        asset_hash: None,
-        audio_hash: None,
-        marks_hash: None,
-        content_hash: a.content_hash.clone(),
-        render_version: cfg.render_version,
-        audio_voice: None,
-    };
-
-    if a.voice.is_some() {
-        // Audiobook chapter — FAST pass: store the script (html + md) now so the
-        // chapter exists and the reader can navigate to it. The mp3 + marks are
-        // generated by the server's audio worker (queued below) or on first
-        // play; audio_hash/marks_hash stay NULL until then.
-        let src = std::fs::read_to_string(&a.source)
-            .map_err(|e| format!("read {}: {e}", a.source.display()))?;
-        row.html = Some(renderer::render_markdown(&src));
-        row.markdown = Some(src);
-    } else if is_text(&a.file_type) {
-        let src = std::fs::read_to_string(&a.source)
-            .map_err(|e| format!("read {}: {e}", a.source.display()))?;
-        row.html = Some(renderer::render_file(&src, &a.file_type));
-        row.markdown = Some(src);
-    } else {
-        // Binary asset: bytes → rustfs (key = its blake3 = the leaf hash).
-        let bytes =
-            std::fs::read(&a.source).map_err(|e| format!("read {}: {e}", a.source.display()))?;
-        let mime = mime_guess::from_path(&a.rel_path)
-            .first_or_octet_stream()
-            .to_string();
-        let hash = put_blob(store, obj, bytes, &mime).await?;
-        row.asset_hash = Some(hash);
-    }
-
-    store
-        .upsert_chapter(&row)
-        .await
-        .map_err(|e| format!("upsert chapter {}: {e}", a.rel_path))
-}
-
-/// Reconstruct the last-deployed DAG from `merkle_nodes` + the deploy root.
-async fn load_stored(store: &PgStore) -> Result<Dag, String> {
-    let Some(root) = store.deploy_root().await.map_err(|e| e.to_string())? else {
-        return Ok(Dag::default());
-    };
-    let mut nodes = std::collections::HashMap::new();
-    for n in store.all_merkle_nodes().await.map_err(|e| e.to_string())? {
-        nodes.insert(n.node_hash, decode_node(&n.kind, &n.payload)?);
-    }
-    Ok(Dag { root, nodes })
-}
-
-// Merkle node (de)serialization for the `merkle_nodes` table. Leaves carry
-// their identity payload (path/kind/content_hash); trees carry sorted children.
-fn encode_node(node: &crate::sync::merkle::Node) -> (&'static str, String) {
-    use crate::sync::merkle::Node;
-    match node {
-        Node::Leaf(l) => (
-            "leaf",
-            serde_json::json!({"path": l.path, "kind": l.kind, "content_hash": l.content_hash})
-                .to_string(),
-        ),
-        Node::Tree(children) => ("tree", serde_json::to_string(children).unwrap_or_default()),
-    }
-}
-
-fn decode_node(kind: &str, payload: &str) -> Result<crate::sync::merkle::Node, String> {
-    use crate::sync::merkle::Node;
-    match kind {
-        "leaf" => {
-            let v: serde_json::Value =
-                serde_json::from_str(payload).map_err(|e| format!("decode leaf: {e}"))?;
-            Ok(Node::Leaf(Leaf {
-                path: v["path"].as_str().unwrap_or_default().to_string(),
-                kind: v["kind"].as_str().unwrap_or_default().to_string(),
-                content_hash: v["content_hash"].as_str().unwrap_or_default().to_string(),
-            }))
-        }
-        "tree" => {
-            let children: Vec<(String, String)> =
-                serde_json::from_str(payload).map_err(|e| format!("decode tree: {e}"))?;
-            Ok(Node::Tree(children))
-        }
-        other => Err(format!("unknown merkle node kind {other:?}")),
-    }
 }
 
 #[cfg(test)]
@@ -1095,29 +947,12 @@ mod tests {
     use globset::GlobSetBuilder;
     use std::fs;
 
-    struct TempDir(PathBuf);
-    impl TempDir {
-        fn new(prefix: &str) -> Self {
-            let mut p = std::env::temp_dir();
-            p.push(format!(
-                "{prefix}-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-            fs::create_dir_all(&p).unwrap();
-            Self(p)
-        }
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
+    use crate::store::content::ContentStore;
+
+    /// The leaves of a DAG, which are its chapters and assets.
+    fn leaves(dag: &Dag) -> usize {
+        let is_leaf = |node: &&Node| matches!(node, Node::Leaf(_));
+        dag.nodes.values().filter(is_leaf).count()
     }
 
     fn catalog_test_book() -> BookState {
@@ -1185,7 +1020,7 @@ mod tests {
             "backdrop identity must invalidate the catalog"
         );
         assert!(
-            plan(&new, &old).is_empty(),
+            leaves(&new) == 0,
             "a catalog marker must not become a synthetic chapter operation"
         );
 
@@ -1246,7 +1081,7 @@ mod tests {
             "tag identity must invalidate the catalog"
         );
         assert!(
-            plan(&new, &old).is_empty(),
+            leaves(&new) == 0,
             "tag metadata must not become a synthetic chapter operation"
         );
     }
@@ -1279,387 +1114,388 @@ mod tests {
         );
     }
 
-    fn state(path: &str, content: &str, rv: i32, audio: bool) -> (String, ChapterState) {
-        let key = leaf_path("b", "text", "en", path);
-        (
-            key,
-            ChapterState {
-                book_slug: "b".into(),
-                rendition: "text".into(),
-                lang: "en".into(),
-                rel_path: path.into(),
-                content_hash: content.into(),
-                render_version: rv,
-                audio_hash: audio.then(|| "a".into()),
-                marks_hash: audio.then(|| "m".into()),
-                audio_voice: None,
-                audio_dangling: false,
-            },
-        )
-    }
-
-    fn offline_cfg(repair: bool) -> SyncCfg {
-        SyncCfg {
-            database_url: String::new(),
-            s3_endpoint: String::new(),
-            s3_access_key: String::new(),
-            s3_secret_key: String::new(),
-            s3_bucket: String::new(),
-            tts_voice: None,
-            text_audio: false,
-            render_version: 2,
-            repair,
-            no_audio: false,
+    fn state(content: &str, version: i32) -> ChapterState {
+        ChapterState {
+            book_slug: "b".into(),
+            rendition: "text".into(),
+            lang: "en".into(),
+            rel_path: "00.md".into(),
+            content_hash: content.into(),
+            render_version: version,
+            body_hash: Some("body".into()),
+            asset_hash: None,
+            audio_hash: None,
+            marks_hash: None,
+            audio_voice: None,
+            content_missing: false,
+            audio_dangling: false,
         }
-    }
-
-    /// One-edition corpus of markdown chapters `(rel, content_hash)`.
-    fn corpus(chapters: &[(&str, &str)]) -> (Dag, BTreeMap<String, LeafApply>) {
-        let mut applies = BTreeMap::new();
-        let mut leaves = Vec::new();
-        for (rel, content) in chapters {
-            let path = leaf_path("b", "text", "en", rel);
-            leaves.push((
-                (*rel).to_string(),
-                Build::Leaf {
-                    path: path.clone(),
-                    kind: "text:2".into(),
-                    content_hash: (*content).into(),
-                },
-            ));
-            applies.insert(
-                path,
-                LeafApply {
-                    book_slug: "b".into(),
-                    rendition: "text".into(),
-                    lang: "en".into(),
-                    rel_path: (*rel).into(),
-                    file_type: FileType::Markdown,
-                    source: PathBuf::from(rel),
-                    voice: None,
-                    text_voice: None,
-                    content_hash: (*content).into(),
-                },
-            );
-        }
-        (Dag::build(Build::Tree(leaves)), applies)
     }
 
     #[test]
     fn row_gate_requires_matching_content_and_render_version() {
-        let (_, row) = state("00.md", "A", 2, false);
+        let row = state("A", 2);
         assert!(row_current(Some(&row), "A", true, 2));
-        // A→B→A: the row still holds B, whatever Merkle nodes survive.
-        let (_, stale) = state("00.md", "B", 2, false);
-        assert!(!row_current(Some(&stale), "A", true, 2));
+        assert!(!row_current(Some(&state("B", 2)), "A", true, 2));
         // Renderer bump re-renders text, but not unrendered binary assets.
-        let (_, old_render) = state("00.md", "A", 1, false);
+        let old_render = state("A", 1);
         assert!(!row_current(Some(&old_render), "A", true, 2));
         assert!(row_current(Some(&old_render), "A", false, 2));
-        assert!(
-            !row_current(None, "A", true, 2),
-            "missing row is not applied"
-        );
+        // A row without its body holds nothing.
+        let lost = ChapterState {
+            content_missing: true,
+            ..row
+        };
+        assert!(!row_current(Some(&lost), "A", true, 2));
+        assert!(!row_current(None, "A", true, 2));
     }
 
-    #[test]
-    fn unchanged_root_still_reapplies_drifted_rows() {
-        // Deployed DAG == corpus (empty diff), but one row reverted to stale
-        // content and one row vanished: both must be re-applied.
-        let (new, applies) = corpus(&[("00.md", "A"), ("01.md", "B"), ("02.md", "C")]);
-        let rows: HashMap<_, _> = [
-            state("00.md", "A", 2, false),
-            state("01.md", "stale", 2, false),
-        ]
-        .into_iter()
-        .collect();
-        let leaves = leaves_by_path(&new);
-        let diff = plan(&new, &new);
-        assert!(diff.is_empty());
-        let put = put_candidates(&leaves, &diff, &applies, &rows, &offline_cfg(false)).unwrap();
-        let paths: Vec<_> = put.iter().map(|l| l.path.clone()).collect();
-        assert_eq!(
-            paths,
-            vec![
-                leaf_path("b", "text", "en", "01.md"),
-                leaf_path("b", "text", "en", "02.md")
-            ]
-        );
-        // Repair considers everything (the row gate then skips current rows).
-        let all = put_candidates(&leaves, &diff, &applies, &rows, &offline_cfg(true)).unwrap();
-        assert_eq!(all.len(), 3);
+    /// A corpus of one book, and the store it is published to.
+    struct Site {
+        dir: tempfile::TempDir,
+        cfg: SyncCfg,
+        store: SqliteStore,
     }
 
-    /// Build a `SyncCfg` from the gated env, or `None` to skip. Run with:
-    ///   DATABASE_URL=postgres://draven@%2Frun%2Fpostgresql/liveview_test \
-    ///   LIVEVIEW_TEST_S3=1 S3_ENDPOINT=http://127.0.0.1:9000 \
-    ///   S3_ACCESS_KEY=$(sudo cat /var/lib/rustfs/access_key) \
-    ///   S3_SECRET_KEY=$(sudo cat /var/lib/rustfs/secret_key) \
-    ///   cargo test sync::run -- --ignored --test-threads=1
-    fn cfg() -> Option<SyncCfg> {
-        if std::env::var("LIVEVIEW_TEST_S3").ok().as_deref() != Some("1") {
-            return None;
+    impl Site {
+        async fn new(files: &[(&str, &str)]) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let cfg = SyncCfg {
+                store: dir.path().join("store"),
+                tts_voice: Some("en-US-AriaNeural".into()),
+                text_audio: false,
+                render_version: 1,
+                repair: false,
+                no_audio: false,
+            };
+            let store = SqliteStore::open(&cfg.store).await.unwrap();
+            let site = Self { dir, cfg, store };
+            site.manifest("[[book]]\nlabel = \"IT\"\nslug = \"it\"\nsource = \"content\"\n");
+            fs::create_dir_all(site.dir.path().join("content")).unwrap();
+            for (name, text) in files {
+                site.file(name, text);
+            }
+            site
         }
-        Some(SyncCfg {
-            database_url: std::env::var("DATABASE_URL").ok()?,
-            s3_endpoint: std::env::var("S3_ENDPOINT").ok()?,
-            s3_access_key: std::env::var("S3_ACCESS_KEY").ok()?,
-            s3_secret_key: std::env::var("S3_SECRET_KEY").ok()?,
-            s3_bucket: "liveview-itest".to_string(),
-            tts_voice: Some("en-US-AriaNeural".to_string()),
-            text_audio: false,
-            render_version: 1,
-            repair: false,
-            no_audio: false,
-        })
-    }
 
-    async fn count(pool: &sqlx::PgPool, sql: &'static str) -> i64 {
-        sqlx::query_scalar::<_, i64>(sql)
-            .fetch_one(pool)
-            .await
-            .unwrap()
-    }
+        fn manifest(&self, text: &str) {
+            fs::write(self.dir.path().join("liveview.toml"), text).unwrap();
+        }
 
-    #[tokio::test]
-    #[ignore = "needs live pg + rustfs (LIVEVIEW_TEST_S3=1 + DATABASE_URL + S3_*)"]
-    async fn incremental_reconcile_text_and_blob() {
-        let Some(cfg) = cfg() else { return };
+        fn file(&self, name: &str, text: &str) {
+            fs::write(self.dir.path().join("content").join(name), text).unwrap();
+        }
 
-        // Ensure the schema exists (first run on a fresh db), then start clean.
-        PgStore::open(&cfg.database_url)
-            .await
-            .unwrap()
-            .migrate()
-            .await
-            .unwrap();
-        let pool = sqlx::PgPool::connect(&cfg.database_url).await.unwrap();
-        sqlx::query(
-            "TRUNCATE books, renditions, editions, chapters, assets, merkle_nodes, \
-             deploy_root, progress, settings, audio_tasks",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
+        fn remove(&self, name: &str) {
+            fs::remove_file(self.dir.path().join("content").join(name)).unwrap();
+        }
 
-        // Temp corpus: one book, two markdown chapters + one binary asset.
-        let dir = TempDir::new("liveview-itest");
-        fs::write(
-            dir.path().join("liveview.toml"),
-            "[[book]]\nlabel = \"IT\"\nslug = \"it\"\nsource = \"content\"\n",
-        )
-        .unwrap();
-        let content = dir.path().join("content");
-        fs::create_dir_all(&content).unwrap();
-        fs::write(content.join("00.md"), "# One\n\nhello").unwrap();
-        fs::write(content.join("01.md"), "# Two\n\nworld").unwrap();
-        fs::write(content.join("pic.png"), b"\x89PNG\r\nfake-bytes").unwrap();
+        async fn try_sync(&self) -> Result<SyncReport, String> {
+            let root = self.dir.path();
+            let config = Config::load(&root.join("liveview.toml")).unwrap();
+            run(&config.resolve(root).unwrap(), &self.cfg).await
+        }
 
-        let toml = dir.path().join("liveview.toml");
-        let resolved = Config::load(&toml).unwrap().resolve(dir.path()).unwrap();
+        async fn sync(&self) -> SyncReport {
+            self.try_sync().await.unwrap()
+        }
 
-        // 1) first sync puts all three leaves.
-        let r = run(&resolved, &cfg).await.unwrap();
-        assert_eq!(r.put, 3, "2 md + 1 png");
-        assert_eq!(r.deleted, 0);
-        assert_eq!(count(&pool, "SELECT count(*) FROM chapters").await, 3);
-        assert_eq!(count(&pool, "SELECT count(*) FROM assets").await, 1);
-        // Sidebar forest pre-built for both renditions; text tree names the book.
-        assert_eq!(count(&pool, "SELECT count(*) FROM site_tree").await, 2);
-        let tj: String = sqlx::query_scalar("SELECT json FROM site_tree WHERE rendition = 'text'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert!(tj.contains("it"), "text tree mentions the book: {tj}");
-
-        // 2) re-run with no change is a no-op (Merkle root matches).
-        let r = run(&resolved, &cfg).await.unwrap();
-        assert_eq!((r.put, r.deleted, r.orphans_gc), (0, 0, 0), "idempotent");
-
-        // 3) edit one chapter → only that leaf re-applies.
-        fs::write(content.join("00.md"), "# One\n\nCHANGED").unwrap();
-        let r = run(&resolved, &cfg).await.unwrap();
-        assert_eq!((r.put, r.deleted), (1, 0), "only the edited chapter");
-
-        // 3b) revert the edit (A→B→A): the surviving Merkle node of A must not
-        // mask the re-apply — the row has to hold A again.
-        fs::write(content.join("00.md"), "# One\n\nhello").unwrap();
-        let r = run(&resolved, &cfg).await.unwrap();
-        assert_eq!((r.put, r.deleted), (1, 0), "revert re-applies");
-        let md: String =
-            sqlx::query_scalar("SELECT markdown FROM chapters WHERE rel_path = '00.md'")
-                .fetch_one(&pool)
+        async fn sql(&self, sql: &'static str) {
+            sqlx::raw_sql(sql)
+                .execute(self.store.db().pool())
                 .await
                 .unwrap();
-        assert_eq!(md, "# One\n\nhello");
+        }
 
-        // 3c) delete then restore a chapter: the restore must re-create the row.
-        fs::remove_file(content.join("01.md")).unwrap();
-        let r = run(&resolved, &cfg).await.unwrap();
-        assert_eq!((r.put, r.deleted), (0, 1), "chapter deleted");
-        fs::write(content.join("01.md"), "# Two\n\nworld").unwrap();
-        let r = run(&resolved, &cfg).await.unwrap();
-        assert_eq!((r.put, r.deleted), (1, 0), "chapter restored");
-        assert_eq!(count(&pool, "SELECT count(*) FROM chapters").await, 3);
+        async fn count(&self, sql: &'static str) -> i64 {
+            sqlx::query_scalar(sql)
+                .fetch_one(self.store.db().pool())
+                .await
+                .unwrap()
+        }
 
-        // 3d) row drift under an unchanged root: a lost row is re-applied and a
-        // row the corpus never declared is deleted.
-        sqlx::query("DELETE FROM chapters WHERE rel_path = '01.md'")
-            .execute(&pool)
-            .await
-            .unwrap();
-        sqlx::query(
-            "INSERT INTO chapters (book_slug, rendition, lang, rel_path, file_type, content_hash)
-             VALUES ('it', 'text', 'en', 'ghost.md', 'markdown', 'x')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        let r = run(&resolved, &cfg).await.unwrap();
-        assert_eq!((r.put, r.deleted), (1, 1), "drift reconciled");
-        assert_eq!(count(&pool, "SELECT count(*) FROM chapters").await, 3);
-
-        // 4) delete the image → chapter gone + its blob GC'd from pg + rustfs.
-        fs::remove_file(content.join("pic.png")).unwrap();
-        let r = run(&resolved, &cfg).await.unwrap();
-        assert_eq!(r.deleted, 1, "the image chapter");
-        assert_eq!(
-            r.orphans_gc, 0,
-            "a freshly registered blob is in its grace period"
-        );
-        assert_eq!(count(&pool, "SELECT count(*) FROM assets").await, 1);
-        // Age it past the grace period: the next run collects it.
-        sqlx::query("UPDATE assets SET touched_at = 0")
-            .execute(&pool)
-            .await
-            .unwrap();
-        let r = run(&resolved, &cfg).await.unwrap();
-        assert_eq!(r.orphans_gc, 1, "the now-unreferenced blob");
-        assert_eq!(count(&pool, "SELECT count(*) FROM chapters").await, 2);
-        assert_eq!(count(&pool, "SELECT count(*) FROM assets").await, 0);
-
-        // 5) settle.
-        let r = run(&resolved, &cfg).await.unwrap();
-        assert_eq!((r.put, r.deleted), (0, 0), "settled");
-    }
-
-    /// Fresh schema + empty tables + a one-book markdown corpus.
-    async fn audio_fixture(cfg: &SyncCfg) -> (sqlx::PgPool, TempDir, Resolved) {
-        PgStore::open(&cfg.database_url)
-            .await
-            .unwrap()
-            .migrate()
-            .await
-            .unwrap();
-        let pool = sqlx::PgPool::connect(&cfg.database_url).await.unwrap();
-        sqlx::query(
-            "TRUNCATE books, renditions, editions, chapters, assets, merkle_nodes, \
-             deploy_root, progress, settings, audio_tasks",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        let dir = TempDir::new("liveview-itest-audio");
-        fs::write(
-            dir.path().join("liveview.toml"),
-            "[[book]]\nlabel = \"AU\"\nslug = \"au\"\nsource = \"content\"\n",
-        )
-        .unwrap();
-        let content = dir.path().join("content");
-        fs::create_dir_all(&content).unwrap();
-        fs::write(content.join("00.md"), "# One\n\nhello").unwrap();
-        fs::write(content.join("01.md"), "# Two\n\nworld").unwrap();
-        let resolved = Config::load(&dir.path().join("liveview.toml"))
-            .unwrap()
-            .resolve(dir.path())
-            .unwrap();
-        (pool, dir, resolved)
+        async fn text(&self, name: &str) -> Option<String> {
+            let rows = self.store.chapter_states().await.unwrap();
+            let row = rows.into_iter().find(|row| row.rel_path == name)?;
+            let row = self.store.get_chapter("it", "text", &row.lang, name).await;
+            row.unwrap().and_then(|row| row.markdown)
+        }
     }
 
     #[tokio::test]
-    #[ignore = "needs live pg + rustfs (LIVEVIEW_TEST_S3=1 + DATABASE_URL + S3_*)"]
-    async fn unbaked_audio_leaf_deletion_removes_row_and_task() {
-        let Some(mut cfg) = cfg() else { return };
-        cfg.text_audio = true;
-        let (pool, dir, resolved) = audio_fixture(&cfg).await;
+    async fn a_sync_applies_only_what_changed() {
+        let site = Site::new(&[
+            ("00.md", "# One\n\nhello"),
+            ("01.md", "# Two\n\nworld"),
+            ("pic.png", "not really an image"),
+        ])
+        .await;
+        let first = site.sync().await;
+        assert_eq!((first.put, first.deleted), (3, 0));
+        assert_eq!(site.count("SELECT count(*) FROM chapters").await, 3);
+        let tree = site.store.get_site_tree("text").await.unwrap().unwrap();
+        assert!(tree.contains("it"), "text tree mentions the book: {tree}");
 
-        // Both chapters become text read-aloud leaves: rows land, tasks queue,
-        // and (no worker runs here) no audio leaf node is ever committed.
-        let r = run(&resolved, &cfg).await.unwrap();
-        assert_eq!(r.enqueued, 2);
-        assert_eq!(count(&pool, "SELECT count(*) FROM audio_tasks").await, 2);
-        // An identical re-run does not re-queue what is already queued.
-        let r = run(&resolved, &cfg).await.unwrap();
-        assert_eq!(r.enqueued, 0);
+        let same = site.sync().await;
+        assert_eq!((same.put, same.deleted, same.orphans_gc), (0, 0, 0));
+        assert_eq!(same.root, first.root);
 
-        // Delete one chapter before its audio was ever baked: its row and task
-        // must go even though the stored DAG never recorded its leaf.
-        fs::remove_file(dir.path().join("content/01.md")).unwrap();
-        let r = run(&resolved, &cfg).await.unwrap();
-        assert_eq!(r.deleted, 1);
-        assert_eq!(count(&pool, "SELECT count(*) FROM chapters").await, 1);
-        assert_eq!(count(&pool, "SELECT count(*) FROM audio_tasks").await, 1);
+        site.file("00.md", "# One\n\nCHANGED");
+        let edited = site.sync().await;
+        assert_eq!((edited.put, edited.deleted), (1, 0));
+        assert_ne!(edited.root, first.root);
+        // The way back to an earlier text is a change too.
+        site.file("00.md", "# One\n\nhello");
+        let reverted = site.sync().await;
+        assert_eq!((reverted.put, reverted.root), (1, first.root));
+        assert_eq!(site.text("00.md").await.as_deref(), Some("# One\n\nhello"));
+
+        site.remove("01.md");
+        let report = site.sync().await;
+        assert_eq!((report.put, report.deleted), (0, 1));
+        assert_eq!(site.text("01.md").await, None);
+        site.file("01.md", "# Two\n\nworld");
+        let report = site.sync().await;
+        assert_eq!((report.put, report.deleted), (1, 0));
     }
 
     #[tokio::test]
-    #[ignore = "needs live pg + rustfs (LIVEVIEW_TEST_S3=1 + DATABASE_URL + S3_*)"]
-    async fn baked_audio_with_a_missing_blob_is_requeued() {
-        let Some(mut cfg) = cfg() else { return };
-        cfg.text_audio = true;
-        let (pool, _dir, resolved) = audio_fixture(&cfg).await;
-        let r = run(&resolved, &cfg).await.unwrap();
-        assert_eq!(r.enqueued, 2);
-
-        // Simulate two finished bakes; only 00.md's blobs are still registered.
-        sqlx::query(
-            "UPDATE chapters SET audio_hash = 'aud-' || rel_path, marks_hash = 'mk-' || rel_path,
-                 audio_voice = $1",
+    async fn rows_that_differ_from_the_corpus_are_reconciled_under_the_same_root() {
+        let site = Site::new(&[("00.md", "one"), ("01.md", "two"), ("02.md", "three")]).await;
+        let root = site.sync().await.root;
+        site.sql(
+            "DELETE FROM chapters WHERE rel_path = '01.md';
+             UPDATE chapters SET content_hash = 'stale' WHERE rel_path = '02.md';
+             INSERT INTO chapters (book_slug, rendition, lang, rel_path, file_type, content_hash)
+             VALUES ('it', 'text', 'en', 'ghost.md', 'markdown', 'x');",
         )
-        .bind(cfg.tts_voice.as_deref().unwrap())
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query("UPDATE audio_tasks SET status = 'done'")
-            .execute(&pool)
+        .await;
+        let report = site.sync().await;
+        assert_eq!((report.put, report.deleted), (2, 1));
+        assert_eq!(report.root, root);
+        assert_eq!(site.text("01.md").await.as_deref(), Some("two"));
+    }
+
+    #[tokio::test]
+    async fn a_lost_object_is_written_again() {
+        let site = Site::new(&[("00.md", "one"), ("01.md", "two")]).await;
+        site.sync().await;
+        // A lost registration is noticed by every sync.
+        let body = async |name: &'static str| {
+            let rows = site.store.chapter_states().await.unwrap();
+            let row = rows.into_iter().find(|row| row.rel_path == name);
+            row.unwrap().body_hash.unwrap()
+        };
+        sqlx::query("DELETE FROM assets WHERE content_hash = ?1")
+            .bind(body("00.md").await)
+            .execute(site.store.db().pool())
             .await
             .unwrap();
-        sqlx::query(
-            "INSERT INTO assets (content_hash, mime, size, touched_at)
-             VALUES ('aud-00.md', 'audio/mpeg', 1, 0), ('mk-00.md', 'application/json', 1, 0)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
+        assert_eq!(site.sync().await.put, 1);
+        // A lost file only by one that looks.
+        let lost = body("01.md").await;
+        site.store.files().delete(&lost).await.unwrap();
+        assert_eq!(site.sync().await.put, 0);
+        let repair = Site {
+            cfg: SyncCfg {
+                repair: true,
+                store: site.cfg.store.clone(),
+                tts_voice: None,
+                ..site.cfg
+            },
+            ..site
+        };
+        let report = repair.sync().await;
+        assert_eq!((report.put, report.skipped), (1, 1));
+        assert_eq!(repair.text("01.md").await.as_deref(), Some("two"));
+    }
 
-        let r = run(&resolved, &cfg).await.unwrap();
-        assert_eq!((r.dangling_audio, r.enqueued), (1, 1));
+    #[tokio::test]
+    async fn an_unused_object_is_collected_after_its_grace_period() {
+        let site = Site::new(&[("00.md", "one"), ("pic.png", "image")]).await;
+        site.sync().await;
+        let images = "SELECT count(*) FROM assets WHERE mime = 'image/png'";
+        site.remove("pic.png");
+        let report = site.sync().await;
+        assert_eq!((report.deleted, report.orphans_gc), (1, 0));
+        assert_eq!(site.count(images).await, 1);
+        site.sql("UPDATE assets SET touched_at = 0").await;
+        // The image, and the sidebar tree that listed it.
+        assert!(site.sync().await.orphans_gc >= 1);
+        assert_eq!(site.count(images).await, 0);
+        assert_eq!(site.text("00.md").await.as_deref(), Some("one"));
+        let report = site.sync().await;
+        assert_eq!((report.put, report.deleted, report.orphans_gc), (0, 0, 0));
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_collection_does_not_block_the_next_sync() {
+        let site = Site::new(&[("pic.png", "image")]).await;
+        site.store
+            .put_blob(b"image".to_vec(), "image/png")
+            .await
+            .unwrap();
+        site.sql("UPDATE assets SET condemned_at = 1").await;
+        assert_eq!(site.sync().await.orphans_gc, 1);
+        let rows = site.store.chapter_states().await.unwrap();
+        let hash = rows[0].asset_hash.as_ref().unwrap();
+        assert_eq!(site.store.files().get(hash).await.unwrap(), b"image");
+    }
+
+    #[tokio::test]
+    async fn a_failed_cleanup_does_not_fail_the_sync() {
+        let site = Site::new(&[("00.md", "one")]).await;
+        // An unused object that cannot be deleted, because its name is no key.
+        site.sql("INSERT INTO assets VALUES ('x', 'image/png', 1, 0, NULL)")
+            .await;
+        assert_eq!(site.sync().await.orphans_gc, 0);
+        assert_eq!(site.text("00.md").await.as_deref(), Some("one"));
+        site.file("00.md", "two");
+        site.sync().await;
+        assert_eq!(site.text("00.md").await.as_deref(), Some("two"));
+    }
+
+    #[tokio::test]
+    async fn a_failed_sync_leaves_the_library_as_it_was() {
+        let site = Site::new(&[("00.md", "one")]).await;
+        site.sync().await;
+        let root = site.store.manifest_root().await.unwrap();
+        site.file("00.md", "changed");
+        fs::write(site.dir.path().join("content/01.md"), [0xff, 0xfe]).unwrap();
+        assert!(site.try_sync().await.is_err());
+        assert_eq!(site.store.manifest_root().await.unwrap(), root);
+        assert_eq!(site.text("00.md").await.as_deref(), Some("one"));
+        // It gave the lease back, so the next one does not wait.
+        site.remove("01.md");
+        assert_eq!(site.sync().await.put, 1);
+    }
+
+    #[tokio::test]
+    async fn books_and_editions_that_left_the_manifest_go() {
+        let site = Site::new(&[("00.md", "one")]).await;
+        let book = |slug: &str| {
+            format!("[[book]]\nlabel = \"B\"\nslug = \"{slug}\"\nsource = \"content\"\n")
+        };
+        site.manifest(&(book("it") + &book("other")));
+        site.sync().await;
+        assert_eq!(site.store.book_keys().await.unwrap().len(), 2);
+        site.sql(
+            "INSERT INTO editions (book_slug, rendition, lang, label, ord)
+             VALUES ('it', 'text', 'zz', 'Z', 9);
+             INSERT INTO renditions (book_slug, kind, label, default_lang, manifest, ord)
+             VALUES ('it', 'audio', 'A', 'en', 0, 9);",
+        )
+        .await;
+        site.manifest(&book("it"));
+        assert_eq!(site.sync().await.deleted, 1);
+        assert_eq!(site.store.book_keys().await.unwrap(), ["it"]);
+        assert_eq!(site.store.rendition_keys().await.unwrap().len(), 1);
+        assert_eq!(site.store.edition_keys().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_declared_narration_policy_replaces_the_stored_one() {
+        let site = Site::new(&[]).await;
+        site.manifest("[[shelf]]\npath = \"shelf\"\n");
+        let text = site.dir.path().join("shelf/it/en");
+        fs::create_dir_all(&text).unwrap();
+        fs::write(text.join("00.md"), "one").unwrap();
+        let book = "title = \"IT\"\ndefault_lang = \"en\"\n[langs.en]\nlabel = \"English\"\n";
+        fs::write(site.dir.path().join("shelf/it/book.toml"), book).unwrap();
+        site.sync().await;
+        let stored: SpeechConfig = serde_json::from_str(r#"{"bitrate_kbps":128}"#).unwrap();
+        let set = async || {
+            site.store
+                .set_speech_scope(Some("it"), Some("text"), None, &stored)
+                .await
+                .unwrap();
+        };
+        set().await;
+        site.sync().await;
+        let config = async || site.store.speech_config("it", "text").await.unwrap();
         assert_eq!(
-            count(
-                &pool,
-                "SELECT count(*) FROM chapters WHERE rel_path = '01.md' AND audio_hash IS NULL"
-            )
-            .await,
-            1
+            config().await,
+            stored,
+            "readers own it without a declaration"
         );
-        assert_eq!(
-            count(
-                &pool,
-                "SELECT count(*) FROM audio_tasks WHERE rel_path = '01.md' AND status = 'queued'"
-            )
-            .await,
-            1
-        );
-        assert_eq!(
-            count(
-                &pool,
-                "SELECT count(*) FROM chapters WHERE audio_hash = 'aud-00.md'"
-            )
-            .await,
-            1,
-            "a bake whose blobs exist is untouched"
-        );
-        // Converged: nothing dangles on the next run.
-        let r = run(&resolved, &cfg).await.unwrap();
-        assert_eq!((r.dangling_audio, r.enqueued), (0, 0));
+        let declared = format!("{book}[speech]\nspeed_percent = 110\n");
+        fs::write(site.dir.path().join("shelf/it/book.toml"), declared).unwrap();
+        let revision = site.store.state().await.unwrap().policy_revision;
+        site.sync().await;
+        let policy = site.store.speech_policy("it", "text").await.unwrap();
+        assert_ne!(policy.book, SpeechConfig::default());
+        let state = site.store.state().await.unwrap();
+        assert_eq!(state.policy_revision, revision + 1);
+        site.sync().await;
+        let state = site.store.state().await.unwrap();
+        assert_eq!(state.policy_revision, revision + 1, "declared once");
+    }
+
+    #[tokio::test]
+    async fn a_deleted_chapter_takes_its_narration_task_along() {
+        let mut site = Site::new(&[("00.md", "one"), ("01.md", "two")]).await;
+        site.cfg.text_audio = true;
+        assert_eq!(site.sync().await.enqueued, 2);
+        assert_eq!(site.sync().await.enqueued, 0);
+        site.remove("01.md");
+        assert_eq!(site.sync().await.deleted, 1);
+        assert_eq!(site.count("SELECT count(*) FROM audio_tasks").await, 1);
+        // Another text runs the task again.
+        site.sql("UPDATE audio_tasks SET status = 'done'").await;
+        site.file("00.md", "changed");
+        assert_eq!(site.sync().await.enqueued, 1);
+        let queued = "SELECT count(*) FROM audio_tasks WHERE status = 'queued'";
+        assert_eq!(site.count(queued).await, 1);
+    }
+
+    #[tokio::test]
+    async fn audio_that_cannot_be_served_is_made_again() {
+        let mut site = Site::new(&[("00.md", "one"), ("01.md", "two"), ("02.md", "three")]).await;
+        site.cfg.text_audio = true;
+        assert_eq!(site.sync().await.enqueued, 3);
+        // Three finished bakes. 01.md lost its registration, and the marks of
+        // 02.md describe two segments of a text that has one.
+        let audio = site.store.put_blob(vec![1], "audio/x-caf").await.unwrap();
+        for (path, marks) in [("00.md", "[1]"), ("02.md", "[1,2]")] {
+            let marks = marks.as_bytes().to_vec();
+            let marks = site
+                .store
+                .put_blob(marks, "application/json")
+                .await
+                .unwrap();
+            sqlx::query("UPDATE chapters SET audio_hash = ?1, marks_hash = ?2 WHERE rel_path = ?3")
+                .bind(&audio)
+                .bind(marks)
+                .bind(path)
+                .execute(site.store.db().pool())
+                .await
+                .unwrap();
+        }
+        site.sql(
+            "UPDATE chapters SET audio_hash = 'lost', marks_hash = 'lost' WHERE rel_path = '01.md';
+             UPDATE audio_tasks SET status = 'done';",
+        )
+        .await;
+        let report = site.sync().await;
+        assert_eq!((report.dangling_audio, report.enqueued), (1, 1));
+        let queued = "SELECT count(*) FROM audio_tasks
+                      WHERE rel_path = '01.md' AND status = 'queued'";
+        assert_eq!(site.count(queued).await, 1);
+        // The voice comes from the task, for audio from before it was recorded.
+        let voices = "SELECT count(*) FROM chapters WHERE audio_voice = 'en-US-AriaNeural'";
+        assert_eq!(site.count(voices).await, 2);
+        let report = site.sync().await;
+        assert_eq!((report.dangling_audio, report.enqueued), (0, 0));
+        site.cfg.repair = true;
+        let report = site.sync().await;
+        assert_eq!((report.stale_audio, report.enqueued), (1, 1));
+        site.store.files().delete(&audio).await.unwrap();
+        let report = site.sync().await;
+        assert_eq!((report.dangling_audio, report.enqueued), (1, 1));
+        let baked = "SELECT count(*) FROM chapters WHERE audio_hash IS NOT NULL";
+        assert_eq!(site.count(baked).await, 0);
+        // Another voice makes it again and serves the old audio until then.
+        site.cfg.tts_voice = Some("en-US-GuyNeural".into());
+        assert_eq!(site.sync().await.enqueued, 3);
     }
 }

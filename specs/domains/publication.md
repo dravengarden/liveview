@@ -8,11 +8,23 @@ description: Incremental corpus publication, deploy identity, reconciliation, an
 ### req-pb0001: Corpus reconciliation
 
 `liveview sync` MUST resolve the corpus into books, renditions, language
-editions and file leaves; upsert structure and artwork, ingest narration
-sidecars, build the sidebar trees, plan changes, apply and enqueue work,
-remove obsolete content, collect orphaned assets, then advance the deploy
-root and notify the server. This is resumable reconciliation, not a single
-atomic corpus transaction. See `src/sync/run.rs`.
+editions and file leaves, compare the leaves with the chapter rows, and store
+the objects of what changed. It then changes all rows and the deploy root in one
+batch: structure, narration sidecars, sidebar trees, chapters, removals and
+queued audio. Readers see the previous library or the new one, never a mix, and
+a run that stops early has changed nothing they can see. Collection of orphaned
+assets follows. See `src/sync/run.rs` and `src/store/publish.rs`.
+
+One sync publishes at a time. It locks the store's directory for its whole run
+and holds a lease in the database that ends by itself when the process is gone. The batch applies only while the lease is held, the deploy root
+and the narration settings are the ones the run decided from, and every object
+it refers to is registered; otherwise the run decides again or fails.
+
+- Verified-by: `test:src/store/publish.rs::a_publish_applies_everything_and_moves_the_epoch`
+- Verified-by: `test:src/store/publish.rs::nothing_is_applied_when_the_fence_does_not_hold`
+- Verified-by: `test:src/store/publish.rs::an_error_in_the_batch_leaves_the_old_library`
+- Verified-by: `test:src/store/publish.rs::only_one_publisher_holds_the_lease`
+- Verified-by: `test:src/sync/run.rs::a_failed_sync_leaves_the_library_as_it_was`
 
 ### req-pb0002: Merkle identity
 
@@ -24,7 +36,7 @@ Unchanged subtrees are reusable; a changed leaf changes its ancestor identities.
 - Verified-by: `test:src/sync/merkle.rs::root_is_order_independent`
 - Verified-by: `test:src/sync/merkle.rs::content_change_changes_root`
 - Verified-by: `test:src/sync/merkle.rs::identical_subtrees_dedup_to_one_node`
-- Verified-by: `test:src/sync/diff.rs::one_changed_leaf_only_touches_that_leaf`
+- Verified-by: `test:src/sync/run.rs::a_sync_applies_only_what_changed`
 
 ### req-pb0003: Book catalog identity
 
@@ -37,6 +49,7 @@ maintained against book subtree changes.
 - Verified-by: `test:src/sync/run.rs::catalog_artwork_changes_deploy_root_without_content_operations`
 - Verified-by: `test:src/sync/run.rs::catalog_tags_change_deploy_root_without_content_operations`
 - Verified-by: `test:src/sync/run.rs::catalog_layout_hash_is_stable_across_map_insertion_order`
+- Verified-by: `test:src/store/publish.rs::a_book_is_updated_only_when_its_subtree_changes`
 
 ### req-pb0004: Artwork in the replica DAG
 
@@ -49,45 +62,68 @@ association alongside chapter resources so replicas can track them offline.
 
 ### req-pb0005: Live rows are authoritative
 
-A stored Merkle node is evidence of a previous application, not proof that
-the current chapter row matches. Reconciliation MUST widen the diff to
-include missing or drifted rows, testing content and, for rendered leaves,
-render version. Delete actual rows absent from the desired corpus; do not
-delete a path still present. Removed books/renditions/editions are pruned.
+A deploy root is evidence of a previous publication, not proof that the current
+chapter rows match. Every sync MUST compare each leaf with its row, testing
+content, the registration of its object and, for rendered leaves, render
+version, and write the missing or drifted ones again also under an unchanged
+root. Repair mode additionally looks for the object's file. Delete rows absent
+from the desired corpus; do not delete a path still present. Removed
+books/renditions/editions are pruned.
 
 - Verified-by: `test:src/sync/run.rs::row_gate_requires_matching_content_and_render_version`
-- Verified-by: `test:src/sync/run.rs::unchanged_root_still_reapplies_drifted_rows`
-- Verified-by: `test:src/sync/diff.rs::a_path_still_in_the_new_corpus_is_never_deleted`
-- Verified-by: `test:src/sync/diff.rs::removed_book_deletes_all_its_leaves`
+- Verified-by: `test:src/sync/run.rs::rows_that_differ_from_the_corpus_are_reconciled_under_the_same_root`
+- Verified-by: `test:src/sync/run.rs::a_lost_object_is_written_again`
+- Verified-by: `test:src/sync/run.rs::books_and_editions_that_left_the_manifest_go`
 
 ### req-pb0006: Opaque live manifest token
 
 Clients MUST treat the manifest root as an opaque equality token, not a
-Merkle digest of every live resource. PostgreSQL combines deploy root and
+Merkle digest of every live resource. The store combines deploy root and
 content epoch, retaining the bare root when epoch is zero. Each completed
 deploy advances the epoch; asynchronous changes such as completed audio
 also advance it. Root/DAG conditional reads and server DAG caching use
 the token. See [ADR 0001](../decisions/adr-0001-manifest-root-epoch-token.md).
 
-- Verified-by: `test:src/store/pg.rs::manifest_root_is_the_bare_root_until_the_epoch_moves`
+- Verified-by: `test:src/store/sqlite.rs::manifest_root_is_the_bare_root_until_the_epoch_moves`
 - Verified-by: `test:src/http/policy_tests.rs::manifest_etag_accepts_strong_weak_and_lists`
 
 ### req-pb0007: Garbage collection
 
-GC MUST consider current chapter references, current-content speech
-variants and book artwork, not just the deploy DAG. Only asset rows last
-touched before the grace cutoff (currently 30 minutes) qualify. Recheck
-reference and age conditions under a row lock before deleting the object
-and its asset row. Writers register before upload. Superseded Merkle nodes
-are pruned best-effort after advancing the root.
+GC MUST consider current chapter references, chapter bodies, sidebar trees,
+current-content speech variants and book artwork, not just the deploy DAG. Only
+asset rows last touched before the grace cutoff (currently 30 minutes) qualify.
+The publisher condemns them in one statement that rechecks reference and age;
+a condemned asset cannot be registered or referred to. It then deletes the
+object, and the row last, so an interrupted collection is finished by the next
+one. Writers register before they store.
+
+Only the publisher deletes, and only while no other can publish. The database
+lease is not enough for that: a publisher that is suspended after it looked at
+its lease may delete an object that its successor has written again. The lock of
+the directory excludes it, because a suspended process keeps the lock and the
+kernel drops it when the process ends. A deployment without a file system
+(Cloudflare D1 and R2) has no such lock. It MUST NOT delete on the strength of
+the lease alone; one actor that handles a single request at a time, such as a
+Durable Object, has to make both the deletions and the registrations.
+
+- Verified-by: `test:src/store/publish.rs::garbage_is_collected_after_its_grace_period`
+- Verified-by: `test:src/store/publish.rs::a_condemned_object_is_written_again_only_after_it_is_gone`
+- Verified-by: `test:src/store/publish.rs::a_suspended_publisher_has_no_successor`
+- Verified-by: `test:src/store/speech.rs::variants_keep_their_objects_and_go_with_their_source`
+- Verified-by: `test:src/sync/run.rs::an_interrupted_collection_does_not_block_the_next_sync`
 
 ### req-pb0008: Audio repair and publication completion
 
 Sync MUST reconcile audio work rather than block on synthesis. A missing
 audio/marks asset registration can trigger re-baking; repair mode additionally
-checks timing-mark counts against current speech units. Publish the deploy
-root after reconciliation; if the reload notification fails, report failure
-even if the content has already committed.
+looks for the files and checks timing-mark counts against current speech units.
+Queued audio work is part of the published batch. Sync succeeds once the batch
+is applied; the running server notices it by itself. A cleanup that fails, before
+or after the batch, is a warning and is left to a later run.
+
+- Verified-by: `test:src/sync/run.rs::audio_that_cannot_be_served_is_made_again`
+- Verified-by: `test:src/sync/run.rs::a_deleted_chapter_takes_its_narration_task_along`
+- Verified-by: `test:src/sync/run.rs::a_failed_cleanup_does_not_fail_the_sync`
 
 ### req-pb0009: Portable catalog tags
 

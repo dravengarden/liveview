@@ -52,7 +52,7 @@ const MAX_LABEL_LEN: usize = 60;
 const MAX_METRIC_LABEL_LEN: usize = 40;
 const MAX_OPTION_LABEL_LEN: usize = 40;
 const MAX_TEXT_INPUT_LEN: u32 = 280;
-/// Inline dataset byte budget; larger data must use `source` (a rustfs blob).
+/// Inline dataset byte budget; larger data must use `source` (a stored object).
 const MAX_INLINE_DATA_BYTES: usize = 32 * 1024;
 /// Histogram bucket cap: more bars than this can't be told apart on a phone,
 /// and the renderer clamps to the same bound.
@@ -239,7 +239,7 @@ impl<'a> Checker<'a> {
                     self.err(
                         "interactive-view/inline-data-too-large",
                         format!(
-                            "dataset `{name}` inlines {bytes} bytes (> {MAX_INLINE_DATA_BYTES}); move it to a `source` rustfs blob"
+                            "dataset `{name}` inlines {bytes} bytes (> {MAX_INLINE_DATA_BYTES}); move it to a `source` file"
                         ),
                         Some("large data must be a content-addressed `source`, not inline".into()),
                         self.locate(name),

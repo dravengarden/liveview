@@ -43,26 +43,12 @@ pub(crate) fn run_targets(args: &cli::TargetsArgs) -> i32 {
     0
 }
 
-/// `liveview sync` entry point: resolve the corpus, gather connection params,
-/// reconcile into pg + rustfs.
+/// `liveview sync` entry point: resolve the corpus, gather the settings,
+/// publish to the store.
 pub(crate) async fn run_sync(args: cli::SyncArgs) -> Result<(), String> {
     let resolved = resolve_config(args.config.as_deref())?;
-    let s3_access_key = read_cred(
-        "access",
-        args.s3_access_key.clone(),
-        args.s3_access_key_file.as_deref(),
-    )?;
-    let s3_secret_key = read_cred(
-        "secret",
-        args.s3_secret_key.clone(),
-        args.s3_secret_key_file.as_deref(),
-    )?;
     let cfg = sync::run::SyncCfg {
-        database_url: args.database_url,
-        s3_endpoint: args.s3_endpoint,
-        s3_access_key,
-        s3_secret_key,
-        s3_bucket: args.s3_bucket,
+        store: args.store.dir,
         tts_voice: args.tts_voice,
         text_audio: args.pregen_text_audio,
         render_version: args.render_version,
@@ -100,22 +86,8 @@ pub(crate) async fn run_sync(args: cli::SyncArgs) -> Result<(), String> {
 }
 
 pub(crate) async fn run_audio_optimize(args: cli::AudioOptimizeArgs) -> Result<(), String> {
-    let access = read_cred(
-        "access",
-        args.s3_access_key,
-        args.s3_access_key_file.as_deref(),
-    )?;
-    let secret = read_cred(
-        "secret",
-        args.s3_secret_key,
-        args.s3_secret_key_file.as_deref(),
-    )?;
-    let pg = PgStore::open(&args.database_url)
-        .await
-        .map_err(|e| format!("connect postgres: {e}"))?;
-    pg.migrate().await.map_err(|e| format!("migrate: {e}"))?;
-    let obj = ObjStore::connect(&args.s3_endpoint, &access, &secret, &args.s3_bucket);
-    let report = audio_optimize::run(&pg, &obj).await?;
+    let store = SqliteStore::open(&args.store.dir).await?;
+    let report = audio_optimize::run(&store).await?;
     println!(
         "audio-optimize: {} assets / {} chapter refs promoted, {:.2} GiB MP3 -> {:.2} GiB canonical CAF ({} retranscoded, {} tails preserved); run sync to publish the new root and GC source MP3",
         report.promoted,
@@ -131,19 +103,16 @@ pub(crate) async fn run_audio_optimize(args: cli::AudioOptimizeArgs) -> Result<(
 /// `liveview tasks` entry point: print the audio-generation rollup, or `--retry`
 /// re-queues failed tasks.
 pub(crate) async fn run_tasks(args: cli::TasksArgs) -> Result<(), String> {
-    let pg = PgStore::open(&args.database_url)
-        .await
-        .map_err(|e| format!("connect postgres: {e}"))?;
-    pg.migrate().await.map_err(|e| format!("migrate: {e}"))?;
+    let store = SqliteStore::open(&args.store.dir).await?;
     if args.retry {
-        let n = pg
+        let n = store
             .retry_failed_audio_tasks(args.book.as_deref())
             .await
             .map_err(|e| e.to_string())?;
         println!("tasks: re-queued {n} failed task(s)");
         return Ok(());
     }
-    let mut rows = pg.audio_task_rollup().await.map_err(|e| e.to_string())?;
+    let mut rows = store.audio_task_rollup().await.map_err(|e| e.to_string())?;
     rows.sort_by(|a, z| a.book_slug.cmp(&z.book_slug));
     for r in &rows {
         let who = r.book_slug.as_deref().unwrap_or("(global)");
@@ -158,21 +127,77 @@ pub(crate) async fn run_tasks(args: cli::TasksArgs) -> Result<(), String> {
     Ok(())
 }
 
-/// Resolve an S3 credential: a key file (rustfs writes its keys to files) wins
-/// over a direct value; error if neither is given.
-pub(crate) fn read_cred(
-    which: &str,
-    direct: Option<String>,
-    file: Option<&Path>,
-) -> Result<String, String> {
-    if let Some(f) = file {
-        return std::fs::read_to_string(f)
-            .map(|s| s.trim().to_string())
-            .map_err(|e| format!("read s3 {which} key file {}: {e}", f.display()));
-    }
-    direct.ok_or_else(|| {
-        format!("missing s3 {which} key (set --s3-{which}-key or --s3-{which}-key-file)")
+/// `liveview import-store` entry point.
+pub(crate) async fn run_import_store(args: cli::ImportStoreArgs) -> Result<(), String> {
+    let imported = store::transfer::import(&store::transfer::Import {
+        store: &args.store.dir,
+        export: &args.export,
+        objects: args.objects.as_deref(),
     })
+    .await?;
+    if let Some(file) = &args.dag {
+        compare_dag(imported.store(), file).await?;
+    }
+    println!("import-store: {}", imported.finish().await?);
+    Ok(())
+}
+
+/// Compare what a server over `store` answers to `/api/dag` with the answer of
+/// the earlier server in `file`. The order of the resources means nothing.
+async fn compare_dag(store: &SqliteStore, file: &Path) -> Result<(), String> {
+    let sorted = |bytes: &[u8]| -> Result<serde_json::Value, String> {
+        let mut dag: serde_json::Value =
+            serde_json::from_slice(bytes).map_err(|e| format!("/api/dag: {e}"))?;
+        let resources = dag["resources"].as_array_mut();
+        resources
+            .ok_or("/api/dag: no resources")?
+            .sort_by_cached_key(ToString::to_string);
+        Ok(dag)
+    };
+    let before = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let catalog = Catalog::load(store).await?;
+    let state = app_state(
+        Arc::new(store.clone()),
+        Arc::new(store.files().clone()),
+        catalog,
+        None,
+        None,
+    );
+    let response = api_dag(axum::extract::State(state), HeaderMap::new()).await;
+    let after = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .map_err(|e| e.to_string())?;
+    let (before, after) = (sorted(&before)?, sorted(&after)?);
+    if before == after {
+        return Ok(());
+    }
+    let list = |dag: &serde_json::Value| -> std::collections::BTreeSet<String> {
+        let resources = dag["resources"].as_array().into_iter().flatten();
+        resources.map(ToString::to_string).collect()
+    };
+    let (old, new) = (list(&before), list(&after));
+    let mut text = format!(
+        "the new store answers another /api/dag: root {} instead of {}",
+        after["root"], before["root"]
+    );
+    for (sign, resource) in old
+        .difference(&new)
+        .map(|resource| ('-', resource))
+        .chain(new.difference(&old).map(|resource| ('+', resource)))
+        .take(20)
+    {
+        text.push_str(&format!("\n  {sign} {resource}"));
+    }
+    Err(text)
+}
+
+/// `liveview export-reader` entry point.
+pub(crate) async fn run_export_reader(args: cli::ExportReaderArgs) -> Result<(), String> {
+    let store = SqliteStore::open(&args.store.dir).await?;
+    let state = store.reader_state().await?;
+    let text = serde_json::to_string(&state).map_err(|e| e.to_string())?;
+    std::fs::write(&args.file, text + "\n")
+        .map_err(|e| format!("write {}: {e}", args.file.display()))
 }
 
 pub(crate) async fn run_dir(args: cli::DirArgs) -> Result<(), String> {

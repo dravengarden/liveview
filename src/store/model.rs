@@ -1,6 +1,6 @@
 //! Backend-neutral storage records shared by the server, sync pipeline, and
 //! concrete adapters. SQLx can decode these records, but their ownership and
-//! semantics do not belong to PostgreSQL.
+//! semantics do not belong to the database.
 
 use serde::Serialize;
 
@@ -10,8 +10,13 @@ pub struct ChapterRecord {
     pub rendition: String,
     pub lang: String,
     pub rel_path: String,
+    // Selected with the row; read by tests and Debug output only.
+    #[allow(dead_code)]
     pub file_type: String,
+    /// Read from the chapter's body object, not from its row.
+    #[sqlx(default)]
     pub html: Option<String>,
+    #[sqlx(default)]
     pub markdown: Option<String>,
     pub asset_hash: Option<String>,
     pub audio_hash: Option<String>,
@@ -45,6 +50,7 @@ pub struct BookRecord {
     pub slug: String,
     pub label: String,
     pub description: Option<String>,
+    #[sqlx(json)]
     pub tags: Vec<String>,
     pub collection: Option<String>,
     pub author: Option<String>,
@@ -54,19 +60,6 @@ pub struct BookRecord {
     pub default_rendition: String,
     pub created_at: i64,
     pub updated_at: i64,
-}
-
-pub struct BookUpsert<'a> {
-    pub slug: &'a str,
-    pub label: &'a str,
-    pub description: Option<&'a str>,
-    pub tags: &'a [String],
-    pub collection: Option<&'a str>,
-    pub author: Option<&'a str>,
-    pub cover_hash: Option<&'a str>,
-    pub backdrop_hash: Option<&'a str>,
-    pub card_backdrop_hash: Option<&'a str>,
-    pub default_rendition: &'a str,
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]
@@ -91,13 +84,6 @@ pub struct EditionRecord {
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]
-pub struct MerkleNode {
-    pub node_hash: String,
-    pub kind: String,
-    pub payload: String,
-}
-
-#[derive(Clone, Debug, sqlx::FromRow)]
 pub struct AudioTask {
     pub book_slug: String,
     pub rendition: String,
@@ -110,41 +96,14 @@ pub struct AudioTask {
     #[allow(dead_code)]
     pub status: String,
     pub priority: i32,
-    // Selected with the row; read by tests and Debug output only.
-    #[allow(dead_code)]
     pub attempts: i32,
-    // Selected with the row; read by tests and Debug output only.
-    #[allow(dead_code)]
-    pub error: Option<String>,
-    // Selected with the row; read by tests and Debug output only.
-    #[allow(dead_code)]
-    pub enqueued_at: i64,
-    // Selected with the row; read by tests and Debug output only.
-    #[allow(dead_code)]
-    pub started_at: Option<i64>,
-    // Selected with the row; read by tests and Debug output only.
-    #[allow(dead_code)]
-    pub finished_at: Option<i64>,
-}
-
-pub struct AudioTaskUpsert<'a> {
-    pub book_slug: &'a str,
-    pub rendition: &'a str,
-    pub lang: &'a str,
-    pub rel_path: &'a str,
-    pub content_hash: &'a str,
-    pub leaf_kind: &'a str,
-    pub voice: &'a str,
-    pub priority: i32,
-    /// Re-queue even when the existing task is for the identical leaf (e.g. the
-    /// chapter's stale audio was just cleared, so a `done` task is no longer
-    /// true).
-    pub force: bool,
+    /// Queued by the preparation scan, so it ends when the policy no longer asks.
+    pub automatic: bool,
 }
 
 /// A synthesized audio + marks pair to record on a chapter, with the source
 /// content and voice it was synthesized from (the write is conditional on both;
-/// see `PgStore::set_chapter_audio`).
+/// see `ContentStore::set_chapter_audio`).
 pub struct AudioBake<'a> {
     pub book_slug: &'a str,
     pub rendition: &'a str,
@@ -167,9 +126,13 @@ pub struct ChapterState {
     pub rel_path: String,
     pub content_hash: String,
     pub render_version: i32,
+    pub body_hash: Option<String>,
+    pub asset_hash: Option<String>,
     pub audio_hash: Option<String>,
     pub marks_hash: Option<String>,
     pub audio_voice: Option<String>,
+    /// The row names no registered body or asset, so it has to be written again.
+    pub content_missing: bool,
     /// The row references an audio or marks blob with no `assets` entry — the
     /// blob was lost, so the bake must be dropped and re-queued.
     pub audio_dangling: bool,

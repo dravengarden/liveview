@@ -80,14 +80,21 @@ non-prose resources and silent step-over where no speech is available.
 ### req-sp0007: Durable default-audio workers
 
 Sync MUST enqueue default-audio work rather than synchronously synthesize
-the corpus. The deployed server drains durable PostgreSQL audio_tasks with
+the corpus. The deployed server drains the durable audio_tasks with
 bounded parallelism, priority and an interactive slot, requeues interrupted
 running tasks on startup, retries transient failures within bounded attempt
 and revival policies, and supports manual retry. A completed bake records
 audio and marks only against the matching chapter content and voice policy;
-superseded jobs must not complete newer tasks. Successful generation
+superseded jobs must not complete newer tasks. A bake whose objects were
+collected before it was recorded records nothing and is attempted again.
+Successful generation
 notifies readers with ChapterReady. See `src/server/audio_worker.rs` and
-`src/store/pg.rs`.
+`src/store/tasks.rs`.
+
+- Verified-by: `test:src/store/tasks.rs::workers_that_claim_at_once_get_different_tasks`
+- Verified-by: `test:src/store/tasks.rs::finishing_a_superseded_task_leaves_the_new_one_queued`
+- Verified-by: `test:src/store/tasks.rs::audio_is_recorded_only_for_the_text_and_voice_it_was_made_from`
+- Verified-by: `test:src/store/tasks.rs::failed_tasks_get_one_more_attempt_after_resting`
 
 ### req-sp0008: Durable speech variants and preparation
 
@@ -97,7 +104,9 @@ canonical chapter audio; a successful variant matching the current default
 recipe also publishes to the chapter row and supersedes older default work.
 Validate current policy on queueing; reuse or promote matching default
 work when possible. Workers claim queued/expired leased work, renew leases,
-and guard completion against superseded attempts. Automatic preparation
+and guard completion against superseded attempts. A result whose objects were
+collected before it was recorded changes nothing, and the job runs again when
+its lease has ended. Automatic preparation
 scans chapters in bounded pages according to the effective generation
 policy, with pause control and interactive generation still available.
 A pass over an unchanged library writes no row and reads no chapter body:
@@ -108,6 +117,10 @@ See `src/store/preparation.rs`, `src/store/speech.rs` and
 `src/server/speech_worker.rs`.
 
 - Verified-by: `test:src/store/preparation.rs::an_unchanged_library_is_neither_written_nor_read_in_full`
+- Verified-by: `test:src/store/speech.rs::a_worker_whose_lease_ended_changes_nothing`
+- Verified-by: `test:src/store/speech.rs::a_result_whose_objects_were_collected_is_made_again`
+- Verified-by: `test:src/store/speech.rs::settings_changed_at_once_are_both_kept`
+- Verified-by: `test:src/store/speech.rs::an_article_setting_removes_only_its_own_variants`
 - Verified-by: `test:src/store/preparation.rs::every_change_is_still_picked_up_and_finished_audio_is_kept`
 
 ### req-sp0009: Compatibility with on-demand audio

@@ -16,7 +16,7 @@
 //      最终状态，重复状态取最后一个."
 //   4. LWW on reconnect — each entry carries the edit's wall-clock `ts`; the server
 //      applies it only if it's newer-or-equal to what it already has (the
-//      `updated_at <= EXCLUDED.updated_at` guard in src/store/pg.rs). So a stale
+//      `updated_at <= excluded.updated_at` guards in src/store/sql/queries.sql). So a stale
 //      replay from a device that was offline can NOT clobber a fresher edit another
 //      device made meanwhile — "恢复网后和 service 解决冲突，取最后一个." Combined
 //      with the stores' remote-wins hydrate (load + the SettingUpdate WS push), all

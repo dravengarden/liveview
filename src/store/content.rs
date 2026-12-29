@@ -2,8 +2,8 @@
 //! handlers run over ANY backend.
 //!
 //! Two adapters implement them:
-//!   - postgres + rustfs (`PgStore` / `ObjStore`) — the deployed, pre-rendered,
-//!     filesystem-free server.
+//!   - a SQLite file and plain files (`SqliteStore` / `FileStore`) — the deployed,
+//!     pre-rendered server, which never reads the book directory.
 //!   - the filesystem (`fs::FsStore`) — `liveview preview`, which renders a
 //!     local book on demand with the SAME engines, no `sync`/deploy.
 //!
@@ -145,7 +145,7 @@ pub trait ContentStore: Send + Sync {
     /// The pre-built sidebar forest JSON for a rendition (`"[]"` when absent).
     async fn get_site_tree(&self, rendition: &str) -> Result<Option<String>, String>;
 
-    /// Record lazily-synthesized audio onto a chapter (deployed: persists to pg;
+    /// Record lazily-synthesized audio onto a chapter (deployed: persists it;
     /// preview: nothing to persist). Conditional on the chapter still holding
     /// `bake.content_hash` and not already carrying audio for `bake.voice`;
     /// `false` means nothing was written and the caller must re-read the row
@@ -191,7 +191,7 @@ pub trait ContentStore: Send + Sync {
     async fn dag_artwork(&self) -> Result<Vec<DagArtwork>, String>;
 }
 
-/// Content-addressed blob bytes: rustfs (deployed) or an in-memory map (preview).
+/// Content-addressed blob bytes: plain files (deployed) or an in-memory map (preview).
 #[async_trait]
 pub trait BlobStore: Send + Sync {
     async fn get(&self, key: &str) -> Result<Vec<u8>, String>;
@@ -202,186 +202,5 @@ pub trait BlobStore: Send + Sync {
     /// full read.
     async fn get_range(&self, key: &str, range: RangeSpec) -> Result<RangedBlob, String> {
         Ok(RangedBlob::from_full(self.get(key).await?, range))
-    }
-}
-
-// ── Adapter: postgres `PgStore` → ContentStore ───────────────────────────────
-
-use crate::store::objstore::ObjStore;
-use crate::store::pg::PgStore;
-
-#[async_trait]
-impl ContentStore for PgStore {
-    async fn preparation_status(&self, paused: Option<bool>) -> Result<serde_json::Value, String> {
-        PgStore::preparation_status(self, paused).await
-    }
-    async fn speech_policy(
-        &self,
-        book: &str,
-        rendition: &str,
-    ) -> Result<crate::speech::SpeechPolicy, String> {
-        PgStore::speech_policy(self, book, rendition).await
-    }
-    async fn set_speech_scope(
-        &self,
-        book: Option<&str>,
-        rendition: Option<&str>,
-        chapter: Option<&str>,
-        config: &crate::speech::SpeechConfig,
-    ) -> Result<(), String> {
-        PgStore::set_speech_scope(self, book, rendition, chapter, config).await
-    }
-    async fn speech_config(
-        &self,
-        book: &str,
-        rendition: &str,
-    ) -> Result<crate::speech::SpeechConfig, String> {
-        PgStore::speech_config(self, book, rendition).await
-    }
-    async fn speech_sources(&self, book: &str) -> Result<Vec<super::speech::SpeechSource>, String> {
-        PgStore::speech_sources(self, book).await
-    }
-    async fn speech_assets(
-        &self,
-        book: Option<&str>,
-    ) -> Result<Vec<super::speech::SpeechAsset>, String> {
-        PgStore::speech_assets(self, book).await
-    }
-    async fn queue_speech(
-        &self,
-        row: &ChapterRecord,
-        recipe: &crate::speech::Recipe,
-    ) -> Result<(), String> {
-        PgStore::queue_speech(self, row, recipe).await
-    }
-    async fn library_get(&self) -> Result<crate::library::Library, String> {
-        self.user_library(None).await.map_err(|e| e.to_string())
-    }
-    async fn library_change(
-        &self,
-        change: &crate::library::Change,
-    ) -> Result<crate::library::Library, crate::library::LibraryError> {
-        self.user_library(Some(change)).await
-    }
-
-    async fn list_books(&self) -> Result<Vec<BookRecord>, String> {
-        PgStore::list_books(self).await.map_err(|e| e.to_string())
-    }
-    async fn list_renditions(&self, book_slug: &str) -> Result<Vec<RenditionRecord>, String> {
-        PgStore::list_renditions(self, book_slug)
-            .await
-            .map_err(|e| e.to_string())
-    }
-    async fn list_editions(
-        &self,
-        book_slug: &str,
-        rendition: &str,
-    ) -> Result<Vec<EditionRecord>, String> {
-        PgStore::list_editions(self, book_slug, rendition)
-            .await
-            .map_err(|e| e.to_string())
-    }
-    async fn get_chapter(
-        &self,
-        book_slug: &str,
-        rendition: &str,
-        lang: &str,
-        rel_path: &str,
-    ) -> Result<Option<ChapterRecord>, String> {
-        PgStore::get_chapter(self, book_slug, rendition, lang, rel_path)
-            .await
-            .map_err(|e| e.to_string())
-    }
-    async fn get_asset(&self, content_hash: &str) -> Result<Option<AssetRecord>, String> {
-        PgStore::get_asset(self, content_hash)
-            .await
-            .map_err(|e| e.to_string())
-    }
-    async fn upsert_asset(&self, content_hash: &str, mime: &str, size: i64) -> Result<(), String> {
-        PgStore::upsert_asset(self, content_hash, mime, size)
-            .await
-            .map_err(|e| e.to_string())
-    }
-    async fn load_narration(
-        &self,
-        keys: &[String],
-    ) -> Result<std::collections::HashMap<String, String>, String> {
-        PgStore::load_narration(self, keys)
-            .await
-            .map_err(|e| e.to_string())
-    }
-    async fn get_site_tree(&self, rendition: &str) -> Result<Option<String>, String> {
-        PgStore::get_site_tree(self, rendition)
-            .await
-            .map_err(|e| e.to_string())
-    }
-    async fn set_chapter_audio(&self, bake: &AudioBake<'_>) -> Result<bool, String> {
-        PgStore::set_chapter_audio(self, bake)
-            .await
-            .map_err(|e| e.to_string())
-    }
-    async fn progress_for_book(&self, slug: &str) -> Result<Vec<ProgressEntry>, String> {
-        PgStore::progress_for_book(self, slug)
-            .await
-            .map_err(|e| e.to_string())
-    }
-    async fn progress_recent_per_rendition(&self) -> Result<Vec<ProgressEntry>, String> {
-        PgStore::progress_recent_per_rendition(self)
-            .await
-            .map_err(|e| e.to_string())
-    }
-    async fn progress_upsert(
-        &self,
-        path: &str,
-        scroll: f64,
-        ts: Option<i64>,
-    ) -> Result<bool, String> {
-        PgStore::progress_upsert(self, path, scroll, ts)
-            .await
-            .map_err(|e| e.to_string())
-    }
-    async fn settings_all(&self) -> Result<Vec<(String, String)>, String> {
-        PgStore::settings_all(self).await.map_err(|e| e.to_string())
-    }
-    async fn settings_set(&self, key: &str, value: &str, ts: Option<i64>) -> Result<bool, String> {
-        PgStore::settings_set(self, key, value, ts)
-            .await
-            .map_err(|e| e.to_string())
-    }
-    async fn audio_task_rollup(&self) -> Result<Vec<AudioTaskRollup>, String> {
-        PgStore::audio_task_rollup(self)
-            .await
-            .map_err(|e| e.to_string())
-    }
-    async fn manifest_root(&self) -> Result<Option<String>, String> {
-        PgStore::manifest_root(self)
-            .await
-            .map_err(|e| e.to_string())
-    }
-    async fn manifest_chapters(&self, slug: &str) -> Result<Vec<ManifestChapter>, String> {
-        PgStore::manifest_chapters(self, slug)
-            .await
-            .map_err(|e| e.to_string())
-    }
-    async fn dag_chapters(&self) -> Result<Vec<DagChapter>, String> {
-        PgStore::dag_chapters(self).await.map_err(|e| e.to_string())
-    }
-    async fn dag_artwork(&self) -> Result<Vec<DagArtwork>, String> {
-        PgStore::dag_artwork(self).await.map_err(|e| e.to_string())
-    }
-}
-
-#[async_trait]
-impl BlobStore for ObjStore {
-    async fn get(&self, key: &str) -> Result<Vec<u8>, String> {
-        ObjStore::get(self, key).await.map_err(|e| e.to_string())
-    }
-    async fn put_if_absent(&self, key: &str, bytes: Vec<u8>, mime: &str) -> Result<(), String> {
-        ObjStore::put_if_absent(self, key, bytes, mime)
-            .await
-            .map_err(|e| e.to_string())
-    }
-    async fn get_range(&self, key: &str, range: RangeSpec) -> Result<RangedBlob, String> {
-        ObjStore::get_range(self, key, range).await
     }
 }

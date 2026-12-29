@@ -1,35 +1,20 @@
-//! Durable voice variants. Claims have renewable leases and compare-and-swap
-//! publication, so crashes and source/config edits cannot publish stale audio.
+//! Narration settings and durable voice variants.
+//!
+//! Settings have one revision. Whatever was decided from them proves in its
+//! batch that the revision is still the same, and decides again when it is not.
+//! A claim has a renewable lease and is named by its attempt, so a crash or an
+//! edit of the source or the settings cannot publish stale audio.
+
+use std::collections::HashMap;
+
 use serde::Serialize;
+use serde_json::json;
 use sqlx::FromRow;
 
-use super::{model::ChapterRecord, pg::PgStore};
-use crate::speech::{Recipe, SpeechConfig, SpeechOverride, SpeechPolicy};
-
-pub(super) async fn read_legacy_voice(
-    connection: &mut sqlx::PgConnection,
-    book: &str,
-    rendition: &str,
-) -> Result<Option<String>, String> {
-    let voice: Option<String> = sqlx::query_scalar("SELECT COALESCE(r.voice,a.voice) FROM renditions r LEFT JOIN renditions a ON a.book_slug=r.book_slug AND a.kind='audio' WHERE r.book_slug=$1 AND r.kind=$2")
-        .bind(book).bind(rendition).fetch_optional(connection).await.map_err(|e|e.to_string())?.flatten();
-    Ok(voice.or_else(|| std::env::var("LIVEVIEW_TTS_VOICE").ok()))
-}
-
-pub(crate) async fn read_policy(
-    connection: &mut sqlx::PgConnection,
-    book: &str,
-    rendition: &str,
-) -> Result<SpeechPolicy, String> {
-    let (global,book,rendition): (String,Option<String>,Option<String>) = sqlx::query_as("SELECT g.config,b.config,r.config FROM speech_defaults g LEFT JOIN book_speech_configs b ON b.book_slug=$1 LEFT JOIN speech_configs r ON r.book_slug=$1 AND r.rendition=$2 WHERE g.id=true")
-        .bind(book).bind(rendition).fetch_one(connection).await.map_err(|e|e.to_string())?;
-    Ok(SpeechPolicy {
-        global: serde_json::from_str(&global).map_err(|e| e.to_string())?,
-        book: serde_json::from_str(book.as_deref().unwrap_or("{}")).map_err(|e| e.to_string())?,
-        rendition: serde_json::from_str(rendition.as_deref().unwrap_or("{}"))
-            .map_err(|e| e.to_string())?,
-    })
-}
+use super::db::{Statement, lists, statement};
+use super::model::ChapterRecord;
+use super::sqlite::{OBJECTS_GONE, SqliteStore, now_millis, objects_fence};
+use crate::speech::{Generation, Recipe, SpeechConfig, SpeechOverride, SpeechPolicy};
 
 #[derive(Clone, Debug, FromRow, Serialize)]
 pub struct SpeechAsset {
@@ -62,41 +47,187 @@ pub struct SpeechSource {
     pub task_status: Option<String>,
 }
 
-impl PgStore {
-    pub async fn speech_policy(&self, book: &str, rendition: &str) -> Result<SpeechPolicy, String> {
-        read_policy(
-            &mut *self.pool.acquire().await.map_err(|e| e.to_string())?,
-            book,
-            rendition,
-        )
-        .await
-    }
-    pub async fn speech_config(&self, book: &str, rendition: &str) -> Result<SpeechConfig, String> {
-        let value: Option<String> = sqlx::query_scalar(
-            "SELECT config FROM speech_configs WHERE book_slug=$1 AND rendition=$2",
-        )
-        .bind(book)
-        .bind(rendition)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| e.to_string())?;
-        value
-            .map(|s| serde_json::from_str(&s).map_err(|e| e.to_string()))
-            .transpose()
-            .map(Option::unwrap_or_default)
+/// The settings that apply to one rendition, and when they were read.
+pub struct ReadPolicy {
+    pub revision: i64,
+    pub policy: SpeechPolicy,
+    /// The voice outside the policy: the rendition's, the audiobook's, or the
+    /// server's.
+    pub voice: Option<String>,
+}
+
+/// Every stored setting, by (book, rendition).
+#[derive(Clone, Default)]
+pub struct Policies(HashMap<(String, String), SpeechConfig>);
+
+impl Policies {
+    pub fn get(&self, book: &str, rendition: &str) -> SpeechConfig {
+        let key = (book.to_owned(), rendition.to_owned());
+        self.0.get(&key).cloned().unwrap_or_default()
     }
 
-    pub async fn set_speech_config(
+    pub fn set(&mut self, book: &str, rendition: &str, config: SpeechConfig) {
+        self.0
+            .insert((book.to_owned(), rendition.to_owned()), config);
+    }
+
+    pub fn of(&self, book: &str, rendition: &str) -> SpeechPolicy {
+        SpeechPolicy {
+            global: self.get("", ""),
+            book: self.get(book, ""),
+            rendition: self.get(book, rendition),
+        }
+    }
+}
+
+/// A stored variant: its key, and the recipe it was asked for with.
+#[derive(FromRow)]
+struct Variant {
+    book_slug: String,
+    rendition: String,
+    lang: String,
+    rel_path: String,
+    profile: String,
+    recipe: String,
+}
+
+/// (book, rendition, language, path, profile)
+pub type VariantKey = (String, String, String, String, String);
+
+impl Variant {
+    /// Whether the settings still offer exactly this voice and encoding.
+    fn is_wanted(&self, policy: &SpeechPolicy, voice: Option<&str>) -> bool {
+        let options = policy.effective(&self.lang, &self.rel_path).options;
+        Recipe::decode(&self.recipe).is_ok_and(|recipe| {
+            options
+                .available_voices(&self.lang, voice)
+                .contains(&recipe.voice)
+                && options.recipe(&recipe.voice) == recipe
+        })
+    }
+}
+
+impl SpeechAsset {
+    fn key(&self, name: &'static str) -> Statement {
+        statement(name)
+            .chapter(&self.book_slug, &self.rendition, &self.lang, &self.rel_path)
+            .bind(&self.profile)
+    }
+}
+
+/// The voice of a server that sets one for books that name none.
+pub fn server_voice() -> Option<String> {
+    std::env::var("LIVEVIEW_TTS_VOICE").ok()
+}
+
+fn config(text: Option<&str>) -> Result<SpeechConfig, String> {
+    serde_json::from_str(text.unwrap_or("{}")).map_err(|error| error.to_string())
+}
+
+impl SqliteStore {
+    pub(super) async fn policy(&self, book: &str, rendition: &str) -> Result<ReadPolicy, String> {
+        type Row = (
+            i64,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        );
+        let row: Option<Row> = self
+            .db
+            .row(statement("policy").bind(book).bind(rendition))
+            .await?;
+        let (revision, library, book, rendition, voice) =
+            row.ok_or("the store has no state row")?;
+        Ok(ReadPolicy {
+            revision,
+            policy: SpeechPolicy {
+                global: config(library.as_deref())?,
+                book: config(book.as_deref())?,
+                rendition: config(rendition.as_deref())?,
+            },
+            voice: voice.or_else(server_voice),
+        })
+    }
+
+    pub async fn policies(&self) -> Result<Policies, String> {
+        let rows: Vec<(String, String, String)> = self.db.rows(statement("policies")).await?;
+        rows.into_iter()
+            .map(|(book, rendition, text)| Ok(((book, rendition), config(Some(&text))?)))
+            .collect::<Result<_, String>>()
+            .map(Policies)
+    }
+
+    /// The variants that `policies` no longer offer. `voices` has the voice of a
+    /// rendition where it differs from the stored one.
+    pub async fn unwanted_variants(
         &self,
-        book: &str,
-        rendition: &str,
-        config: &SpeechConfig,
-    ) -> Result<(), String> {
-        self.set_speech_scope(Some(book), Some(rendition), None, config)
-            .await
+        book: Option<&str>,
+        rendition: Option<&str>,
+        policies: &Policies,
+        voices: &HashMap<(String, String), Option<String>>,
+    ) -> Result<Vec<VariantKey>, String> {
+        let variants: Vec<Variant> = self
+            .db
+            .rows(statement("speech_variants").bind(book).bind(rendition))
+            .await?;
+        let mut known: HashMap<(String, String), (SpeechPolicy, Option<String>)> = HashMap::new();
+        let mut unwanted = Vec::new();
+        for variant in variants {
+            let key = (variant.book_slug.clone(), variant.rendition.clone());
+            if !known.contains_key(&key) {
+                let voice = match voices.get(&key) {
+                    Some(voice) => voice.clone(),
+                    None => self.policy(&key.0, &key.1).await?.voice,
+                };
+                known.insert(key.clone(), (policies.of(&key.0, &key.1), voice));
+            }
+            let (policy, voice) = &known[&key];
+            if !variant.is_wanted(policy, voice.as_deref()) {
+                unwanted.push((
+                    variant.book_slug,
+                    variant.rendition,
+                    variant.lang,
+                    variant.rel_path,
+                    variant.profile,
+                ));
+            }
+        }
+        Ok(unwanted)
     }
 
-    pub async fn set_speech_scope(
+    fn prune(&self, unwanted: &[VariantKey], revision: i64) -> Vec<Statement> {
+        lists(unwanted.iter().map(|key| json!(key)))
+            .into_iter()
+            .map(|list| statement("policy_prune").bind(list).bind(revision))
+            .collect()
+    }
+
+    /// Remove the variants that a request queued under the previous settings
+    /// after a change of the settings had listed the unwanted ones.
+    pub async fn prune_variants(
+        &self,
+        book: Option<&str>,
+        rendition: Option<&str>,
+    ) -> Result<(), String> {
+        let revision = self.state().await?.policy_revision;
+        let policies = self.policies().await?;
+        let unwanted = self
+            .unwanted_variants(book, rendition, &policies, &HashMap::new())
+            .await?;
+        if unwanted.is_empty() {
+            return Ok(());
+        }
+        // If the settings moved again, that change does the same.
+        self.db
+            .batch(self.prune(&unwanted, revision))
+            .await
+            .map(|_| ())
+    }
+
+    /// Change the settings of the library, a book, a rendition, or one chapter
+    /// of a rendition, and remove the variants they no longer offer.
+    pub(super) async fn write_speech_scope(
         &self,
         book: Option<&str>,
         rendition: Option<&str>,
@@ -107,114 +238,48 @@ impl PgStore {
         if (rendition.is_some() && book.is_none()) || (chapter.is_some() && rendition.is_none()) {
             return Err("Invalid speech scope".into());
         }
-        let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
-        sqlx::query("SELECT id FROM speech_defaults WHERE id=true FOR UPDATE")
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| e.to_string())?;
-        let policy = read_policy(&mut tx, book.unwrap_or(""), rendition.unwrap_or("")).await?;
-        let old = if rendition.is_some() {
-            policy.rendition
-        } else if book.is_some() {
-            policy.book
-        } else {
-            policy.global
-        };
-        let mut next = config.clone();
-        if let Some(path) = chapter {
-            if !config.languages.is_empty() || !config.chapters.is_empty() {
-                return Err("Article settings cannot contain nested overrides".into());
+        let scope = (book.unwrap_or_default(), rendition.unwrap_or_default());
+        loop {
+            let revision = self.state().await?.policy_revision;
+            let mut policies = self.policies().await?;
+            let old = policies.get(scope.0, scope.1);
+            let mut next = config.clone();
+            if let Some(path) = chapter {
+                if !config.languages.is_empty() || !config.chapters.is_empty() {
+                    return Err("Article settings cannot contain nested overrides".into());
+                }
+                next = old.clone();
+                if config.options == Default::default() {
+                    next.chapters.remove(path);
+                } else {
+                    next.chapters
+                        .insert(path.into(), SpeechOverride::Options(config.options.clone()));
+                }
             }
-            next = old.clone();
-            if config.options == Default::default() {
-                next.chapters.remove(path);
-            } else {
-                next.chapters
-                    .insert(path.into(), SpeechOverride::Options(config.options.clone()));
+            if old == next {
+                return Ok(());
             }
-        }
-        if old != next {
             next.validate()?;
-            let config = serde_json::to_string(&next).map_err(|e| e.to_string())?;
-            if rendition.is_some() {
-                sqlx::query("INSERT INTO speech_configs VALUES($1,$2,$3) ON CONFLICT(book_slug,rendition) DO UPDATE SET config=EXCLUDED.config")
-                .bind(book).bind(rendition).bind(&config).execute(&mut *tx).await.map_err(|e| e.to_string())?;
-            } else if book.is_some() {
-                sqlx::query("INSERT INTO book_speech_configs VALUES($1,$2) ON CONFLICT(book_slug) DO UPDATE SET config=EXCLUDED.config").bind(book).bind(&config).execute(&mut *tx).await.map_err(|e|e.to_string())?;
-            } else {
-                sqlx::query("UPDATE speech_defaults SET config=$1 WHERE id=true")
-                    .bind(&config)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(|e| e.to_string())?;
+            let text = serde_json::to_string(&next).map_err(|e| e.to_string())?;
+            policies.set(scope.0, scope.1, next);
+            // Only variants whose own recipe changed go: an edit of one article
+            // must not discard an entire book.
+            let unwanted = self
+                .unwanted_variants(book, rendition, &policies, &HashMap::new())
+                .await?;
+            let mut batch = vec![
+                statement("policy_write")
+                    .bind(scope.0)
+                    .bind(scope.1)
+                    .bind(text)
+                    .bind(revision),
+            ];
+            batch.extend(self.prune(&unwanted, revision));
+            batch.push(statement("policy_move").bind(revision));
+            if self.db.batch(batch).await?.last() == Some(&1) {
+                return self.prune_variants(book, rendition).await;
             }
-            // Bounded pages retain variants whose effective recipe did not
-            // change. Editing one article must not discard an entire book.
-            let mut cursor = (
-                String::new(),
-                String::new(),
-                String::new(),
-                String::new(),
-                String::new(),
-            );
-            loop {
-                let rows: Vec<SpeechAsset>=sqlx::query_as("SELECT s.*,NULL::bigint AS audio_size,NULL::bigint AS marks_size FROM speech_audio s WHERE ($1::text IS NULL OR book_slug=$1) AND ($2::text IS NULL OR rendition=$2) AND (book_slug,rendition,lang,rel_path,profile)>($3,$4,$5,$6,$7) ORDER BY book_slug,rendition,lang,rel_path,profile LIMIT 128")
-                    .bind(book).bind(rendition).bind(&cursor.0).bind(&cursor.1).bind(&cursor.2).bind(&cursor.3).bind(&cursor.4).fetch_all(&mut *tx).await.map_err(|e|e.to_string())?;
-                if rows.is_empty() {
-                    break;
-                }
-                let mut policies = std::collections::HashMap::new();
-                for row in rows {
-                    cursor = (
-                        row.book_slug.clone(),
-                        row.rendition.clone(),
-                        row.lang.clone(),
-                        row.rel_path.clone(),
-                        row.profile.clone(),
-                    );
-                    let key = (row.book_slug.clone(), row.rendition.clone());
-                    if !policies.contains_key(&key) {
-                        policies.insert(
-                            key.clone(),
-                            (
-                                read_policy(&mut tx, &row.book_slug, &row.rendition).await?,
-                                read_legacy_voice(&mut tx, &row.book_slug, &row.rendition).await?,
-                            ),
-                        );
-                    }
-                    let (policy, legacy) = &policies[&key];
-                    let effective = policy.effective(&row.lang, &row.rel_path).options;
-                    let current = Recipe::decode(&row.recipe).ok().is_some_and(|recipe| {
-                        effective
-                            .available_voices(&row.lang, legacy.as_deref())
-                            .contains(&recipe.voice)
-                            && effective.recipe(&recipe.voice) == recipe
-                    });
-                    if !current {
-                        sqlx::query("DELETE FROM speech_audio WHERE book_slug=$1 AND rendition=$2 AND lang=$3 AND rel_path=$4 AND profile=$5").bind(&row.book_slug).bind(&row.rendition).bind(&row.lang).bind(&row.rel_path).bind(&row.profile).execute(&mut *tx).await.map_err(|e|e.to_string())?;
-                    }
-                }
-            }
-            sqlx::query("UPDATE deploy_root SET content_epoch=content_epoch+1 WHERE id=1")
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| e.to_string())?;
         }
-        tx.commit().await.map_err(|e| e.to_string())
-    }
-
-    pub async fn speech_sources(&self, book: &str) -> Result<Vec<SpeechSource>, String> {
-        sqlx::query_as("SELECT c.rendition,c.lang,c.rel_path,c.audio_voice,c.audio_hash,c.marks_hash,a.size AS audio_size,t.voice AS task_voice,t.status AS task_status FROM chapters c LEFT JOIN assets a ON a.content_hash=c.audio_hash LEFT JOIN audio_tasks t ON t.book_slug=c.book_slug AND t.rendition=c.rendition AND t.lang=c.lang AND t.rel_path=c.rel_path AND t.content_hash=c.content_hash WHERE c.book_slug=$1 AND c.file_type='markdown'")
-            .bind(book).fetch_all(&self.pool).await.map_err(|e| e.to_string())
-    }
-
-    pub async fn speech_assets(&self, book: Option<&str>) -> Result<Vec<SpeechAsset>, String> {
-        sqlx::query_as("SELECT s.*,a.size AS audio_size,m.size AS marks_size FROM speech_audio s JOIN chapters c USING(book_slug,rendition,lang,rel_path) LEFT JOIN assets a ON a.content_hash=s.audio_hash LEFT JOIN assets m ON m.content_hash=s.marks_hash WHERE c.content_hash=s.content_hash AND ($1::text IS NULL OR s.book_slug=$1)")
-            .bind(book).fetch_all(&self.pool).await.map_err(|e| e.to_string())
-    }
-
-    pub async fn queue_speech(&self, row: &ChapterRecord, recipe: &Recipe) -> Result<(), String> {
-        self.queue_speech_priority(row, recipe, 100).await
     }
 
     pub async fn queue_speech_priority(
@@ -223,487 +288,521 @@ impl PgStore {
         recipe: &Recipe,
         priority: i32,
     ) -> Result<(), String> {
-        let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
-        // Serializes against policy changes; do not let an HTTP request that
-        // read the previous config resurrect a removed recipe after pruning.
-        sqlx::query("SELECT id FROM speech_defaults WHERE id=true FOR SHARE")
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| e.to_string())?;
-        let config = read_policy(&mut tx, &row.book_slug, &row.rendition)
-            .await?
-            .effective(&row.lang, &row.rel_path)
-            .options;
-        let legacy = read_legacy_voice(&mut tx, &row.book_slug, &row.rendition).await?;
-        if priority < 100 && config.generation != Some(crate::speech::Generation::All) {
-            return Ok(());
-        }
-        if !config
-            .available_voices(&row.lang, legacy.as_deref())
-            .contains(&recipe.voice)
-            || config.recipe(&recipe.voice) != *recipe
-        {
-            return Err("Voice policy changed; reload this book".into());
-        }
-        let baked: Option<(Option<String>,bool)> = sqlx::query_as("SELECT audio_voice,audio_hash IS NOT NULL AND marks_hash IS NOT NULL FROM chapters WHERE book_slug=$1 AND rendition=$2 AND lang=$3 AND rel_path=$4 AND content_hash=$5 FOR SHARE")
-            .bind(&row.book_slug).bind(&row.rendition).bind(&row.lang).bind(&row.rel_path).bind(&row.content_hash).fetch_optional(&mut *tx).await.map_err(|e|e.to_string())?;
-        if baked.is_some_and(|(voice, ready)| ready && voice.as_deref() == Some(&recipe.encode())) {
-            return Ok(());
-        }
-        if priority < 100 {
-            let exists: bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM audio_tasks WHERE book_slug=$1 AND rendition=$2 AND lang=$3 AND rel_path=$4 AND content_hash=$5 AND voice=$6)")
-                .bind(&row.book_slug).bind(&row.rendition).bind(&row.lang).bind(&row.rel_path).bind(&row.content_hash).bind(recipe.encode()).fetch_one(&mut *tx).await.map_err(|e|e.to_string())?;
-            if exists {
+        let encoded = recipe.encode();
+        loop {
+            let read = self.policy(&row.book_slug, &row.rendition).await?;
+            let voice = read.voice.as_deref();
+            let options = read.policy.effective(&row.lang, &row.rel_path).options;
+            if priority < 100 && options.generation != Some(Generation::All) {
+                return Ok(());
+            }
+            if !options
+                .available_voices(&row.lang, voice)
+                .contains(&recipe.voice)
+                || options.recipe(&recipe.voice) != *recipe
+            {
+                return Err("Voice policy changed; reload this book".into());
+            }
+            let key = |name| {
+                statement(name).chapter(&row.book_slug, &row.rendition, &row.lang, &row.rel_path)
+            };
+            let known: Option<(bool, Option<String>)> = self
+                .db
+                .row(key("speech_request").bind(&row.content_hash).bind(&encoded))
+                .await?;
+            let (baked, task) = known.unwrap_or_default();
+            if baked || (priority < 100 && task.is_some()) {
+                return Ok(());
+            }
+            // Reuse an in-flight default instead of generating the same recipe twice.
+            let running = task.is_some_and(|status| status == "queued" || status == "running");
+            let done =
+                if running && options.recipe(&options.default_for(&row.lang, voice)) == *recipe {
+                    let promote = key("audio_task_promote")
+                        .bind(&row.content_hash)
+                        .bind(&encoded)
+                        .bind(priority)
+                        .bind(read.revision);
+                    self.db.execute(promote).await? > 0
+                } else {
+                    let mut batch = vec![
+                        key("speech_enqueue")
+                            .bind(recipe.id())
+                            .bind(&encoded)
+                            .bind(&row.content_hash)
+                            .bind(priority)
+                            .bind(read.revision),
+                    ];
+                    if priority >= 100 {
+                        batch.push(key("speech_promote").bind(recipe.id()).bind(read.revision));
+                    }
+                    self.db.batch(batch).await?;
+                    self.state().await?.policy_revision == read.revision
+                };
+            if done {
                 return Ok(());
             }
         }
-        // Reuse an in-flight default instead of generating the same recipe twice.
-        let promoted = config.recipe(&config.default_for(&row.lang, legacy.as_deref())) == *recipe && sqlx::query("UPDATE audio_tasks SET priority=GREATEST(priority,$7) WHERE book_slug=$1 AND rendition=$2 AND lang=$3 AND rel_path=$4 AND content_hash=$5 AND voice=$6 AND status IN ('queued','running')")
-            .bind(&row.book_slug).bind(&row.rendition).bind(&row.lang).bind(&row.rel_path)
-            .bind(&row.content_hash).bind(recipe.encode()).bind(priority).execute(&mut *tx).await.map_err(|e| e.to_string())?.rows_affected()>0;
-        if promoted {
-            return tx.commit().await.map_err(|e| e.to_string());
-        }
-        sqlx::query("INSERT INTO speech_audio(book_slug,rendition,lang,rel_path,profile,recipe,content_hash,priority) SELECT book_slug,rendition,lang,rel_path,$5,$6,content_hash,$8 FROM chapters WHERE book_slug=$1 AND rendition=$2 AND lang=$3 AND rel_path=$4 AND content_hash=$7 ON CONFLICT(book_slug,rendition,lang,rel_path,profile) DO UPDATE SET content_hash=EXCLUDED.content_hash,status='queued',attempts=speech_audio.attempts+1,lease_until=NULL,error=NULL,audio_hash=NULL,marks_hash=NULL,priority=EXCLUDED.priority WHERE speech_audio.content_hash<>EXCLUDED.content_hash OR (speech_audio.status='failed' AND $8>=100)")
-            .bind(&row.book_slug).bind(&row.rendition).bind(&row.lang).bind(&row.rel_path)
-            .bind(recipe.id()).bind(recipe.encode()).bind(&row.content_hash).bind(priority)
-            .execute(&mut *tx).await.map_err(|e| e.to_string())?;
-        if priority >= 100 {
-            sqlx::query("WITH unlocked AS (SELECT ctid FROM speech_audio WHERE book_slug=$1 AND status='queued' ORDER BY rendition,lang,rel_path,profile FOR UPDATE SKIP LOCKED) UPDATE speech_audio s SET priority=GREATEST(priority,CASE WHEN (rel_path,rendition,lang,profile)=($2,$3,$4,$5) THEN 100 ELSE 50 END) FROM unlocked u WHERE s.ctid=u.ctid")
-                .bind(&row.book_slug).bind(&row.rel_path).bind(&row.rendition).bind(&row.lang).bind(recipe.id()).execute(&mut *tx).await.map_err(|e|e.to_string())?;
-        }
-        tx.commit().await.map_err(|e| e.to_string())
     }
 
-    #[cfg(test)]
-    pub async fn claim_speech(&self) -> Result<Option<SpeechAsset>, String> {
-        self.claim_speech_slot(false).await
-    }
-
-    pub async fn claim_speech_slot(
-        &self,
-        interactive: bool,
-    ) -> Result<Option<SpeechAsset>, String> {
-        let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
-        sqlx::query("SELECT id FROM speech_defaults WHERE id=true FOR SHARE")
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| e.to_string())?;
-        let job: Option<SpeechAsset> = sqlx::query_as("WITH next AS (SELECT s.ctid FROM speech_audio s JOIN chapters c USING(book_slug,rendition,lang,rel_path) WHERE s.content_hash=c.content_hash AND (NOT $1 OR s.priority>=100) AND (s.priority>=100 OR NOT (SELECT paused FROM speech_preparation_control WHERE id=true)) AND (s.status='queued' OR (s.status='running' AND s.lease_until<now())) ORDER BY s.priority DESC,s.attempts,s.book_slug,s.rel_path FOR UPDATE OF s SKIP LOCKED LIMIT 1) UPDATE speech_audio s SET status='running',attempts=s.attempts+1,lease_until=now()+interval '2 minutes' FROM next WHERE s.ctid=next.ctid RETURNING s.*,NULL::bigint AS audio_size,NULL::bigint AS marks_size")
-            .bind(interactive)
-            .fetch_optional(&mut *tx).await.map_err(|e| e.to_string())?;
-        if let Some(job) = &job
-            && job.priority < 100
-            && read_policy(&mut tx, &job.book_slug, &job.rendition)
-                .await?
-                .effective(&job.lang, &job.rel_path)
-                .options
-                .generation
-                != Some(crate::speech::Generation::All)
-        {
-            sqlx::query("DELETE FROM speech_audio WHERE book_slug=$1 AND rendition=$2 AND lang=$3 AND rel_path=$4 AND profile=$5").bind(&job.book_slug).bind(&job.rendition).bind(&job.lang).bind(&job.rel_path).bind(&job.profile).execute(&mut *tx).await.map_err(|e|e.to_string())?;
-            tx.commit().await.map_err(|e| e.to_string())?;
+    pub async fn claim_speech(&self, interactive: bool) -> Result<Option<SpeechAsset>, String> {
+        let claim = statement("speech_claim")
+            .bind(now_millis())
+            .bind(interactive);
+        let Some(job): Option<SpeechAsset> = self.db.returning(claim).await? else {
             return Ok(None);
+        };
+        if job.priority < 100 {
+            let read = self.policy(&job.book_slug, &job.rendition).await?;
+            let options = read.policy.effective(&job.lang, &job.rel_path).options;
+            if options.generation != Some(Generation::All) {
+                self.db
+                    .execute(job.key("speech_drop").bind(job.attempts))
+                    .await?;
+                return Ok(None);
+            }
         }
-        tx.commit().await.map_err(|e| e.to_string())?;
-        Ok(job)
+        Ok(Some(job))
     }
 
     pub async fn renew_speech(&self, job: &SpeechAsset) -> Result<(), String> {
-        sqlx::query("UPDATE speech_audio SET lease_until=now()+interval '2 minutes' WHERE book_slug=$1 AND rendition=$2 AND lang=$3 AND rel_path=$4 AND profile=$5 AND content_hash=$6 AND attempts=$7 AND status='running'")
-            .bind(&job.book_slug).bind(&job.rendition).bind(&job.lang).bind(&job.rel_path).bind(&job.profile).bind(&job.content_hash).bind(job.attempts)
-            .execute(&self.pool).await.map_err(|e| e.to_string())?;
-        Ok(())
+        let renew = job
+            .key("speech_renew")
+            .bind(&job.content_hash)
+            .bind(job.attempts)
+            .bind(now_millis());
+        self.db.execute(renew).await.map(|_| ())
     }
 
+    /// Record the result of a claimed job. `false` means that nothing changed:
+    /// the job was claimed again, or its source or settings are not wanted now.
+    /// An error when the objects are not registered any more: the job stays
+    /// claimed until its lease ends, and then runs again.
     pub async fn finish_speech(
         &self,
         job: &SpeechAsset,
         result: Result<(String, String), String>,
     ) -> Result<bool, String> {
         let (audio, marks, error) = match result {
-            Ok((a, m)) => (Some(a), Some(m), None),
-            Err(e) => (None, None, Some(e)),
+            Ok((audio, marks)) => (Some(audio), Some(marks), None),
+            Err(error) => (None, None, Some(error)),
         };
-        let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
-        sqlx::query("SELECT id FROM speech_defaults WHERE id=true FOR SHARE")
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| e.to_string())?;
-        let config = read_policy(&mut tx, &job.book_slug, &job.rendition).await?;
-        let legacy = read_legacy_voice(&mut tx, &job.book_slug, &job.rendition).await?;
-        let default_recipe = config.resolve(&job.lang, &job.rel_path, legacy.as_deref());
-        let publish_default = error.is_none() && default_recipe == job.recipe;
-        // Match sync's chapter → variant lock order and recheck the source
-        // after waiting. A source edit atomically prunes its old variants.
-        let source: Option<String> = sqlx::query_scalar("SELECT content_hash FROM chapters WHERE book_slug=$1 AND rendition=$2 AND lang=$3 AND rel_path=$4 FOR UPDATE")
-            .bind(&job.book_slug).bind(&job.rendition).bind(&job.lang).bind(&job.rel_path)
-            .fetch_optional(&mut *tx).await.map_err(|e|e.to_string())?;
-        if source.as_deref() != Some(&job.content_hash) {
-            return Ok(false);
-        }
-        let applied=sqlx::query("UPDATE speech_audio s SET audio_hash=$8,marks_hash=$9,error=$10,status=CASE WHEN $10::text IS NULL THEN 'ready' ELSE 'failed' END,lease_until=NULL FROM chapters c WHERE s.book_slug=$1 AND s.rendition=$2 AND s.lang=$3 AND s.rel_path=$4 AND s.profile=$5 AND s.content_hash=$6 AND s.attempts=$7 AND s.status='running' AND c.book_slug=s.book_slug AND c.rendition=s.rendition AND c.lang=s.lang AND c.rel_path=s.rel_path AND c.content_hash=s.content_hash")
-            .bind(&job.book_slug).bind(&job.rendition).bind(&job.lang).bind(&job.rel_path).bind(&job.profile).bind(&job.content_hash).bind(job.attempts)
-            .bind(audio).bind(marks).bind(error).execute(&mut *tx).await.map_err(|e| e.to_string())?.rows_affected()>0;
-        if applied {
-            if publish_default {
+        loop {
+            let read = self.policy(&job.book_slug, &job.rendition).await?;
+            let default = read
+                .policy
+                .resolve(&job.lang, &job.rel_path, read.voice.as_deref());
+            let claim = |name| {
+                job.key(name)
+                    .bind(&job.content_hash)
+                    .bind(job.attempts)
+                    .bind(read.revision)
+            };
+            let objects: Vec<&str> = [&audio, &marks]
+                .into_iter()
+                .filter_map(|hash| hash.as_deref())
+                .collect();
+            let mut batch = vec![objects_fence(&objects)];
+            if error.is_none() && default == job.recipe {
                 // Keep the canonical representation usable by installed older
                 // readers. Personal alternative choices never enter this path.
-                sqlx::query("UPDATE chapters c SET audio_hash=s.audio_hash,marks_hash=s.marks_hash,audio_voice=$6 FROM speech_audio s WHERE s.book_slug=$1 AND s.rendition=$2 AND s.lang=$3 AND s.rel_path=$4 AND s.profile=$5 AND c.book_slug=s.book_slug AND c.rendition=s.rendition AND c.lang=s.lang AND c.rel_path=s.rel_path AND c.content_hash=s.content_hash")
-                    .bind(&job.book_slug).bind(&job.rendition).bind(&job.lang).bind(&job.rel_path).bind(&job.profile).bind(&default_recipe)
-                    .execute(&mut *tx).await.map_err(|e|e.to_string())?;
-                // Invalidate any older default task's publication token.
-                sqlx::query("UPDATE audio_tasks SET voice=$6,status='done',error=NULL WHERE book_slug=$1 AND rendition=$2 AND lang=$3 AND rel_path=$4 AND content_hash=$5")
-                    .bind(&job.book_slug).bind(&job.rendition).bind(&job.lang).bind(&job.rel_path).bind(&job.content_hash).bind(&job.recipe)
-                    .execute(&mut *tx).await.map_err(|e|e.to_string())?;
+                batch.push(
+                    claim("speech_finish_chapter")
+                        .bind(&audio)
+                        .bind(&marks)
+                        .bind(&job.recipe),
+                );
+                // The default task of this voice has nothing left to do.
+                batch.push(claim("speech_finish_task").bind(&job.recipe));
             }
-            sqlx::query("UPDATE deploy_root SET content_epoch=content_epoch+1 WHERE id=1")
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| e.to_string())?;
+            batch.push(claim("speech_finish_epoch"));
+            batch.push(
+                claim("speech_finish")
+                    .bind(&audio)
+                    .bind(&marks)
+                    .bind(&error),
+            );
+            batch.push(statement("objects_fence_end"));
+            let changes = self.db.batch(batch).await?;
+            if changes[0] == 0 {
+                return Err(OBJECTS_GONE.into());
+            }
+            if changes[changes.len() - 2] == 1 {
+                return Ok(true);
+            }
+            if self.state().await?.policy_revision == read.revision {
+                return Ok(false);
+            }
         }
-        tx.commit().await.map_err(|e| e.to_string())?;
-        Ok(applied)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::content::ContentStore;
+    use super::super::testing::{Fixture, chapter};
     use super::*;
-    use crate::store::model::BookUpsert;
+
+    const BELLA: &str = "kokoro:af_bella";
+    const HEART: &str = "kokoro:af_heart";
+    const BOTH: &str = r#"{"voices":["kokoro:af_heart","kokoro:af_bella"]}"#;
+
+    async fn open(config: &str) -> (Fixture, ChapterRecord) {
+        let store = Fixture::new().await;
+        store.book("b").await;
+        let row = chapter("b", "22.md", "source-one", "Hello");
+        store.chapter(&row).await;
+        store.configure("b", config).await;
+        (store, row)
+    }
+
+    async fn recipe(store: &Fixture, row: &ChapterRecord, voice: &str) -> Recipe {
+        let policy = store.speech_policy("b", "text").await.unwrap();
+        let options = policy.effective(&row.lang, &row.rel_path).options;
+        options.recipe(voice)
+    }
+
+    async fn made(store: &Fixture, name: &str) -> Result<(String, String), String> {
+        let (audio, marks) = (format!("{name}-audio"), format!("{name}-marks"));
+        store.registered(&[&audio, &marks]).await;
+        Ok((audio, marks))
+    }
+
+    async fn canonical(store: &Fixture, path: &str) -> (Option<String>, Option<String>) {
+        let row = store.get_chapter("b", "text", "en", path).await;
+        let row = row.unwrap().unwrap();
+        (row.audio_hash, row.audio_voice)
+    }
+
+    async fn pass(store: &Fixture) {
+        let mut cursor = Default::default();
+        while !store.prepare_speech_page(&mut cursor).await.unwrap() {}
+    }
 
     #[tokio::test]
-    async fn variants_survive_gc_and_reject_stale_workers_and_removed_policy() {
-        let Some(url) = crate::store::test_database_url("store::speech") else {
-            return;
-        };
-        let pg = PgStore::open(&url).await.unwrap();
-        pg.migrate().await.unwrap();
-        let slug = "speech-variants-test";
-        pg.delete_book(slug).await.unwrap();
-        pg.upsert_book(&BookUpsert {
-            slug,
-            label: "Speech test",
-            description: None,
-            tags: &[],
-            collection: None,
-            author: None,
-            cover_hash: None,
-            backdrop_hash: None,
-            card_backdrop_hash: None,
-            default_rendition: "text",
-        })
-        .await
-        .unwrap();
-        pg.upsert_rendition(slug, "text", "Read", "en", None, true, 0)
+    async fn a_worker_whose_lease_ended_changes_nothing() {
+        let (store, row) = open(BOTH).await;
+        let bella = recipe(&store, &row, BELLA).await;
+        store.queue_speech(&row, &bella).await.unwrap();
+        store.queue_speech(&row, &bella).await.unwrap();
+        let first = store.claim_speech(false).await.unwrap().unwrap();
+        assert!(store.claim_speech(false).await.unwrap().is_none());
+        store.renew_speech(&first).await.unwrap();
+        assert!(store.claim_speech(false).await.unwrap().is_none());
+        sqlx::raw_sql("UPDATE speech_audio SET lease_until = 1")
+            .execute(store.db().pool())
             .await
             .unwrap();
-        pg.upsert_edition(slug, "text", "en", "English", 0)
-            .await
-            .unwrap();
-        let mut row = ChapterRecord {
-            book_slug: slug.into(),
-            rendition: "text".into(),
-            lang: "en".into(),
-            rel_path: "22.md".into(),
-            file_type: "markdown".into(),
-            html: Some("<p>Hello</p>".into()),
-            markdown: Some("Hello".into()),
-            asset_hash: None,
-            audio_hash: None,
-            marks_hash: None,
-            content_hash: "source-one".into(),
-            render_version: 1,
-            audio_voice: None,
-        };
-        pg.upsert_chapter(&row).await.unwrap();
-        let mut config = SpeechConfig {
-            options: crate::speech::SpeechOptions {
-                voices: Some(vec!["kokoro:af_heart".into(), "kokoro:af_bella".into()]),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        pg.set_speech_config(slug, "text", &config).await.unwrap();
-        let recipe = config.options.recipe("kokoro:af_bella");
-        pg.queue_speech(&row, &recipe).await.unwrap();
-        pg.queue_speech(&row, &recipe).await.unwrap();
-        let first = pg.claim_speech().await.unwrap().unwrap();
-        assert!(pg.claim_speech().await.unwrap().is_none());
-        pg.renew_speech(&first).await.unwrap();
-        sqlx::query(
-            "UPDATE speech_audio SET lease_until=now()-interval '1 second' WHERE book_slug=$1",
-        )
-        .bind(slug)
-        .execute(&pg.pool)
-        .await
-        .unwrap();
-        let second = pg.claim_speech().await.unwrap().unwrap();
+        let second = store.claim_speech(false).await.unwrap().unwrap();
         assert!(second.attempts > first.attempts);
+        let root = store.manifest_root().await.unwrap();
         assert!(
-            !pg.finish_speech(&first, Ok(("wrong".into(), "wrong-marks".into())))
+            !store
+                .finish_speech(&first, made(&store, "late").await)
                 .await
                 .unwrap()
         );
-        pg.upsert_asset("speech-audio", "audio/x-caf", 100)
+        // Its renewal does not extend the lease of the other worker.
+        store.renew_speech(&first).await.unwrap();
+        assert_eq!(store.manifest_root().await.unwrap(), root);
+        assert!(
+            store
+                .finish_speech(&second, made(&store, "good").await)
+                .await
+                .unwrap()
+        );
+        assert_ne!(store.manifest_root().await.unwrap(), root);
+        let assets = store.speech_assets(Some("b")).await.unwrap();
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0].audio_hash.as_deref(), Some("good-audio"));
+        // Another voice than the default one never replaces the chapter's audio.
+        assert_eq!(canonical(&store, "22.md").await, (None, None));
+        // A finished variant is not made again.
+        store.queue_speech(&row, &bella).await.unwrap();
+        assert!(store.claim_speech(false).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_result_whose_objects_were_collected_is_made_again() {
+        let (store, row) = open(BOTH).await;
+        let heart = recipe(&store, &row, HEART).await;
+        store.queue_speech(&row, &heart).await.unwrap();
+        let job = store.claim_speech(false).await.unwrap().unwrap();
+        let root = store.manifest_root().await.unwrap();
+        // The worker was suspended until its objects were due.
+        let result = made(&store, "late").await;
+        store.condemn_assets().await;
+        assert!(store.finish_speech(&job, result.clone()).await.is_err());
+        sqlx::raw_sql("DELETE FROM assets WHERE content_hash = 'late-marks'")
+            .execute(store.db().pool())
             .await
             .unwrap();
-        pg.upsert_asset("speech-marks", "application/json", 50)
+        assert!(store.finish_speech(&job, result).await.is_err());
+        assert_eq!(canonical(&store, "22.md").await, (None, None));
+        assert_eq!(store.manifest_root().await.unwrap(), root);
+        sqlx::raw_sql("UPDATE speech_audio SET lease_until = 1")
+            .execute(store.db().pool())
             .await
             .unwrap();
-        assert!(
-            pg.finish_speech(&second, Ok(("speech-audio".into(), "speech-marks".into())))
-                .await
-                .unwrap()
-        );
-        assert!(
-            pg.get_chapter(slug, "text", "en", "22.md")
-                .await
-                .unwrap()
-                .unwrap()
-                .audio_hash
-                .is_none()
-        );
-        assert!(
-            !pg.orphan_asset_hashes(i64::MAX)
-                .await
-                .unwrap()
-                .iter()
-                .any(|h| h == "speech-audio" || h == "speech-marks")
-        );
-        pg.queue_speech(&row, &recipe).await.unwrap();
-        assert!(pg.claim_speech().await.unwrap().is_none());
+        let again = store.claim_speech(false).await.unwrap().unwrap();
+        let result = made(&store, "good").await;
+        assert!(store.finish_speech(&again, result).await.unwrap());
+        // A failure has no objects and is recorded.
+        let bella = recipe(&store, &row, BELLA).await;
+        store.queue_speech(&row, &bella).await.unwrap();
+        let job = store.claim_speech(false).await.unwrap().unwrap();
+        let failed = store.finish_speech(&job, Err("no voice".into())).await;
+        assert!(failed.unwrap());
+    }
+
+    #[tokio::test]
+    async fn variants_keep_their_objects_and_go_with_their_source() {
+        let (store, mut row) = open(BOTH).await;
+        let bella = recipe(&store, &row, BELLA).await;
+        store.queue_speech(&row, &bella).await.unwrap();
+        let job = store.claim_speech(false).await.unwrap().unwrap();
+        let audio = store.put_blob(vec![1], "audio/x-caf").await.unwrap();
+        let marks = store.put_blob(vec![2], "application/json").await.unwrap();
+        let result = Ok((audio.clone(), marks));
+        assert!(store.finish_speech(&job, result).await.unwrap());
+        let collect = async || {
+            store.age_assets().await;
+            let lease = store.lease().await.unwrap();
+            let grace = std::time::Duration::from_secs(60);
+            store.collect_garbage(&lease, grace).await.unwrap();
+            store.release(lease).await.unwrap();
+            store.get_asset(&audio).await.unwrap().is_some()
+        };
+        assert!(collect().await);
         row.content_hash = "source-two".into();
-        pg.upsert_chapter(&row).await.unwrap();
-        assert!(pg.speech_assets(Some(slug)).await.unwrap().is_empty());
-        pg.queue_speech(&row, &recipe).await.unwrap();
-        let stale = pg.claim_speech().await.unwrap().unwrap();
-        config
-            .options
-            .voices
-            .as_mut()
-            .unwrap()
-            .retain(|v| v != "kokoro:af_bella");
-        pg.set_speech_config(slug, "text", &config).await.unwrap();
-        assert!(pg.queue_speech(&row, &recipe).await.is_err());
+        store.chapter(&row).await;
+        assert!(store.speech_assets(None).await.unwrap().is_empty());
+        assert!(!collect().await);
+    }
+
+    #[tokio::test]
+    async fn a_result_for_an_edited_source_or_a_removed_voice_is_refused() {
+        let (store, mut row) = open(BOTH).await;
+        let bella = recipe(&store, &row, BELLA).await;
+        store.queue_speech(&row, &bella).await.unwrap();
+        let job = store.claim_speech(false).await.unwrap().unwrap();
+        row.content_hash = "source-two".into();
+        store.chapter(&row).await;
         assert!(
-            !pg.finish_speech(&stale, Ok(("speech-audio".into(), "speech-marks".into())))
+            !store
+                .finish_speech(&job, made(&store, "old").await)
                 .await
                 .unwrap()
         );
-        assert!(pg.speech_assets(Some(slug)).await.unwrap().is_empty());
+
+        store.queue_speech(&row, &bella).await.unwrap();
+        let job = store.claim_speech(false).await.unwrap().unwrap();
+        store
+            .configure("b", r#"{"voices":["kokoro:af_heart"]}"#)
+            .await;
+        assert!(store.queue_speech(&row, &bella).await.is_err());
         assert!(
-            pg.orphan_asset_hashes(i64::MAX)
+            !store
+                .finish_speech(&job, made(&store, "old").await)
                 .await
                 .unwrap()
-                .contains(&"speech-audio".into())
         );
-        let heart = config.options.recipe("kokoro:af_heart");
-        pg.queue_speech(&row, &heart).await.unwrap();
-        let default_job = pg.claim_speech().await.unwrap().unwrap();
-        assert!(
-            pg.finish_speech(
-                &default_job,
-                Ok(("speech-audio".into(), "speech-marks".into()))
-            )
+        assert!(store.speech_assets(None).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_setting_that_does_not_concern_a_job_does_not_stop_it() {
+        let (store, row) = open(BOTH).await;
+        let heart = recipe(&store, &row, HEART).await;
+        store.queue_speech(&row, &heart).await.unwrap();
+        let job = store.claim_speech(false).await.unwrap().unwrap();
+        // The revision moves while the job runs; its recipe is still wanted.
+        let other: SpeechConfig = serde_json::from_str(r#"{"bitrate_kbps":128}"#).unwrap();
+        store
+            .set_speech_scope(Some("b"), Some("text"), Some("en/23.md"), &other)
             .await
-            .unwrap()
-        );
-        let canonical = pg
-            .get_chapter(slug, "text", "en", "22.md")
-            .await
-            .unwrap()
             .unwrap();
-        assert_eq!(
-            canonical.audio_voice.as_deref(),
-            Some(heart.encode().as_str())
-        );
-        assert_eq!(canonical.audio_hash.as_deref(), Some("speech-audio"));
-        let mut sibling = row.clone();
-        sibling.rel_path = "23.md".into();
-        pg.upsert_chapter(&sibling).await.unwrap();
-        pg.queue_speech(&sibling, &heart).await.unwrap();
-        let sibling_job = pg.claim_speech().await.unwrap().unwrap();
         assert!(
-            pg.finish_speech(
-                &sibling_job,
-                Ok(("speech-audio".into(), "speech-marks".into()))
-            )
-            .await
-            .unwrap()
+            store
+                .finish_speech(&job, made(&store, "good").await)
+                .await
+                .unwrap()
         );
+        // The default voice becomes the chapter's own audio.
+        let baked = (Some("good-audio".into()), Some(heart.encode()));
+        assert_eq!(canonical(&store, "22.md").await, baked);
+    }
+
+    #[tokio::test]
+    async fn an_article_setting_removes_only_its_own_variants() {
+        let (store, row) = open(BOTH).await;
+        let sibling = chapter("b", "23.md", "source", "Sibling");
+        store.chapter(&sibling).await;
+        let heart = recipe(&store, &row, HEART).await;
+        for chapter in [&row, &sibling] {
+            store.queue_speech(chapter, &heart).await.unwrap();
+            let job = store.claim_speech(false).await.unwrap().unwrap();
+            assert!(
+                store
+                    .finish_speech(&job, made(&store, "good").await)
+                    .await
+                    .unwrap()
+            );
+        }
         let article: SpeechConfig = serde_json::from_str(r#"{"bitrate_kbps":128}"#).unwrap();
-        pg.set_speech_scope(Some(slug), Some("text"), Some("en/22.md"), &article)
-            .await
-            .unwrap();
-        let assets = pg.speech_assets(Some(slug)).await.unwrap();
+        let root = store.manifest_root().await.unwrap();
+        let set = async |config: &SpeechConfig| {
+            store
+                .set_speech_scope(Some("b"), Some("text"), Some("en/22.md"), config)
+                .await
+                .unwrap();
+        };
+        set(&article).await;
+        assert_ne!(store.manifest_root().await.unwrap(), root);
+        let assets = store.speech_assets(None).await.unwrap();
         assert_eq!(assets.len(), 1);
         assert_eq!(assets[0].rel_path, "23.md");
-        assert!(pg.queue_speech(&row, &heart).await.is_err());
-        assert!(
-            !pg.set_chapter_audio(&crate::store::model::AudioBake {
-                book_slug: slug,
-                rendition: "text",
-                lang: "en",
-                rel_path: "22.md",
-                content_hash: &row.content_hash,
-                voice: &heart.encode(),
-                audio_hash: "stale-default",
-                marks_hash: "stale-marks"
-            })
-            .await
-            .unwrap()
-        );
-        let changed = pg
-            .speech_policy(slug, "text")
-            .await
-            .unwrap()
-            .effective("en", "22.md")
-            .options
-            .recipe("kokoro:af_heart");
+        // The same setting again changes nothing.
+        let root = store.manifest_root().await.unwrap();
+        set(&article).await;
+        assert_eq!(store.manifest_root().await.unwrap(), root);
+        // Audio made for the previous setting is not recorded.
+        assert!(store.queue_speech(&row, &heart).await.is_err());
+        store.registered(&["stale-audio", "stale-marks"]).await;
+        let stale = crate::store::model::AudioBake {
+            book_slug: "b",
+            rendition: "text",
+            lang: "en",
+            rel_path: "22.md",
+            content_hash: &row.content_hash,
+            voice: &heart.encode(),
+            audio_hash: "stale-audio",
+            marks_hash: "stale-marks",
+        };
+        assert!(!store.set_chapter_audio(&stale).await.unwrap());
+        let changed = recipe(&store, &row, HEART).await;
         assert_eq!(changed.bitrate_kbps, 128);
-        pg.queue_speech(&row, &changed).await.unwrap();
-        let stale = pg.claim_speech().await.unwrap().unwrap();
-        let global: SpeechConfig = serde_json::from_str(r#"{"speed_percent":110}"#).unwrap();
-        pg.set_speech_scope(None, None, None, &global)
+        store.queue_speech(&row, &changed).await.unwrap();
+        let job = store.claim_speech(false).await.unwrap().unwrap();
+        // A setting of the whole library reaches every variant.
+        let faster: SpeechConfig = serde_json::from_str(r#"{"speed_percent":110}"#).unwrap();
+        store
+            .set_speech_scope(None, None, None, &faster)
             .await
             .unwrap();
         assert!(
-            !pg.finish_speech(&stale, Ok(("wrong".into(), "wrong-marks".into())))
+            !store
+                .finish_speech(&job, made(&store, "old").await)
                 .await
                 .unwrap()
         );
-        pg.set_speech_scope(None, None, None, &SpeechConfig::default())
-            .await
-            .unwrap();
-        // Encoding-only overrides keep the rendition's existing voice and
-        // publish its new default for older readers too.
-        pg.upsert_rendition(slug, "text", "Read", "en", Some("en-US-GuyNeural"), true, 0)
-            .await
-            .unwrap();
-        pg.set_speech_config(slug, "text", &article).await.unwrap();
-        let legacy = article.options.recipe("en-US-GuyNeural");
-        pg.queue_speech(&row, &legacy).await.unwrap();
-        let job = pg.claim_speech().await.unwrap().unwrap();
+        assert!(store.speech_assets(None).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_encoding_setting_keeps_the_voice_of_the_rendition() {
+        let store = Fixture::new().await;
+        store.book_with_voice("b", Some("en-US-GuyNeural")).await;
+        let row = chapter("b", "22.md", "source", "Hello");
+        store.chapter(&row).await;
+        store.configure("b", r#"{"bitrate_kbps":128}"#).await;
+        let guy = recipe(&store, &row, "en-US-GuyNeural").await;
+        store.queue_speech(&row, &guy).await.unwrap();
+        let job = store.claim_speech(false).await.unwrap().unwrap();
         assert!(
-            pg.finish_speech(&job, Ok(("speech-audio".into(), "speech-marks".into())))
+            store
+                .finish_speech(&job, made(&store, "good").await)
                 .await
                 .unwrap()
         );
-        assert_eq!(
-            pg.get_chapter(slug, "text", "en", "22.md")
+        assert_eq!(canonical(&store, "22.md").await.1, Some(guy.encode()));
+        // The same setting for the whole book wants the same recipe.
+        let book: SpeechConfig = serde_json::from_str(r#"{"bitrate_kbps":128}"#).unwrap();
+        store
+            .set_speech_scope(Some("b"), None, None, &book)
+            .await
+            .unwrap();
+        assert_eq!(store.speech_assets(None).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn settings_changed_at_once_are_both_kept() {
+        let (store, _) = open(BOTH).await;
+        let other = store.reopen().await;
+        let options: SpeechConfig = serde_json::from_str(r#"{"bitrate_kbps":128}"#).unwrap();
+        let set = async |store: &SqliteStore, path: &str| {
+            store
+                .set_speech_scope(Some("b"), Some("text"), Some(path), &options)
+                .await
+        };
+        let before = store.state().await.unwrap().policy_revision;
+        let (first, second) = tokio::join!(set(&store, "en/1.md"), set(&other, "en/2.md"));
+        first.and(second).unwrap();
+        let config = store.speech_config("b", "text").await.unwrap();
+        assert_eq!(config.chapters.len(), 2);
+        assert_eq!(store.state().await.unwrap().policy_revision, before + 2);
+    }
+
+    #[tokio::test]
+    async fn automatic_narration_is_paused_deduplicated_and_not_retried_forever() {
+        let (store, mut row) =
+            open(r#"{"generation":"all","default_voice":"kokoro:af_heart"}"#).await;
+        pass(&store).await;
+        let count = async |name: &str| store.preparation_status(None).await.unwrap()[name].clone();
+        assert_eq!(count("total").await, 1);
+        assert!(store.claim_speech(true).await.unwrap().is_none());
+        store.preparation_status(Some(true)).await.unwrap();
+        assert!(store.claim_speech(false).await.unwrap().is_none());
+        // A reader's request runs while automatic work is paused.
+        let heart = recipe(&store, &row, HEART).await;
+        store.queue_speech(&row, &heart).await.unwrap();
+        let job = store.claim_speech(true).await.unwrap().unwrap();
+        let failure = Err("test failure".to_owned());
+        assert!(store.finish_speech(&job, failure).await.unwrap());
+        store.preparation_status(Some(false)).await.unwrap();
+        pass(&store).await;
+        assert!(store.claim_speech(false).await.unwrap().is_none());
+        assert_eq!(count("failed").await, 1);
+        store.queue_speech(&row, &heart).await.unwrap();
+        let job = store.claim_speech(false).await.unwrap().unwrap();
+        assert!(
+            store
+                .finish_speech(&job, made(&store, "good").await)
                 .await
                 .unwrap()
-                .unwrap()
-                .audio_voice
-                .as_deref(),
-            Some(legacy.encode().as_str())
         );
-        pg.set_speech_scope(Some(slug), None, None, &article)
-            .await
-            .unwrap();
-        assert_eq!(pg.speech_assets(Some(slug)).await.unwrap().len(), 1);
-        // Background preparation is durable, deduplicated, pausable, and does
-        // not turn a failed synthesis into an unbounded retry loop.
-        pg.delete_book(slug).await.unwrap();
-        pg.upsert_book(&BookUpsert {
-            slug,
-            label: "Automatic",
-            description: None,
-            tags: &[],
-            collection: None,
-            author: None,
-            cover_hash: None,
-            backdrop_hash: None,
-            card_backdrop_hash: None,
-            default_rendition: "text",
-        })
-        .await
-        .unwrap();
-        pg.upsert_rendition(slug, "text", "Read", "en", None, true, 0)
-            .await
-            .unwrap();
-        pg.upsert_edition(slug, "text", "en", "English", 0)
-            .await
-            .unwrap();
-        row.audio_hash = None;
-        row.marks_hash = None;
-        row.audio_voice = None;
-        pg.upsert_chapter(&row).await.unwrap();
-        let automatic = SpeechConfig {
-            options: crate::speech::SpeechOptions {
-                generation: Some(crate::speech::Generation::All),
-                default_voice: Some("kokoro:af_heart".into()),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        pg.set_speech_config(slug, "text", &automatic)
-            .await
-            .unwrap();
-        let mut cursor = Default::default();
-        while !pg.prepare_speech_page(&mut cursor).await.unwrap() {}
-        assert_eq!(pg.preparation_status(None).await.unwrap()["total"], 1);
-        assert!(pg.claim_speech_slot(true).await.unwrap().is_none());
-        pg.preparation_status(Some(true)).await.unwrap();
-        assert!(pg.claim_speech().await.unwrap().is_none());
-        let recipe = automatic.options.recipe("kokoro:af_heart");
-        pg.queue_speech(&row, &recipe).await.unwrap();
-        let job = pg.claim_speech_slot(true).await.unwrap().unwrap();
-        pg.finish_speech(&job, Err("test failure".into()))
-            .await
-            .unwrap();
-        pg.preparation_status(Some(false)).await.unwrap();
-        while !pg.prepare_speech_page(&mut cursor).await.unwrap() {}
-        assert!(pg.claim_speech().await.unwrap().is_none());
-        pg.queue_speech(&row, &recipe).await.unwrap();
-        let job = pg.claim_speech().await.unwrap().unwrap();
-        pg.finish_speech(&job, Ok(("speech-audio".into(), "speech-marks".into())))
-            .await
-            .unwrap();
-        while !pg.prepare_speech_page(&mut cursor).await.unwrap() {}
-        assert_eq!(pg.preparation_status(None).await.unwrap()["ready"], 1);
-        assert!(pg.claim_speech().await.unwrap().is_none());
-        // An inherited exclusion stops already queued automatic work.
-        row.content_hash = "auto-edited".into();
-        pg.upsert_chapter(&row).await.unwrap();
-        while !pg.prepare_speech_page(&mut cursor).await.unwrap() {}
-        let mut excluded = automatic.clone();
-        excluded.options.generation = Some(crate::speech::Generation::OnDemand);
-        pg.set_speech_config(slug, "text", &excluded).await.unwrap();
-        assert!(pg.claim_speech().await.unwrap().is_none());
-        let legacy_policy = SpeechConfig {
-            options: crate::speech::SpeechOptions {
-                generation: Some(crate::speech::Generation::All),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        pg.set_speech_config(slug, "text", &legacy_policy)
-            .await
-            .unwrap();
-        while !pg.prepare_speech_page(&mut cursor).await.unwrap() {}
-        assert!(pg.claim_speech().await.unwrap().is_none());
-        let legacy_job = pg.claim_audio_task().await.unwrap().unwrap();
-        assert!(!legacy_job.voice.starts_with("speech-v1:"));
-        assert_eq!(legacy_job.voice, legacy_policy.options.resolve("en", None));
-        // Recover historical done rows without audio, but preserve failures.
-        pg.finish_audio_task(&legacy_job).await.unwrap();
-        while !pg.prepare_speech_page(&mut cursor).await.unwrap() {}
-        let legacy_job = pg.claim_audio_task().await.unwrap().unwrap();
-        pg.fail_audio_task(&legacy_job, "terminal", 1)
-            .await
-            .unwrap();
-        while !pg.prepare_speech_page(&mut cursor).await.unwrap() {}
-        assert!(pg.claim_audio_task().await.unwrap().is_none());
-        assert!(pg.claim_speech().await.unwrap().is_none());
-        row.content_hash = "legacy-edited".into();
-        pg.upsert_chapter(&row).await.unwrap();
-        while !pg.prepare_speech_page(&mut cursor).await.unwrap() {}
-        pg.set_speech_config(slug, "text", &SpeechConfig::default())
-            .await
-            .unwrap();
-        assert!(pg.claim_audio_task().await.unwrap().is_none());
-        pg.delete_book(slug).await.unwrap();
+        pass(&store).await;
+        assert_eq!(count("ready").await, 1);
+        assert!(store.claim_speech(false).await.unwrap().is_none());
+        // Turning it off stops work that is already queued.
+        row.content_hash = "edited".into();
+        store.chapter(&row).await;
+        pass(&store).await;
+        let off = r#"{"generation":"on_demand","default_voice":"kokoro:af_heart"}"#;
+        store.configure("b", off).await;
+        assert!(store.claim_speech(false).await.unwrap().is_none());
+        assert!(store.speech_assets(None).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn automatic_narration_without_options_uses_the_default_queue() {
+        let (store, mut row) = open(r#"{"generation":"all"}"#).await;
+        pass(&store).await;
+        assert!(store.claim_speech(false).await.unwrap().is_none());
+        let task = store.claim_audio_task(false).await.unwrap().unwrap();
+        assert!(!task.voice.starts_with("speech-v1:"));
+        // A done task without its audio runs again; a failed one does not.
+        assert!(store.finish_audio_task(&task).await.unwrap());
+        pass(&store).await;
+        let task = store.claim_audio_task(false).await.unwrap().unwrap();
+        store.fail_audio_task(&task, "terminal", 1).await.unwrap();
+        pass(&store).await;
+        assert!(store.claim_audio_task(false).await.unwrap().is_none());
+        row.content_hash = "edited".into();
+        store.chapter(&row).await;
+        pass(&store).await;
+        store.configure("b", "{}").await;
+        assert!(store.claim_audio_task(false).await.unwrap().is_none());
+        assert!(store.all_audio_tasks().await.unwrap().is_empty());
     }
 }

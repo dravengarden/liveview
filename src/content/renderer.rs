@@ -1,5 +1,10 @@
+use std::collections::HashMap;
+use std::io::{self, Write};
+
+use comrak::adapters::SyntaxHighlighterAdapter;
+use comrak::html::{escape, write_opening_tag};
 use comrak::nodes::{AstNode, NodeValue};
-use comrak::{Arena, Options, format_html, parse_document};
+use comrak::{Arena, Options, Plugins, format_html_with_plugins, parse_document};
 
 use crate::shared::FileType;
 
@@ -72,15 +77,72 @@ pub fn render_file(source: &str, file_type: &FileType) -> String {
 /// visible space — right between Latin words, wrong inside a hard-wrapped
 /// Chinese or Japanese paragraph ("同时扮演 了三个角色"). The read-along
 /// highlight matches text whitespace-insensitively, so this does not move it.
+///
+/// Equal source gives equal bytes in every process: a stored body is named by
+/// them.
 pub fn render_markdown(source: &str) -> String {
     let mut options = markdown_options();
     options.render.sourcepos = true;
     let arena = Arena::new();
     let root = parse_document(&arena, source, &options);
     join_cjk_soft_breaks(root);
+    let mut plugins = Plugins::default();
+    plugins.render.codefence_syntax_highlighter = Some(&PlainCode);
     let mut html = Vec::new();
-    format_html(root, &options, &mut html).expect("writing HTML to a Vec cannot fail");
+    format_html_with_plugins(root, &options, &mut html, &plugins)
+        .expect("writing HTML to a Vec cannot fail");
     String::from_utf8(html).expect("comrak emits UTF-8")
+}
+
+/// Writes a code block as comrak does without a highlighter, but with its
+/// attributes in one order. Comrak keeps them in a `HashMap`, whose order is
+/// different for every block.
+struct PlainCode;
+
+impl PlainCode {
+    /// The order in which comrak collects them, and the most frequent one it
+    /// wrote.
+    const ORDER: [&str; 3] = ["lang", "data-meta", "data-sourcepos"];
+
+    fn write_tag(
+        output: &mut dyn Write,
+        tag: &str,
+        attributes: HashMap<String, String>,
+    ) -> io::Result<()> {
+        let mut attributes: Vec<_> = attributes.into_iter().collect();
+        attributes.sort_by_cached_key(|(name, _)| {
+            let known = Self::ORDER.iter().position(|known| known == name);
+            (known.unwrap_or(Self::ORDER.len()), name.clone())
+        });
+        write_opening_tag(output, tag, attributes)
+    }
+}
+
+impl SyntaxHighlighterAdapter for PlainCode {
+    fn write_highlighted(
+        &self,
+        output: &mut dyn Write,
+        _lang: Option<&str>,
+        code: &str,
+    ) -> io::Result<()> {
+        escape(output, code.as_bytes())
+    }
+
+    fn write_pre_tag(
+        &self,
+        output: &mut dyn Write,
+        attributes: HashMap<String, String>,
+    ) -> io::Result<()> {
+        Self::write_tag(output, "pre", attributes)
+    }
+
+    fn write_code_tag(
+        &self,
+        output: &mut dyn Write,
+        attributes: HashMap<String, String>,
+    ) -> io::Result<()> {
+        Self::write_tag(output, "code", attributes)
+    }
 }
 
 fn join_cjk_soft_breaks<'a>(root: &'a AstNode<'a>) {
@@ -144,6 +206,134 @@ fn is_cjk(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::render_markdown;
+    use crate::store::bodies::Body;
+
+    /// Everything that Markdown can become here, with several of each kind that
+    /// comrak keeps in a map: attributes, references, footnotes, heading ids.
+    const EVERYTHING: &str = r##"# Tides
+
+A line with *emphasis*, **strong**, ~~gone~~, `code`, $a^2$, $`b_1`$ and
+https://example.org, a [link][one], a [link][two] and ![a picture](tide.png "Tide").
+Notes[^low], [^high], again[^low] and [^spring].
+
+## Tides
+
+潮水的
+高度。[^neap]
+
+## Tides
+
+- [x] done
+- [ ] open
+  1. nested
+
+| Moon | Range |
+|:-----|------:|
+| new  | 4.8   |
+
+> quoted
+
+>>>
+several
+
+blocks
+>>>
+
+Term
+
+: Details
+
+$$
+h = \sum a_i
+$$
+
+```math
+x < y
+```
+
+```mermaid
+flowchart TD
+  a --> b
+```
+
+```rust ignore title="tide.rs"
+fn main() { println!("<&>"); }
+```
+
+```json
+{"a": 1}
+```
+
+```svg wide
+<svg/>
+```
+
+```
+plain
+```
+
+    indented
+
+<div class="b" id="a">raw</div>
+
+***
+
+[one]: https://example.org/1 "One"
+[two]: https://example.org/2
+[^high]: The high one, see [^neap].
+[^low]: The low one.
+[^neap]: The weak one.
+[^spring]: The strong one.
+[^unused]: Nothing names it.
+"##;
+    /// Where a process of the test below writes its bytes.
+    const RENDER_TO: &str = "LIVEVIEW_TEST_RENDER_TO";
+
+    #[test]
+    fn a_body_has_the_same_bytes_in_every_process() {
+        let html = render_markdown(EVERYTHING);
+        let body = Body::new(Some(html), Some(EVERYTHING.to_owned()));
+        let packed = body.pack().unwrap();
+        if let Some(file) = std::env::var_os(RENDER_TO) {
+            std::fs::write(file, packed.bytes).unwrap();
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        for process in 0..4 {
+            let file = dir.path().join(process.to_string());
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--quiet"])
+                .arg("content::renderer::tests::a_body_has_the_same_bytes_in_every_process")
+                .env(RENDER_TO, &file)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(status.success());
+            let other = Body::unpack(&std::fs::read(&file).unwrap()).unwrap();
+            assert_eq!(other, body, "process {process} renders something else");
+            assert!(std::fs::read(&file).unwrap() == packed.bytes);
+        }
+    }
+
+    #[test]
+    fn a_code_block_has_its_attributes_in_one_order() {
+        let code = |fence: &str| render_markdown(&format!("```{fence}\n<a> & \"b\"\n```\n"));
+        let rest = "<code>&lt;a&gt; &amp; &quot;b&quot;\n</code></pre>\n";
+        for _ in 0..20 {
+            assert_eq!(
+                code("rust ignore \"x\""),
+                format!(
+                    "<pre lang=\"rust\" data-meta=\"ignore &quot;x&quot;\" \
+                     data-sourcepos=\"1:1-3:3\">{rest}"
+                )
+            );
+            assert_eq!(
+                code("rust"),
+                format!("<pre lang=\"rust\" data-sourcepos=\"1:1-3:3\">{rest}")
+            );
+            assert_eq!(code(""), format!("<pre data-sourcepos=\"1:1-3:3\">{rest}"));
+        }
+    }
 
     fn body(md: &str) -> String {
         let html = render_markdown(md);

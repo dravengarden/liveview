@@ -6,7 +6,7 @@
 # orchestration (no docker compile sandbox). The SPA uses a dependencies-only
 # fixed-output cache plus an offline, content-addressed Vite build.
 {
-  description = "liveview — book reader (axum + embedded React SPA, pg + rustfs backed)";
+  description = "liveview — book reader (axum + embedded React SPA, SQLite and object files)";
 
   # Match the NixOS release used by the production host. The frontend's
   # dependency tree is produced through nixpkgs, so the standalone and host
@@ -63,12 +63,7 @@
         filter =
           path: type:
           rootRustFilter path type
-          || (
-            type == "regular"
-            && builtins.elem (baseNameOf (toString path)) [
-              "schema.sql"
-            ]
-          )
+          || (type == "regular" && lib.hasSuffix ".sql" (toString path))
           # Test data that the sources include; the package build runs the tests.
           || (type == "regular" && baseNameOf (dirOf (toString path)) == "testdata");
         name = "liveview-rust-source";
@@ -205,8 +200,7 @@
         strictDeps = true;
         cargoExtraArgs = "--locked --features embedded --bin liveview";
 
-        # sqlx is postgres-only (pure-Rust driver, no libpq) and the S3 client
-        # uses rustls. ffmpeg owns format conversion but no speech provider.
+        # sqlx compiles its own SQLite. ffmpeg owns format conversion but no speech provider.
         nativeBuildInputs = [
           pkgs.pkg-config
           pkgs.makeWrapper
@@ -226,7 +220,7 @@
         '';
 
         # Hermetic tests run during packaging; integration tests that require
-        # live postgres/S3/VictoriaLogs are explicitly ignored by the suite.
+        # a live VictoriaLogs are explicitly ignored by the suite.
         doCheck = true;
         cargoTestExtraArgs = "--all-targets";
 

@@ -2,19 +2,17 @@
 //!
 //! Leaves are content files (chapters, assets); interior tree nodes group them
 //! (root → book → rendition → lang → chapter). A node's hash covers its
-//! identity-bearing payload, so `liveview sync` can compare two corpus
-//! snapshots by hash and skip any subtree whose hash is unchanged
-//! (see `super::diff`). Identical subtrees collapse to one node — the "DAG".
+//! identity-bearing payload, so the root names the whole corpus and the hash of
+//! a book tells whether anything in it changed. Identical subtrees collapse to
+//! one node — the "DAG".
 //!
-//! This module is pure: it hashes structure, never touches pg / rustfs / the
-//! filesystem. The bytes behind a leaf are fetched later, and only for leaves
-//! the diff says changed.
+//! This module is pure: it hashes structure and never touches the store or the
+//! filesystem.
 
 use std::collections::HashMap;
 
 /// A content leaf — identity plus the blake3 (hex) of its deployed form
-/// (source bytes, salted by the caller with render-version for text). The sync
-/// layer turns a `Leaf` into pg rows / rustfs objects; here it is only hashed.
+/// (source bytes, salted by the caller with render-version for text).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Leaf {
     /// Unique logical id within the corpus (e.g. `book/text/zh/00.md`).
@@ -52,12 +50,6 @@ pub enum Build {
     Tree(Vec<(String, Build)>),
 }
 
-/// The node hash of a leaf — its content-addressed identity in `merkle_nodes`.
-/// Used by the sync to record "this leaf is applied" for optimistic resume.
-pub fn leaf_hash(l: &Leaf) -> String {
-    hash_leaf(l)
-}
-
 fn hash_leaf(l: &Leaf) -> String {
     let mut h = blake3::Hasher::new();
     h.update(b"leaf\0");
@@ -87,31 +79,6 @@ impl Dag {
         let mut nodes = HashMap::new();
         let root = insert(&mut nodes, root);
         Self { root, nodes }
-    }
-
-    /// Whether the DAG is empty (no root yet — e.g. before the first sync).
-    pub fn is_empty(&self) -> bool {
-        self.root.is_empty()
-    }
-
-    /// Every content leaf reachable from `hash`, in deterministic (sorted)
-    /// order. Used to enumerate a whole subtree for add/delete.
-    pub fn leaves_under(&self, hash: &str) -> Vec<&Leaf> {
-        let mut out = Vec::new();
-        self.collect(hash, &mut out);
-        out
-    }
-
-    fn collect<'a>(&'a self, hash: &str, out: &mut Vec<&'a Leaf>) {
-        match self.nodes.get(hash) {
-            Some(Node::Leaf(l)) => out.push(l),
-            Some(Node::Tree(children)) => {
-                for (_, child) in children {
-                    self.collect(child, out);
-                }
-            }
-            None => {}
-        }
     }
 }
 
@@ -185,23 +152,5 @@ mod tests {
         ]));
         // root + one shared subtree + one shared leaf = 3 distinct nodes.
         assert_eq!(dag.nodes.len(), 3);
-    }
-
-    #[test]
-    fn leaves_under_collects_all() {
-        let dag = Dag::build(Build::Tree(vec![
-            ("a".into(), leaf("x/a", "h1")),
-            (
-                "sub".into(),
-                Build::Tree(vec![("b".into(), leaf("x/sub/b", "h2"))]),
-            ),
-        ]));
-        let mut paths: Vec<_> = dag
-            .leaves_under(&dag.root)
-            .iter()
-            .map(|l| l.path.clone())
-            .collect();
-        paths.sort();
-        assert_eq!(paths, vec!["x/a", "x/sub/b"]);
     }
 }

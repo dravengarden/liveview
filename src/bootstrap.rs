@@ -1,44 +1,8 @@
-//! Server bootstrap: environment and credential loading, application state
+//! Server bootstrap: environment loading, application state
 //! construction for the deployed server and the filesystem preview, the
-//! PostgreSQL reload listener, and `[server]` config resolution.
+//! reload after a sync, and `[server]` config resolution.
 
 use super::*;
-
-/// Server-side content-store connection params, from the env the systemd unit
-/// sets. There is no filesystem fallback — `DATABASE_URL` is required.
-pub(crate) struct StoreConfig {
-    pub(crate) database_url: String,
-    pub(crate) s3_endpoint: String,
-    pub(crate) s3_bucket: String,
-    pub(crate) s3_access_key: String,
-    pub(crate) s3_secret_key: String,
-}
-
-pub(crate) fn store_config_from_env() -> Result<StoreConfig, String> {
-    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    let database_url = env("DATABASE_URL").ok_or("DATABASE_URL not set")?;
-    let s3_endpoint = env("LIVEVIEW_S3_ENDPOINT").unwrap_or_else(|| "http://127.0.0.1:9001".into());
-    let s3_bucket = env("LIVEVIEW_S3_BUCKET").unwrap_or_else(|| "liveview".into());
-    let access_file = env("LIVEVIEW_S3_ACCESS_KEY_FILE");
-    let secret_file = env("LIVEVIEW_S3_SECRET_KEY_FILE");
-    let s3_access_key = read_cred(
-        "access",
-        env("LIVEVIEW_S3_ACCESS_KEY"),
-        access_file.as_deref().map(Path::new),
-    )?;
-    let s3_secret_key = read_cred(
-        "secret",
-        env("LIVEVIEW_S3_SECRET_KEY"),
-        secret_file.as_deref().map(Path::new),
-    )?;
-    Ok(StoreConfig {
-        database_url,
-        s3_endpoint,
-        s3_bucket,
-        s3_access_key,
-        s3_secret_key,
-    })
-}
 
 /// Build APM destinations only after establishing the ingest auth policy.
 fn build_apm_sink(telemetry: Option<&telemetry::Exporter>) -> Option<ApmSink> {
@@ -92,66 +56,51 @@ pub(super) fn configure_apm(
     })
 }
 
-/// Listen for `liveview sync`'s `NOTIFY liveview_reload`; on each, reload the
-/// catalog and broadcast the new sidebar tree so open readers refresh. Survives
-/// connection drops (reconnect loop) so a postgres restart doesn't kill it.
-///
-/// NOTIFY is not durable: a sync that finishes while the listener is
-/// disconnected is never delivered. So the connection loss is observed
-/// explicitly (`try_recv` → `None`) and, once `LISTEN` is re-established, the
-/// catalog is reloaded unconditionally to pick up anything missed meanwhile.
-pub(crate) fn spawn_reload_listener(state: SharedState, database_url: String) {
+/// Reload the catalog after each `liveview sync` and send the new sidebar tree,
+/// so that open readers refresh. `seen` is the deployment that the current
+/// catalog was loaded from. SQLite tells another process nothing about a write,
+/// but it counts them, so a look each second costs almost nothing.
+pub(crate) fn spawn_reload_watcher(
+    state: SharedState,
+    store: SqliteStore,
+    mut seen: (Option<String>, i64),
+) {
     tokio::spawn(async move {
-        let mut reconnecting = false;
         loop {
-            let mut listener = match sqlx::postgres::PgListener::connect(&database_url).await {
-                Ok(listener) => listener,
-                Err(e) => {
-                    tracing::warn!(error = %e, "reload listener connect failed");
-                    reconnecting = true;
-                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                    continue;
-                }
-            };
-            if let Err(e) = listener.listen("liveview_reload").await {
-                tracing::warn!(error = %e, "reload listener LISTEN failed");
-                reconnecting = true;
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                continue;
+            match watch_deployments(&state, &store, &mut seen).await {
+                Ok(never) => match never {},
+                Err(e) => tracing::warn!(error = %e, "watch for deployments failed"),
             }
-            // LISTEN is active again before this reload, so no notification can
-            // fall into the gap between the reload and the subscription.
-            if reconnecting {
-                reload_catalog(&state, "catalog reloaded after listener reconnect").await;
-            }
-            reconnecting = true;
-            loop {
-                match listener.try_recv().await {
-                    Ok(Some(_)) => reload_catalog(&state, "catalog reloaded after sync").await,
-                    Ok(None) => {
-                        tracing::warn!("reload listener connection lost; reconnecting");
-                        break;
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = %e, "reload listener receive failed");
-                        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                        break;
-                    }
-                }
-            }
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         }
     });
 }
 
-pub(crate) async fn reload_catalog(state: &AppState, reason: &'static str) {
-    match Catalog::load(state.store.as_ref()).await {
-        Ok(cat) => {
-            *state.catalog.write().await = cat;
-            broadcast_tree(state).await;
-            tracing::info!("{reason}");
+async fn watch_deployments(
+    state: &AppState,
+    store: &SqliteStore,
+    seen: &mut (Option<String>, i64),
+) -> Result<std::convert::Infallible, String> {
+    let mut watch = store.db().watch().await?;
+    let mut look = true;
+    loop {
+        if look {
+            let deployment = store.state().await?.deployment();
+            if deployment != *seen {
+                reload_catalog(state).await?;
+                *seen = deployment;
+            }
         }
-        Err(e) => tracing::warn!(error = %e, "catalog reload failed"),
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        look = watch.changed().await?;
     }
+}
+
+async fn reload_catalog(state: &AppState) -> Result<(), String> {
+    state.reload_catalog().await?;
+    broadcast_tree(state).await;
+    tracing::info!("catalog reloaded after sync");
+    Ok(())
 }
 
 /// Broadcast the current text sidebar tree as a `TreeUpdate` (the same shape
@@ -160,6 +109,44 @@ pub(crate) async fn broadcast_tree(state: &AppState) {
     if let Some(frame) = crate::server::ws::current_tree_message(state).await {
         let _ = state.tx.send(frame);
     }
+}
+
+/// The adapter command for speech, empty when only the local voices are set up.
+fn speech_command() -> Option<String> {
+    env_var("LIVEVIEW_EDGE_TTS_CMD")
+        .or_else(|| env_var("LIVEVIEW_KOKORO_TTS_CMD").map(|_| String::new()))
+}
+
+fn env_var(key: &str) -> Option<String> {
+    std::env::var(key).ok().filter(|value| !value.is_empty())
+}
+
+/// The state of a server over the given stores, with its settings from the
+/// environment.
+pub(crate) fn app_state(
+    store: Arc<dyn crate::store::content::ContentStore>,
+    obj: Arc<dyn crate::store::content::BlobStore>,
+    catalog: Catalog,
+    tts_cmd: Option<String>,
+    apm: Option<ApmSink>,
+) -> SharedState {
+    let (tx, _rx) = broadcast::channel::<String>(64);
+    Arc::new(AppState {
+        tx,
+        store,
+        obj,
+        catalog: RwLock::new(catalog),
+        catalog_load: Default::default(),
+        dag_cache: Default::default(),
+        sizes_cache: Default::default(),
+        contents_durations: Default::default(),
+        tts_cmd,
+        tts_voice: env_var("LIVEVIEW_TTS_VOICE"),
+        book_end_phrases: load_book_end_phrases(),
+        book_end_cue: Default::default(),
+        audio_synth_locks: Default::default(),
+        apm,
+    })
 }
 
 pub(crate) async fn run(
@@ -173,88 +160,46 @@ pub(crate) async fn run(
     let port = cli.port.or(server.port);
     let should_open = cli.open || server.open;
 
-    // Connect the content stores (env-configured; the systemd unit sets these).
-    let conf = match store_config_from_env() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("content store config error: {e}");
-            std::process::exit(2);
-        }
-    };
-    let pg = match PgStore::open(&conf.database_url).await {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("connect postgres: {e}");
-            std::process::exit(2);
-        }
-    };
-    if let Err(e) = pg.migrate().await {
-        eprintln!("migrate: {e}");
+    let Some(dir) = std::env::var_os("LIVEVIEW_STORE_DIR").filter(|dir| !dir.is_empty()) else {
+        eprintln!("content store config error: LIVEVIEW_STORE_DIR not set");
         std::process::exit(2);
-    }
-    // Concrete handles for the audio worker (the task queue + Merkle commit are
-    // pg-specific, so the worker holds these rather than the trait objects).
-    let worker_pg = pg.clone();
-    let store: Arc<dyn crate::store::content::ContentStore> = Arc::new(pg);
-    let objstore = ObjStore::connect(
-        &conf.s3_endpoint,
-        &conf.s3_access_key,
-        &conf.s3_secret_key,
-        &conf.s3_bucket,
-    );
-    if let Err(e) = objstore.ensure_bucket().await {
-        eprintln!("rustfs bucket: {e}");
-        std::process::exit(2);
-    }
-    let worker_obj = objstore.clone();
-    let obj: Arc<dyn crate::store::content::BlobStore> = Arc::new(objstore);
-    let catalog = match Catalog::load(store.as_ref()).await {
-        Ok(c) => c,
+    };
+    // The deployment is read before the catalog, so a sync in between is seen
+    // as a change and not missed.
+    let opened = async {
+        let content = SqliteStore::open(Path::new(&dir)).await?;
+        let deployment = content.state().await?.deployment();
+        let catalog = Catalog::load(&content).await?;
+        Ok::<_, String>((content, deployment, catalog))
+    };
+    let (content, deployment, catalog) = match opened.await {
+        Ok(opened) => opened,
         Err(e) => {
-            eprintln!("load catalog: {e}");
+            eprintln!("open content store: {e}");
             std::process::exit(2);
         }
     };
-    tracing::info!(name: "catalog.loaded", books = catalog.books.len(), "catalog loaded from postgres");
+    tracing::info!(name: "catalog.loaded", books = catalog.books.len(), "catalog loaded");
+    let store: Arc<dyn crate::store::content::ContentStore> = Arc::new(content.clone());
+    let obj: Arc<dyn crate::store::content::BlobStore> = Arc::new(content.files().clone());
 
-    let (tx, _rx) = broadcast::channel::<String>(64);
-    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    let tts_cmd = env("LIVEVIEW_EDGE_TTS_CMD")
-        .or_else(|| env("LIVEVIEW_KOKORO_TTS_CMD").map(|_| String::new()));
-    let tts_voice = env("LIVEVIEW_TTS_VOICE");
-    let book_end_phrases = load_book_end_phrases();
+    let state = app_state(
+        store,
+        obj,
+        catalog,
+        speech_command(),
+        build_apm_sink(telemetry),
+    );
 
     // Drain the audio task queue only when an operator enabled a speech adapter.
-    if let Some(command) = tts_cmd.clone() {
-        crate::server::speech_worker::spawn(
-            worker_pg.clone(),
-            worker_obj.clone(),
-            command.clone(),
-            tx.clone(),
-        );
-        crate::server::audio_worker::spawn(worker_pg, worker_obj, command, tx.clone());
+    if let Some(command) = state.tts_cmd.clone() {
+        crate::server::speech_worker::spawn(content.clone(), command.clone(), state.tx.clone());
+        crate::server::audio_worker::spawn(content.clone(), command, state.tx.clone());
     } else {
         tracing::info!("speech synthesis disabled (no adapter is configured)");
     }
 
-    let state: SharedState = Arc::new(AppState {
-        tx,
-        store,
-        obj,
-        catalog: RwLock::new(catalog),
-        dag_cache: Default::default(),
-        sizes_cache: Default::default(),
-        contents_durations: Default::default(),
-        tts_cmd,
-        tts_voice,
-        book_end_phrases,
-        book_end_cue: Default::default(),
-        audio_synth_locks: Default::default(),
-        apm: build_apm_sink(telemetry),
-    });
-
-    // Reload the catalog + nudge clients when `liveview sync` issues NOTIFY.
-    spawn_reload_listener(state.clone(), conf.database_url.clone());
+    spawn_reload_watcher(state.clone(), content, deployment);
 
     let app = match build_app(state).await {
         Ok(app) => app,
@@ -267,7 +212,7 @@ pub(crate) async fn run(
 }
 
 /// `liveview preview` — serve ONE local corpus from the filesystem (no
-/// pg/rustfs, no `sync`), rendering each chapter on demand with the SAME engines
+/// content store, no `sync`), rendering each chapter on demand with the SAME engines
 /// as the deployed server. The reader URLs `liveview targets` emits resolve
 /// here, so the chart-review visual QA needs no deploy.
 pub(crate) async fn run_preview(args: cli::PreviewArgs) -> Result<(), String> {
@@ -285,24 +230,8 @@ pub(crate) async fn run_preview(args: cli::PreviewArgs) -> Result<(), String> {
     let catalog = Catalog::load(store.as_ref()).await?;
     tracing::info!(name: "preview.catalog.loaded", books = book_count, "filesystem preview — corpus resolved");
 
-    let (tx, _rx) = broadcast::channel::<String>(64);
-    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    let state: SharedState = Arc::new(AppState {
-        tx,
-        store,
-        obj,
-        catalog: RwLock::new(catalog),
-        dag_cache: Default::default(),
-        sizes_cache: Default::default(),
-        contents_durations: Default::default(),
-        tts_cmd: env("LIVEVIEW_EDGE_TTS_CMD"),
-        tts_voice: env("LIVEVIEW_TTS_VOICE"),
-        book_end_phrases: load_book_end_phrases(),
-        book_end_cue: Default::default(),
-        audio_synth_locks: Default::default(),
-        // Preview accepts and discards client APM batches.
-        apm: None,
-    });
+    // Preview accepts and discards client APM batches.
+    let state = app_state(store, obj, catalog, env_var("LIVEVIEW_EDGE_TTS_CMD"), None);
 
     let app = build_app(state).await?;
     serve_app(app, host, args.port, args.open).await;
@@ -353,4 +282,41 @@ pub(crate) fn load_explicit(path: &Path) -> Result<Resolved, String> {
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
     cfg.resolve(&dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::testing::Fixture;
+
+    #[tokio::test]
+    async fn a_running_server_notices_a_sync() {
+        let store = Fixture::new().await;
+        store.book("tide").await;
+        let content = store.reopen().await;
+        let deployment = content.state().await.unwrap().deployment();
+        let catalog = Catalog::load(&content).await.unwrap();
+        // A sync between the start of the server and its first look.
+        store.book("ebb").await;
+        let state = app_state(
+            Arc::new(content.clone()),
+            Arc::new(content.files().clone()),
+            catalog,
+            None,
+            None,
+        );
+        spawn_reload_watcher(state.clone(), content, deployment);
+        let lists = async |books: usize| {
+            for _ in 0..200 {
+                if state.catalog.read().await.books.len() == books {
+                    return true;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            false
+        };
+        assert!(lists(2).await);
+        store.book("neap").await;
+        assert!(lists(3).await);
+    }
 }

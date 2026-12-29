@@ -164,9 +164,9 @@ which touches the page received.
 - `app/` is built once, with the old bundle embedded. The bundle under test is
   written to the app's container, where an over-the-air update would put it.
   Rust's debug assertions are off, because with them the shell ignores updates.
-- `backend.py` runs the server, PostgreSQL and a small object store on loopback
-  with the synthetic library of `library.py`; `shims.py` stands in for speech
-  synthesis and `ffmpeg`. `netlib.Origin` relays to the server and can throttle
+- `backend.py` runs the server of the checkout on loopback, with its store in the
+  cache directory and the synthetic library of `library.py`; `shims.py` stands in
+  for speech synthesis and `ffmpeg`. Both web bundles talk to this one server. `netlib.Origin` relays to the server and can throttle
   content or cut an update.
 - `touch/` is a UI test that performs touches with exact timing on request; the
   app's loopback bridge (debug configuration) evaluates JavaScript.
@@ -189,7 +189,7 @@ which touches the page received.
   `microphone-permission.log` and `screenshots/mac-prompt-*.jpg` show it. `probe`
   reports, without causing a prompt, whether all this is possible.
 - The tests of the app's Swift models run before the app is built.
-- Loopback ports 4160 to 4164, 4170 and 4171 must be free.
+- Loopback ports 4160, 4161, 4164, 4170 and 4171 must be free.
 
 `test_gate.py` tests arguments, budget, resuming, signals, output limits and
 the comparison on any system; `just test` runs it.

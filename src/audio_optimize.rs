@@ -9,9 +9,9 @@
 
 use futures_util::{StreamExt, TryStreamExt, stream};
 
+use crate::store::content::{BlobStore, ContentStore};
 use crate::store::model::LegacyAudioAsset;
-use crate::store::objstore::ObjStore;
-use crate::store::pg::PgStore;
+use crate::store::sqlite::SqliteStore;
 
 const CONCURRENCY: usize = 8;
 
@@ -33,8 +33,8 @@ struct Promoted {
     tail: bool,
 }
 
-pub async fn run(pg: &PgStore, obj: &ObjStore) -> Result<Report, String> {
-    let assets = pg
+pub async fn run(store: &SqliteStore) -> Result<Report, String> {
+    let assets = store
         .legacy_audio_assets()
         .await
         .map_err(|e| format!("list legacy audio: {e}"))?;
@@ -44,10 +44,9 @@ pub async fn run(pg: &PgStore, obj: &ObjStore) -> Result<Report, String> {
     }
 
     let results = stream::iter(assets.into_iter().enumerate().map(|(index, asset)| {
-        let pg = pg.clone();
-        let obj = obj.clone();
+        let store = store.clone();
         async move {
-            let result = promote_one(&pg, &obj, asset).await;
+            let result = promote_one(&store, asset).await;
             if result.is_ok() && ((index + 1) % 100 == 0 || index + 1 == total) {
                 eprintln!("audio-optimize: {}/{}", index + 1, total);
             }
@@ -70,11 +69,8 @@ pub async fn run(pg: &PgStore, obj: &ObjStore) -> Result<Report, String> {
     Ok(report)
 }
 
-async fn promote_one(
-    pg: &PgStore,
-    obj: &ObjStore,
-    asset: LegacyAudioAsset,
-) -> Result<Promoted, String> {
+async fn promote_one(store: &SqliteStore, asset: LegacyAudioAsset) -> Result<Promoted, String> {
+    let obj = store.files();
     let derived_key = format!("{}.{}", asset.content_hash, crate::AUDIO_VARIANT.tag);
     let (caf, retranscoded) = match obj.get(&derived_key).await {
         Ok(bytes) => (bytes, false),
@@ -88,6 +84,15 @@ async fn promote_one(
     };
     let canonical_hash = blake3::hash(&caf).to_hex().to_string();
     let canonical_bytes = caf.len() as u64;
+    // Registered first, so that the collection of garbage leaves it alone.
+    store
+        .upsert_asset(
+            &canonical_hash,
+            crate::AUDIO_VARIANT.mime,
+            canonical_bytes as i64,
+        )
+        .await
+        .map_err(|e| format!("register canonical audio: {e}"))?;
     obj.put_if_absent(&canonical_hash, caf, crate::AUDIO_VARIANT.mime)
         .await?;
 
@@ -99,13 +104,6 @@ async fn promote_one(
             "canonical audio integrity mismatch: expected {canonical_hash}, got {stored_hash}"
         ));
     }
-    pg.upsert_asset(
-        &canonical_hash,
-        crate::AUDIO_VARIANT.mime,
-        canonical_bytes as i64,
-    )
-    .await
-    .map_err(|e| format!("register canonical audio: {e}"))?;
 
     // Preserve the seven small prebuilt book-end variants under the new key.
     // They remain an optional streaming derivative, not a DAG resource.
@@ -119,7 +117,7 @@ async fn promote_one(
         false
     };
 
-    let chapters = pg
+    let chapters = store
         .replace_audio_hash(&asset.content_hash, &canonical_hash)
         .await
         .map_err(|e| format!("replace audio hash: {e}"))?;

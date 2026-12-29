@@ -11,7 +11,7 @@ Library organization MUST store stable directory IDs, names, parent IDs,
 book-slug placements and a revision independently of deployed content
 metadata. The initial snapshot may import legacy book collections; subsequent
 reads and writes use the durable snapshot, not recomputed collections.
-See `src/library.rs` and `src/store/pg.rs`.
+See `src/library.rs` and `src/store/sqlite.rs`.
 
 ### req-1b0002: Directory operations
 
@@ -34,12 +34,15 @@ invalid names and duplicate sibling names. No partial plan becomes visible.
 
 ### req-1b0004: Durable history and undo
 
-PostgreSQL MUST serialize library writes with a transaction-scoped lock.
-Each committed change stores the previous snapshot by its revision and
-updates the current snapshot in the same transaction. Dry-run returns the
+A library change MUST apply only to the revision it was planned against; of two
+simultaneous changes one is a conflict. Each committed change stores the
+previous snapshot by its revision and updates the current snapshot in the same
+batch. Dry-run returns the
 prospective snapshot without recording a change. Undo requires the current
 revision and a historical revision, with no other operations; restore that
 snapshot as a new revision rather than rewinding the revision counter.
+
+- Verified-by: `test:src/store/sqlite.rs::a_library_change_needs_the_current_revision`
 
 ### req-1b0005: API results
 
@@ -62,5 +65,5 @@ Non-success HTTP status fails the command.
 
 `liveview tasks` MUST report default-audio queue rollups (global and per
 book); `liveview tasks --retry [--book <slug>]` requeues failed default-audio
-tasks, optionally scoped to one book. This is a direct PostgreSQL operation,
+tasks, optionally scoped to one book. This works on the store directly,
 not an organization edit or a general retry of speech variants.
