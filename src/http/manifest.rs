@@ -260,26 +260,29 @@ pub(crate) async fn api_dag(State(state): State<SharedState>, headers: HeaderMap
                 "path": doc, "hash": hashes.text, "kind": "text",
                 "bytes": c.html_bytes.unwrap_or(0), "url": format!("/api/file?{q}"),
             }));
-            // Read-along extras, keyed off content_hash so they're stable per
-            // source; tiny, so bytes=0 (audio dominates the % anyway).
-            //
-            // `spoken` (the sentence transcript) backs the read-along for BOTH the
-            // text read-aloud AND the AUDIOBOOK page, so cache it for EVERY
-            // rendition. It was text-only before — so navigating offline to an
-            // un-played audiobook chapter left /api/spoken?rendition=audio uncached
-            // (504) and the AudiobookPlayer showed a blank skeleton forever. The
-            // native text-sync pulls every non-audio dag resource, so listing it
-            // here is all it takes to make the transcript available offline.
-            resources.push(serde_json::json!({
-                "path": format!("{doc}#spoken"), "hash": hashes.spoken,
-                "kind": "spoken", "bytes": 0, "url": format!("/api/spoken?{q}"),
-            }));
-            // `units` (word-level tap-to-seek) is a text-read-aloud feature only.
-            if RenditionKind::Text.is(&c.rendition) {
+            // Only markdown is read along; the endpoints refuse the rest.
+            if c.file_type == "markdown" {
+                // Read-along extras, keyed off content_hash so they're stable per
+                // source; tiny, so bytes=0 (audio dominates the % anyway).
+                //
+                // `spoken` (the sentence transcript) backs the read-along for BOTH the
+                // text read-aloud AND the AUDIOBOOK page, so cache it for EVERY
+                // rendition. It was text-only before — so navigating offline to an
+                // un-played audiobook chapter left /api/spoken?rendition=audio uncached
+                // (504) and the AudiobookPlayer showed a blank skeleton forever. The
+                // native text-sync pulls every non-audio dag resource, so listing it
+                // here is all it takes to make the transcript available offline.
                 resources.push(serde_json::json!({
-                    "path": format!("{doc}#units"), "hash": hashes.units,
-                    "kind": "units", "bytes": 0, "url": format!("/api/units?{q}"),
+                    "path": format!("{doc}#spoken"), "hash": hashes.spoken,
+                    "kind": "spoken", "bytes": 0, "url": format!("/api/spoken?{q}"),
                 }));
+                // `units` (word-level tap-to-seek) is a text-read-aloud feature only.
+                if RenditionKind::Text.is(&c.rendition) {
+                    resources.push(serde_json::json!({
+                        "path": format!("{doc}#units"), "hash": hashes.units,
+                        "kind": "units", "bytes": 0, "url": format!("/api/units?{q}"),
+                    }));
+                }
             }
         }
         if let Some(h) = &c.audio_hash {
