@@ -130,6 +130,38 @@ test("a distant contents link jumps immediately while drawing", () =>
     detach?.();
   }));
 
+test("legacy timings seek by published source line and leave paused text selectable", () =>
+  withDocument(async () => {
+    const { createReadAlong } = await import("./read-along.ts");
+    const el = document.body.appendChild(document.createElement("div"));
+    el.innerHTML = '<article class="doc"><p data-block="north" data-line="7">North</p></article>';
+    const seeks: number[] = [];
+    const reader = createReadAlong({ seekToSentence: i => { seeks.push(i); }, buzz() {} });
+    const original = globalThis.fetch;
+    globalThis.fetch = Object.assign(async (url: RequestInfo | URL) =>
+      Response.json(String(url).includes("units")
+        ? { units: [{ kind: "prose", line: 7, idx: 0, blk: 2, text: "North" }] }
+        : [{ idx: 0, start_ms: 0, end_ms: 5000 }]), { preconnect: () => undefined });
+    const detach = reader.attach(el);
+    const play = (playing: boolean) => reader.narrate({
+      path: "book/a.md", page: "new", playing, engineIdx: 0, currentTime: 1,
+      nowPlaying: { bookSlug: "book", bookLabel: "", chapterPath: "book/a.md", chapterLabel: "", lang: "en", rendition: "text", cover: false },
+    });
+    try {
+      play(true);
+      await new Promise((done) => setTimeout(done, 40));
+      el.querySelector("p")!.click();
+      play(false);
+      const selectable = el.querySelector("article")!.style.userSelect;
+      el.querySelector("p")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      await new Promise((done) => setTimeout(done, 480));
+      assert.deepEqual({ seeks, selectable }, { seeks: [0, 0], selectable: "" });
+    } finally {
+      detach();
+      globalThis.fetch = original;
+    }
+  }));
+
 test("a shrinking placeholder can clamp the offset without a reader gesture", () =>
   withDocument(async () => {
     const { el, saved, detach } = await page(true, 0.75, 2000);
