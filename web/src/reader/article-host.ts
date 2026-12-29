@@ -10,7 +10,7 @@ import { enrichArticle, followRootTheme } from "./enrich.ts";
 import { createChapterImages, wireFigures } from "./figures.ts";
 import type { ReadAlong } from "./read-along.ts";
 import { destination, remember, restorePlace, revealBlock, searchBlocks } from "./places.ts";
-import { paintChapter } from "./paint.ts";
+import { finishPainting, paintChapter, painting } from "./paint.ts";
 import { insertPublished, mountPublished } from "./published.ts";
 import { holdWakeLock } from "./wake-lock.ts";
 import type { Article } from "./reader.service.ts";
@@ -56,6 +56,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
   let shown: { readonly path: string; readonly html: string } | null = null;
   // Showing a chapter is not reading it. Only a scroll away from where the page
   // was put is a position; `placed` is that place, or the last one saved.
+  let flush: ((node: HTMLElement) => void) | undefined;
   let placed = 0;
   let moved = false;
   let unsaved = false;
@@ -74,6 +75,8 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
     const startsAtTop = !moved && !unsaved && placed === 0 && !restoring;
     const root = published ? el.querySelector<HTMLElement>(".doc") : null;
     if (root && published) insertPublished(root, published, html);
+    const attached = (): boolean => !root || (root.isConnected && el.contains(root));
+    const staged = (): boolean => !!root && painting(root);
     const position = `lv.block:${edition.rendition}:${edition.lang}:${path}`;
     const find = (id: string): Element | null =>
       root ? destination(root, id) : document.getElementById(id);
@@ -86,7 +89,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
     const offset = (): number => Math.max(0, el.scrollTop);
     // Runs on scroll events, but reads the layout only until the reader has moved.
     const noteScroll = (): void => {
-      if (unsaved || scroller.current !== el || shown?.path !== path) return;
+      if (unsaved || !attached() || scroller.current !== el || shown?.path !== path) return;
       if ((restoring && gestureAt <= restoredAt) || Math.abs(offset() - placed) <= 1) return;
       moved = true;
       unsaved = true;
@@ -106,6 +109,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
     // settles asynchronously (syntax highlight, KaTeX, mermaid, images), so
     // re-apply a few times.
     const restore = (): void => {
+      if (!attached()) return;
       stopRestoring();
       restoring = true;
       restoredAt = Date.now();
@@ -131,7 +135,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
         if (!root || share === undefined || !restorePlace(root, el, position, ratio)) {
           const max = el.scrollHeight - el.clientHeight;
           el.scrollTop = max > 0 ? ratio * max : 0;
-          if (root && share !== undefined) remember(root, el, position, ratio);
+          if (root && share !== undefined && !staged()) remember(root, el, position, ratio);
         }
         placed = offset();
         showProgress(ratio);
@@ -169,7 +173,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
     // time, so it also does no work on display frames.
     const savePosition = (): void => {
       noteScroll();
-      if (!unsaved || scroller.current !== el || shown?.path !== path) return;
+      if (!unsaved || !attached() || staged() || scroller.current !== el || shown?.path !== path) return;
       const max = el.scrollHeight - el.clientHeight;
       if (max <= 0) return;
       placed = offset();
@@ -186,6 +190,11 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
         run: () => root && published?.staged ? paintChapter(root, el, (before, after) => {
           // Settling content above a saved block is not reading progress.
           if (!unsaved && Math.abs(before - placed) <= 1) placed = after;
+        }, () => {
+          if (scroller.current !== el || !attached() || shown?.path !== path) return;
+          noteScroll();
+          if (unsaved) savePosition();
+          else if (!moved && !(input?.narrated && deps.readAlong.following.get())) restore();
         }) : undefined,
       },
       // Keep the screen awake while a chapter is open — a reader may not touch
@@ -246,6 +255,11 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
         on: [path, published],
         run: () => {
           let timer: number | undefined;
+          flush = (node) => {
+            if (node !== root || !attached() || !unsaved) return;
+            finishPainting(node);
+            savePosition();
+          };
           const fallbackScroll = (): void => {
             clearTimeout(timer);
             timer = window.setTimeout(savePosition, 180);
@@ -262,7 +276,8 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
             el.removeEventListener("scroll", noteScroll);
             el.removeEventListener(event, listener);
             clearTimeout(timer);
-            if (!root || unsaved) savePosition();
+            flush = undefined;
+            if (!root) savePosition();
           };
         },
       },
@@ -313,12 +328,12 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
         // Restore the saved position when a document opens.
         on: [html, path, section, published],
         run: () => {
-          if (shown?.path !== path && shown?.html !== html) {
+          if (shown?.path !== path && (published || shown?.html !== html)) {
             moved = false;
             unsaved = false;
             placed = root ? 0 : offset();
           }
-          if (shown?.path === path || shown?.html !== html) shown = { path, html };
+          if (published || shown?.path === path || shown?.html !== html) shown = { path, html };
           // Read-along owns the scroll while it's narrating THIS chapter and
           // following: don't fight it by restoring a saved mid-chapter ratio.
           // When playback carries the view into a NEW chapter, the follow centres
@@ -341,7 +356,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
             e.preventDefault();
             if (target.kind === "anchor") {
               tools?.removeAttribute("open");
-              find(target.id)?.scrollIntoView({ behavior: "smooth" });
+              find(target.id)?.scrollIntoView({ behavior: staged() ? "instant" : "smooth" });
             } else if (target.kind === "chapter") {
               deps.openChapter(target.path, target.section);
             }
@@ -356,7 +371,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
             if (notice) notice.hidden = !!hit;
             if (!hit) return;
             tools.open = false;
-            hit.scrollIntoView({ block: "center" });
+            hit.scrollIntoView({ block: "center", behavior: staged() ? "instant" : "auto" });
           };
           tools?.addEventListener("submit", search);
           const match = (event: Event): void => {
@@ -394,6 +409,9 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
         openFigure.set(null);
       },
     }),
+    // React releases the keyed article before removing it. By the time the
+    // surrounding scroller updates, it already holds the next chapter.
+    mountDocument: (node) => node ? () => flush?.(node) : undefined,
     mountProgress: (el) => {
       progress = el;
       return () => {

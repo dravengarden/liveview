@@ -476,9 +476,7 @@ async function fetchUpdate(rec: PathRecord): Promise<void> {
   if (currentReplicaPolicy().mode === "eager") return;
   for (const path of groupPaths(rec)) await fetchListed(path);
   const page = pathRecord(`${groupPaths(rec)[0]}#document`);
-  if (page) {
-    for (const hash of listedVersion(page).dependencies ?? []) await fetchListed(`@document/${hash}`);
-  }
+  if (page) await fetchChapterFiles((listedVersion(page).dependencies ?? []).map(hash => `@document/${hash}`));
   const text = pathRecord(rec.path);
   if (text?.kind !== "text" || !text.next) return;
   // The new text is taken over with the images it names. It may have come just
@@ -492,9 +490,18 @@ async function fetchUpdate(rec: PathRecord): Promise<void> {
   }
 }
 
+/** Keep a refused or stalled picture out of the path to readable text. */
+export async function fetchChapterFiles(paths: readonly string[]): Promise<void> {
+  const pictures: string[] = [];
+  const required: string[] = [];
+  for (const path of paths) (pathRecord(path)?.kind === "asset" ? pictures : required).push(path);
+  await Promise.all(required.map(fetchListed));
+  for (const path of pictures) await fetchListed(path);
+}
+
 export async function fetchListed(path: string): Promise<void> {
   const known = pathRecord(path);
-  if (!known || known.unlisted) return;
+  if (!known || known.unlisted || !persistBodyForKind(known.kind)) return;
   const version = { path, ...listedVersion(known) };
   const now = Date.now();
   if (!downloadLimits.mayTry(version.hash, now) || replicaFetchBudgetMs() <= 0) return;

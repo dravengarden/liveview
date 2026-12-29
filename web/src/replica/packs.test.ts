@@ -219,9 +219,10 @@ test("the way into the books comes first, large pictures last", () => {
     fillSteps(missing, RULES).map(({ pack, items }) => [pack, [...new Set(items.map(({ kind }) => kind))]]),
     [
       ["/api/pack", ["list"]],
-      [undefined, ["card-backdrop"]],
-      [undefined, ["text", "units"]],
+      [undefined, ["text"]],
       ["/api/pack/a", ["text", "marks"]],
+      [undefined, ["units"]],
+      [undefined, ["card-backdrop"]],
       [undefined, ["cover"]],
     ],
   );

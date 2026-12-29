@@ -389,3 +389,30 @@ test("the native shell learns that the shelf has painted after a return", () =>
       Reflect.deleteProperty(globalThis, "webkit");
     }
   }));
+
+test("Back owns navigation until a stored page replaces the narrated page", () =>
+  withReader(async (world) => {
+    const { navigation, books } = world;
+    books.set([book]);
+    navigation.enterBook("book");
+    await shows(world, "book/README.md");
+    const { adoptPathIndex, resetPathIndex } = await import("@/replica/path-index.ts");
+    const { enableReplica, disableReplica, replicaUsable } = await import("@/replica/policy.ts");
+    const enabled = replicaUsable();
+    enableReplica();
+    Object.assign(navigation.chapter.get(), { published: { hash: "old", lang: "en", outline: [] } });
+    adoptPathIndex([{ path: "book/text/en/two.md#document", hash: "new", kind: "document", url: "", bytes: 1 }], "root");
+    try {
+      window.history.replaceState(null, "", "#book%2Ftwo.md&lang=en");
+      window.dispatchEvent(new Event("popstate"));
+      navigation.openFile("book/next.md", "en", "text", "engine");
+      assert.equal(window.location.hash, "#book%2Ftwo.md&lang=en");
+      await until(() => navigation.location.get().path === "book/two.md", "Back");
+      navigation.openFile("book/next.md", "en", "text", "engine");
+      assert.equal(navigation.location.get().path, "book/next.md");
+      await shows(world, "book/next.md");
+    } finally {
+      resetPathIndex();
+      if (!enabled) disableReplica();
+    }
+  }));

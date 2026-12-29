@@ -1149,7 +1149,7 @@ function readAlongSession(
       //     can begin narration at a chosen spot on purpose.
       // Ignores links/images (the reader's own handlers own those).
       {
-        on: [active, playing, units],
+        on: [active, playing, units, page],
         run: () => {
           const body = scroller.querySelector<HTMLElement>(
             ".markdown-body, .doc",
@@ -1157,12 +1157,13 @@ function readAlongSession(
           if (!active || !body) return undefined;
 
           const seekAtTarget = (target: EventTarget | null): boolean => {
-            const el = target as HTMLElement | null;
-            if (!el || el.closest("a") || el.closest("img")) return false;
-            const blockEl = el.closest<HTMLElement>("[data-blk]");
-            if (!blockEl) return false;
-            const blk = Number(blockEl.dataset["blk"]);
-            const unit = units.find((u) => u.blk === blk && u.kind === "prose");
+            if (!(target instanceof Element) || !body.contains(target) || window.getSelection()?.toString() ||
+              target.closest("a,img,button,input,select,textarea,summary,[data-guide],[data-chrome],[contenteditable]")) return false;
+            const published = body.classList.contains("doc");
+            const block = target.closest(published ? "[data-block][data-line]" : "[data-blk]");
+            if (!block) return false;
+            const index = Number(block.getAttribute(published ? "data-line" : "data-blk"));
+            const unit = units.find((u) => (published ? u.line : u.blk) === index && u.kind === "prose");
             if (!unit) return false;
             deps.seekToSentence(unit.idx);
             following.set(true); // you picked a spot — follow it from here
@@ -1170,9 +1171,10 @@ function readAlongSession(
           };
 
           const onClick = (e: MouseEvent): void => {
-            if (playing) seekAtTarget(e.target);
+            if (playing && !e.defaultPrevented) seekAtTarget(e.target);
           };
 
+          // Leave selection enabled. A selection takes precedence over seeking.
           // Long-press, paused only. Cancelled by a drag or an early release, so it
           // never fires on a tap or a scroll.
           const LONG_MS = 450;
@@ -1187,7 +1189,7 @@ function readAlongSession(
             }
           };
           const onPointerDown = (e: PointerEvent): void => {
-            if (playing) return; // playing uses the plain tap above
+            if (playing || e.button !== 0) return; // playing uses the plain tap above
             sx = e.clientX;
             sy = e.clientY;
             pressTarget = e.target;
@@ -1204,15 +1206,6 @@ function readAlongSession(
             ) cancel();
           };
 
-          // While read-aloud is loaded but PAUSED, the long-press is OUR gesture — turn
-          // off iOS's native text selection / callout so it reads as "seek here", not a
-          // text selection. Restored when playing or when read-aloud ends.
-          if (!playing) {
-            body.style.setProperty("-webkit-user-select", "none");
-            body.style.setProperty("user-select", "none");
-            body.style.setProperty("-webkit-touch-callout", "none");
-          }
-
           body.addEventListener("click", onClick);
           body.addEventListener("pointerdown", onPointerDown);
           body.addEventListener("pointermove", onPointerMove);
@@ -1220,9 +1213,6 @@ function readAlongSession(
           body.addEventListener("pointercancel", cancel);
           return () => {
             cancel();
-            body.style.removeProperty("-webkit-user-select");
-            body.style.removeProperty("user-select");
-            body.style.removeProperty("-webkit-touch-callout");
             body.removeEventListener("click", onClick);
             body.removeEventListener("pointerdown", onPointerDown);
             body.removeEventListener("pointermove", onPointerMove);

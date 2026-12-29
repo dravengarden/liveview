@@ -105,3 +105,37 @@ test("cold offline reading defers metadata until connectivity returns", async ()
     await device.close();
   }
 });
+
+test("a small quota keeps both versions of text and their renderer before pictures", async () => {
+  const { pullMissingTextArt, storedTextPaths } = await import("./sync.ts");
+  const { chapterFiles } = await import("./testing/library.ts");
+  const device = await startDevice();
+  try {
+    const file = (body: string, name: string, kind = "dependency") =>
+      ({ ...object(body, kind).address, kind, body, name, path: name });
+    const pictures = Array.from({ length: 12 }, (_, i) => file("x".repeat(16000) + i, "image:" + i));
+    const renderer = [file("css", "style.css"), file("js", "client.js")];
+    const resources = [...pictures, ...renderer].map(({ name, hash, bytes, url }) => ({ name, hash, bytes, url }));
+    const page = file(JSON.stringify({ v: 2, contract: 4, html: "Hello", resources }), path, "document");
+    const legacy = chapterFiles("bay", "a.md", { text: "Hello" })[0]!;
+    const other = chapterFiles("hill", "b.md", { text: "There" })[0]!;
+    const dag = parseManifest(JSON.stringify({ root: "small", resources: [
+      { ...page, v: 2, kind: "text", legacy, resources }, other,
+    ] }));
+    device.server.publish("small", [...pictures, ...renderer, page, legacy, other]);
+    await applyDag(dag);
+    device.idb.setQuotaBytes(8000);
+    await pullMissingTextArt();
+    device.server.cut = true;
+    for (const part of [other, legacy, page, ...renderer]) assert.ok(await getBlob(part.hash), part.path);
+    const partial = await storedDocument(path, true);
+    assert.ok(partial?.data);
+    assert.equal(partial.complete, false);
+    assert.ok((await storedTextPaths("readable"))?.has(path));
+    assert.equal((await storedTextPaths())?.has(path), false);
+    assert.ok((await storedTextPaths())?.has(other.path));
+    assert.equal(await getBlob(pictures[0]!.hash), undefined);
+  } finally {
+    await device.close();
+  }
+});

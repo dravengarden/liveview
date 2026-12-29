@@ -7,7 +7,7 @@ import { putBlob } from "./blobs.ts";
 import { freeAudio } from "./gc.ts";
 import { isQuotaExceeded } from "./idb.ts";
 import { setPersistFullSizeArtwork } from "./policy.ts";
-import type { BlobRecord } from "./schema.domain.ts";
+import { isArtworkKind, type BlobRecord } from "./schema.domain.ts";
 
 /** Freed at once, so that a full device does not ask again for every file. */
 const ROOM_BYTES = 64 * 1024 * 1024;
@@ -18,6 +18,7 @@ const ROOM_DELAY_MS = 5_000;
 
 const full = memoryStore(false);
 let waitUntil = 0;
+let waitingForPicture = false;
 /** Large pictures are not stored until there may be room again. */
 let withoutPictures = false;
 
@@ -32,8 +33,9 @@ export const storageFull: ReadableStore<boolean> = full;
 
 /** How long downloads must wait for room; 0 when they need not. After the wait,
  *  pictures are tried again as well. */
-export function waitForRoomMs(now: number): number {
+export function waitForRoomMs(now: number, scope: "all" | "text" = "all"): number {
   if (now >= waitUntil) storePictures();
+  if (scope === "text" && waitingForPicture) return 0;
   return Math.max(0, waitUntil - now);
 }
 
@@ -47,11 +49,13 @@ export function noteStored(now: number): void {
 
 /** Make room for a body of this kind. False when nothing could be given up. */
 export async function makeRoom(kind: string, now: number): Promise<boolean> {
+  waitingForPicture = false;
   if (await freeAudio(ROOM_BYTES) > 0) {
     waitUntil = now + ROOM_DELAY_MS;
     return true;
   }
-  if (kind === "cover" || kind === "backdrop" || kind === "asset") {
+  waitingForPicture = isArtworkKind(kind);
+  if (waitingForPicture && kind !== "card-backdrop") {
     // The text that does fit is worth more than a large picture.
     withoutPictures = true;
     setPersistFullSizeArtwork(false);

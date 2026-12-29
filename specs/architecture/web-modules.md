@@ -165,14 +165,20 @@ digest so an engine change invalidates the publish cache.
 
 ### req-wm0013: Stored renderer chapters
 
-The reader MUST use the published HTML only when the device holds the body
-and all its named dependencies. It MUST keep a complete chapter through a
+The reader MUST use the published HTML only when the device holds the body,
+its script and its styles. A missing picture MUST leave its alternative text
+and reserve its known dimensions. Such a chapter is readable but incomplete.
+Downloads MUST give text and renderer files priority over pictures.
+The reader MUST keep a complete chapter through a
 failed update. Older clients still find the legacy text path. The replica
 checks the digest on download and the host checks executable bytes again
 before loading a module. A chapter uses the renderer's CSS and client from
 its own publication. Opening it MUST NOT fetch the optional block index or
 run legacy enrichment.
 
+The reader MUST save outgoing positions before removing the chapter. Conversion
+and persistence of scroll shares MUST wait for final block heights. Back owns
+navigation until the restored page arrives, even if narration advances.
 The reader MUST retain scroll share alongside local block positions and
 announce a navigation target before locating it inside a component. Changing
 controls persists their values by chapter revision and block. A recording
@@ -189,6 +195,9 @@ when the page goes away, respect manual scrolling and allow the existing
 follow control to restore tracking. An incompatible bundle MUST NOT stop
 the recording.
 
+- Verified-by: `test:web/src/replica/document.test.ts::a small quota keeps both versions of text and their renderer before pictures`
+- Verified-by: `test:web/src/reader/article-host.test.ts::a saved share is converted only at the final height`
+- Verified-by: `test:web/src/reader/navigation.test.ts::Back owns navigation until a stored page replaces the narrated page`
 - Verified-by: `test:web/src/playback/narration.test.ts::a narration follows the external clock through pause, redraw and disposal`
 - Verified-by: `test:web/src/replica/document.test.ts::a partial chapter keeps every previous dependency through a restart and rollback`
 - Verified-by: `test:web/src/reader/places.test.ts::convert a scroll share once and follow the nearest surviving block after an edit`

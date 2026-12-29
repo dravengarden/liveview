@@ -96,6 +96,7 @@ export class Article extends Context.Service<Article, {
   readonly mount: (input: ArticleInput) => Attach<HTMLElement>;
   /** Attach to the reading-progress bar over the scroller. */
   readonly mountProgress: Attach<HTMLElement>;
+  readonly mountDocument: Attach<HTMLElement>;
   /** The mounted scroller, for controls that follow or move it. */
   readonly scroller: { readonly current: HTMLElement | null };
   readonly embeds: ReadableStore<readonly Embed[]>;

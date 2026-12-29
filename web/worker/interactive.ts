@@ -20,7 +20,7 @@ function table({ title, columns, rows }: Table) {
 function summary(blocks: readonly ResolvedBlock[], lines: string[], tables: Table[]): void {
   for (const b of blocks) {
     switch (b.block) {
-      case "failed": throw new Error("Invalid block");
+      case "failed": lines.push(b.message); break;
       case "panel": case "stack": case "columns":
         if (b.block === "panel") lines.push(b.title);
         summary(b.children, lines, tables);
@@ -37,8 +37,7 @@ function summary(blocks: readonly ResolvedBlock[], lines: string[], tables: Tabl
       case "chart": case "chartGroup":
         if (b.block === "chartGroup") lines.push(b.title);
         for (const plot of b.block === "chart" ? [b.plot] : b.plots) {
-          if (plot.kind === "empty") throw new Error("Invalid chart");
-          lines.push(plot.title);
+          lines.push(plot.kind === "empty" ? plot.message : plot.title);
         }
         for (const m of b.dock.readouts) lines.push(m.label + " · " + m.value);
         break;
@@ -91,7 +90,7 @@ export async function adapt(source: string, line: number, lang: string): Promise
   }
   for (const title of Object.keys(doc.data ?? {})) {
     const set = kernel.data(title);
-    if (!set?.rows) return;
+    if (!set?.rows) continue;
     const columns = Object.keys(set.columns);
     if (!columns.length && set.rows[0]) columns.push(...Object.keys(set.rows[0]));
     tables.push({ title, columns, rows: set.rows.map(row => columns.map(key => String(row[key] ?? ""))) });

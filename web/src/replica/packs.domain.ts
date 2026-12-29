@@ -26,15 +26,6 @@ export interface FillStep {
   readonly items: readonly ReplicaWorkerFillItem[];
 }
 
-/** What a reader needs first: the way into a book, its card, its text. */
-const FILL_ORDER = ["list", "card-backdrop", "dependency", "document", "text", "spoken", "units", "marks"];
-const TEXT_RANK = FILL_ORDER.indexOf("text");
-
-function fillRank(kind: string): number {
-  const at = FILL_ORDER.indexOf(kind);
-  return at < 0 ? FILL_ORDER.length : at;
-}
-
 /** Marks change without the text, and then the pack still has the old ones. */
 export const isChapterBody = (kind: string): boolean =>
   kind === "text" || kind === "spoken" || kind === "units";
@@ -76,15 +67,27 @@ export function fillSteps(missing: readonly ReplicaWorkerFillItem[], rules: Pack
       bookPacks.push({ pack, items });
     } else single.push(...items);
   }
-  const ordered = single.sort((a, b) => fillRank(a.kind) - fillRank(b.kind));
-  const part = (wanted: (rank: number) => boolean): FillStep => ({
-    items: ordered.filter(({ kind }) => wanted(fillRank(kind))),
-  });
-  return [
-    ...packs,
-    part((rank) => rank < TEXT_RANK),
-    part((rank) => rank >= TEXT_RANK && rank < FILL_ORDER.length),
-    ...bookPacks,
-    part((rank) => rank === FILL_ORDER.length),
-  ].filter(({ items }) => items.length > 0);
+  // Finish each phase before concurrent pictures can consume the quota.
+  const phases: FillStep[] = [];
+  const pending = new Map<string, ReplicaWorkerFillItem[]>();
+  for (const item of single) {
+    const items = pending.get(item.kind);
+    if (items) items.push(item);
+    else pending.set(item.kind, [item]);
+  }
+  const take = (...kinds: string[]): void => {
+    const items = kinds.flatMap((kind) => pending.get(kind) ?? []);
+    for (const kind of kinds) pending.delete(kind);
+    if (items.length) phases.push({ items });
+  };
+  phases.push(...packs);
+  take("list");
+  take("text");
+  phases.push(...bookPacks);
+  take("document");
+  take("dependency");
+  take("spoken", "units", "marks");
+  take("card-backdrop");
+  take(...pending.keys());
+  return phases;
 }

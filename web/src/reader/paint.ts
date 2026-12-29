@@ -46,16 +46,25 @@ export function stageBlocks(page: DocumentFragment): void {
   }
 }
 
-const painters = new WeakMap<Element, (target: Element) => void>();
+const painters = new WeakMap<Element, { reveal(target: Element): void; finish(): void }>();
+
+export function painting(root: Element): boolean {
+  return painters.has(root);
+}
+
+export function finishPainting(root: Element): void {
+  painters.get(root)?.finish();
+}
 
 export function paintAround(root: Element, target: Element): void {
-  painters.get(root)?.(target);
+  painters.get(root)?.reveal(target);
 }
 
 export function paintChapter(
   root: HTMLElement,
   scroller: HTMLElement,
   compensate?: (before: number, after: number) => void,
+  settled?: () => void,
 ): () => void {
   const blocks = [...root.children].filter((el): el is HTMLElement => el instanceof HTMLElement);
   const pending = new Set(blocks.filter((block) => queued.has(block)));
@@ -68,8 +77,7 @@ export function paintChapter(
       queued.delete(block);
     }
   };
-  const print = (): void => show(0, blocks.length);
-  window.addEventListener("beforeprint", print);
+
   let frame = 0;
   let anchor: Element | undefined;
   let requested: Element | undefined;
@@ -81,7 +89,7 @@ export function paintChapter(
     requested = target;
     anchor = undefined;
   };
-  painters.set(root, reveal);
+
   const focus = (event: Event): void => {
     if (event.target instanceof Element) reveal(event.target);
   };
@@ -104,41 +112,51 @@ export function paintChapter(
     return blocks.length;
   };
 
-  const advance = (): void => {
-    if (!pending.size) return;
-    if (!anchor || previous !== scroller.scrollTop) {
+  const advance = (all = false): void => {
+    if (!painters.has(root) || !root.isConnected) return;
+    // A shorter group can clamp scrollTop even without a compensation
+    // write. Account for that change from before the group is exposed.
+    const before = scroller.scrollTop;
+    if (requested || !anchor || previous !== before) {
       anchor = undefined;
       const box = scroller.getBoundingClientRect();
       const dest = requested?.getBoundingClientRect();
       if (dest && dest.bottom > box.top && dest.top < box.bottom) {
         anchor = requested;
+        requested = undefined;
         wanted = dest.top;
       } else {
         const i = visible(box.top);
         show(i, i + 2);
       }
-      requested = undefined;
     }
     // Retain the original offset across frames instead of accumulating
     // scrollTop rounding errors as groups above the reader settle.
     const next = pending.values().next().value;
-    if (next) {
+    if (all) show(0, blocks.length);
+    else if (next) {
       const index = blocks.indexOf(next);
       show(index, index + 1);
     }
     if (anchor) {
       const delta = anchor.getBoundingClientRect().top - wanted;
       if (Math.abs(delta) >= 0.5) {
-        const before = scroller.scrollTop;
-        scroller.scrollTop = Math.round(before + delta);
-        compensate?.(before, scroller.scrollTop);
+        scroller.scrollTop = Math.round(scroller.scrollTop + delta);
       }
     }
     previous = scroller.scrollTop;
+    if (before !== previous) compensate?.(before, previous);
+    if (!pending.size) {
+      painters.delete(root);
+      settled?.();
+    }
   };
+  const print = (): void => advance(true);
+  painters.set(root, { reveal, finish: print });
+  window.addEventListener("beforeprint", print);
   const tick = (): void => {
     advance();
-    if (pending.size) frame = requestAnimationFrame(tick);
+    if (pending.size && root.isConnected) frame = requestAnimationFrame(tick);
   };
   // Scroll can arrive before the first background batch, including jumps
   // via the scrollbar and browser find. Resolve it before the next paint.

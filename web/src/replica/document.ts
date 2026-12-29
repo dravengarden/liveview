@@ -4,11 +4,12 @@ import { idbRequest, withTxn } from "./idb.ts";
 import { answered } from "./local-answer.ts";
 import { pathRecord, pathRecords } from "./path-index.ts";
 import { replicaUsable } from "./policy.ts";
-import { fetchListed } from "./resolve.ts";
+import { fetchChapterFiles } from "./resolve.ts";
 import { type BlobRecord, STORE_BLOBS } from "./schema.domain.ts";
 import { groupPaths, listedVersion } from "./update.domain.ts";
 
 export interface StoredDocument {
+  complete: boolean;
   hash: string;
   data: ArrayBuffer;
   files: ReadonlyMap<string, ArrayBuffer>;
@@ -55,9 +56,10 @@ export async function storedDocument(path: string, localOnly = false): Promise<S
     const paths = page.unlisted || page.next || pathRecord(path)?.next
       ? [...groupPaths(page)] : [page.path];
     if (!page.unlisted) paths.push(...(next.dependencies ?? []).map((h) => `@document/${h}`));
-    void Promise.all(paths.map(fetchListed)).catch(() => undefined);
+    void fetchChapterFiles(paths).catch(() => undefined);
   }
-  if (!data || !complete) return undefined;
+  if (!data || page.dependencies.some((hash) =>
+    !files.has(hash) && pathRecord(`@document/${hash}`)?.kind !== "asset")) return undefined;
   files.delete(page.hash);
-  return { hash: page.hash, data, files };
+  return { hash: page.hash, data, files, complete };
 }

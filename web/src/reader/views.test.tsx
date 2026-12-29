@@ -24,6 +24,7 @@ test("an article is one HTML node inside the reader's scroller", () => {
         contentMaxWidth={16}
         lineHeight={1.7}
         mountArticle={none}
+        mountDocument={none}
         mountProgress={none}
         footer={<footer>pager</footer>}
         overlay={<aside>overlay</aside>}

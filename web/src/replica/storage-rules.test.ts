@@ -106,3 +106,10 @@ test("images are downloaded again on the reader's wish, on a later success and a
   await device.update("root-1", FIRST);
   await assertOpens(FIRST.filter((file) => file.kind === "asset"));
 });
+
+test("a rejected card picture cannot block a later text download", async () => {
+  await makeRoom("card-backdrop", Date.now());
+  const files = bookFiles("harbour", { "03.md": { text: "Low water" } }).filter(f => f.kind === "text");
+  await device.update("later", files);
+  assert.equal(await present(files[0]!.hash), 1);
+});

@@ -78,8 +78,13 @@ export function createReaderNavigation(
   // falls back to the book's default edition with an "untranslated" notice;
   // `lang` stays the selected edition regardless.
   const loadBody = (path: string, lang: string, rendition: string, arrive?: () => void): void => {
+    const pendingBack = arrive && leaving();
     const claimed = ++epoch;
-    void chapter.load({ path, lang, rendition }, () => claimed === epoch, arrive);
+    if (pendingBack) restoring = claimed;
+    void chapter.load({ path, lang, rendition }, () => claimed === epoch, () => {
+      if (restoring === claimed) restoring = -1;
+      arrive?.();
+    });
   };
 
   // Show a page. Its path, language and rendition change together: between two

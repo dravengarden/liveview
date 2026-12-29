@@ -72,3 +72,21 @@ test("a host catalog preserves ordinary chapters", async () => {
   const text = "## Heading\n\n:::callout\nRead first.\n:::\n\n~~~js\nconst n = 4\n~~~";
   assert.deepEqual(publish(text), JSON.parse(JSON.stringify(await render(text, { lang: "en" }))));
 });
+
+test("an initially empty plot retains the control and the other blocks", () => {
+  const page = publish(fence({ ...fixture, data: {
+    samples: { columns: { time: "number", count: "number" }, values: [] },
+  } }));
+  assert.match(page.html, /data-view=/);
+  assert.match(page.html, /no data available/);
+  assert.match(page.html, /Limit/);
+});
+
+test("an unavailable table leaves the rest of a parsed view in place", () => {
+  const page = publish(fence({ ...fixture, view: [
+    { block: "input", signal: "limit" }, { block: "table", data: "absent" },
+  ] }));
+  assert.match(page.html, /data-view=/);
+  assert.match(page.html, /data is unavailable/);
+  assert.match(page.html, /Limit/);
+});
