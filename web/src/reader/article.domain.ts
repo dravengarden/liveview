@@ -17,6 +17,7 @@ export interface Figure {
 
 /** A chapter's HTML with its Interactive View fences taken out. */
 export interface Published {
+  readonly staged?: boolean;
   readonly hash: string;
   readonly lang: string;
   readonly outline: readonly { readonly text: string; readonly block: string }[];

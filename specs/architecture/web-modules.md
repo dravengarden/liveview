@@ -178,6 +178,11 @@ announce a navigation target before locating it inside a component. Changing
 controls persists their values by chapter revision and block. A recording
 whose units cannot be located continues without an invented highlight.
 
+A stored chapter change at 390 px MUST have a laid-out first view within
+100 ms in WebKit and Chromium. Deferred work MUST preserve the visible
+block offset, retain searchable text and navigation targets in document
+order, and finish before printing.
+
 - Verified-by: `test:web/src/replica/document.test.ts::a partial chapter keeps every previous dependency through a restart and rollback`
 - Verified-by: `test:web/src/reader/places.test.ts::convert a scroll share once and follow the nearest surviving block after an edit`
 - Verified-by: `check:library-gate`

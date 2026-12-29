@@ -38,3 +38,32 @@ test("convert a scroll share once and follow the nearest surviving block after a
     assert.equal(root.scrollTop, 200);
     assert.equal(restorePlace(root, root, "position", 0.5), false);
   }));
+
+test("staged blocks remain searchable and restore the published math before printing", () =>
+  withDocument(async () => {
+    const { paintChapter, stageBlocks } = await import("./paint.ts");
+    const page = document.createDocumentFragment();
+    for (let i = 0; i < 60; i++) {
+      const block = document.createElement("p");
+      block.dataset["block"] = String(i);
+      block.innerHTML = `Input ${i} <span data-formula><span class="katex"><math><annotation>x_${i}</annotation></math></span></span>`;
+      page.append(block);
+    }
+    const last = page.lastElementChild!;
+    stageBlocks(page);
+    const root = document.body;
+    root.append(page);
+    const stop = paintChapter(root, root);
+    try {
+      assert.equal(root.querySelectorAll("[data-block]").length, 60);
+      assert.equal(last.querySelector('[role="math"]')?.textContent, "x_59");
+      assert.equal(searchBlocks(root, "Input 59"), last);
+      assert.ok(last.querySelector("math"));
+      assert.ok(root.querySelector("[data-paint]"));
+      window.dispatchEvent(new Event("beforeprint"));
+      assert.equal(root.querySelectorAll("math").length, 60);
+      assert.equal(root.querySelector("[data-paint]"), null);
+    } finally {
+      stop();
+    }
+  }));

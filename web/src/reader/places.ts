@@ -1,10 +1,12 @@
 import { announce, locate } from "liveview-renderer/contract";
+import { paintAround } from "./paint.ts";
 
 /** Tell enclosing components before asking which part is now visible. */
 export function revealBlock(root: Element, child: Element): Element | undefined {
   const block = child.closest("[data-block]")?.getAttribute("data-block");
   if (!block) return undefined;
   const target = child.closest("[data-target]")?.getAttribute("data-target") ?? "block";
+  paintAround(root, child);
   announce(root, { block, target });
   return locate(root, block, target)[0] ?? locate(root, block)[0];
 }
@@ -59,7 +61,7 @@ export function restorePlace(root: HTMLElement, scroller: HTMLElement, key: stri
         const target = destination(root, id);
         if (!target) continue;
         const delta = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-        scroller.scrollTop += delta + (distance === 0 ? saved.offset : 0);
+        scroller.scrollTop = Math.round(scroller.scrollTop + delta + (distance === 0 ? saved.offset : 0));
         return true;
       }
     }

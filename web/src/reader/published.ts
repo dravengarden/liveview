@@ -3,12 +3,15 @@
 import { CONTRACT } from "liveview-renderer/contract";
 import type { ControlStore } from "liveview-renderer/client";
 import { isBodyOf } from "@/replica/body-check.ts";
-import { storedDocument, type StoredDocument } from "@/replica/document.ts";
+import { rendererSamples, storedDocument, type StoredDocument } from "@/replica/document.ts";
 import { decodeEntities, type Published } from "./article.domain.ts";
 import type { ChapterRequest } from "./chapter.domain.ts";
+import { stageBlocks } from "./paint.ts";
 
 type Client = typeof import("liveview-renderer/client");
 let client: { hash: string; module: Promise<Client> } | undefined;
+const prepared = new WeakMap<Published, DocumentFragment>();
+let releaseWarm: (() => void) | undefined;
 const clients = new WeakMap<Published, Client>();
 
 // A browser module, independent of the app's build graph. The event is
@@ -111,7 +114,7 @@ function style(hash: string, data: ArrayBuffer, cleanup: (() => void)[]): Promis
   return active.ready;
 }
 
-async function prepare(stored: StoredDocument, lang: string, cleanup: (() => void)[]) {
+async function prepare(stored: StoredDocument, lang: string, cleanup: (() => void)[], warm = false) {
   const decode = (data: ArrayBuffer): string => new TextDecoder().decode(data);
   const body: unknown = JSON.parse(decode(stored.data));
   if (!body || typeof body !== "object" || !("v" in body) || body.v !== 2 ||
@@ -132,12 +135,15 @@ async function prepare(stored: StoredDocument, lang: string, cleanup: (() => voi
       styles.push(() => style(hash, data, cleanup));
       if (name === "style.css") styled = true;
     } else if (name.startsWith("image:")) {
+      if (warm) continue;
       const url = URL.createObjectURL(new Blob([data], { type: mime }));
       cleanup.push(() => URL.revokeObjectURL(url));
       images.set(name.slice(6), { url, width, height });
     } else throw new Error("Unknown dependency");
   }
   if (!styled || !script) throw new Error("Missing renderer");
+  if (!warm && body.resources.some(({ name, hash }) =>
+    (name === "style.css" || name === "math.css") && !sheets.has(hash))) releaseWarm?.();
   const unknown = [...images].filter(([, file]) => !file.width || !file.height);
   const sizes = unknown.map(async ([name, { url }]) => {
     const image = new Image();
@@ -152,10 +158,55 @@ async function prepare(stored: StoredDocument, lang: string, cleanup: (() => voi
   const outline = "outline" in body && Array.isArray(body.outline) ? body.outline.flatMap((heading) =>
     typeof heading?.text === "string" && typeof heading.block === "string"
       ? [{ text: heading.text, block: heading.block }] : []) : [];
-  const page: Published = { hash: stored.hash, lang, outline };
-  const [module] = await Promise.all([loadClient(script.hash, script.data), ...styles.map((load) => load()), ...sizes]);
+  const page: Published = { hash: stored.hash, lang, outline, staged: body.html.length > 100_000 };
+  const ready = Promise.all([loadClient(script.hash, script.data), ...styles.map((load) => load()), ...sizes]);
+  if (warm) {
+    await ready;
+    return { page, html: "" };
+  }
+  const source = body.html;
+  const parse = async (): Promise<string> => {
+    if (sizes.length) await Promise.all(sizes);
+    const html = localImages(source, images);
+    if (!page.staged) return html;
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    stageBlocks(template.content);
+    prepared.set(page, template.content);
+    await new Promise<void>((resume) => setTimeout(resume, 0));
+    return html;
+  };
+  const [[module], html] = await Promise.all([ready, parse()]);
   clients.set(page, module);
-  return { page, html: localImages(body.html, images) };
+  return { page, html };
+}
+
+// CSS and the client are shared by hash. A cold chapter still takes the
+// ordinary path. A settled shelf can pay for fonts before the first tap.
+export function warmRenderer(): () => void {
+  const cleanup: (() => void)[] = [];
+  let stopped = false;
+  const release = (): void => {
+    stopped = true;
+    if (releaseWarm === release) releaseWarm = undefined;
+    for (const remove of cleanup.splice(0)) remove();
+  };
+  const warm = async (): Promise<void> => {
+    if (stopped || client || typeof document === "undefined") return;
+    for (const path of rendererSamples()) {
+      const stored = await storedDocument(path, true);
+      if (stopped || client) return;
+      if (!stored) continue;
+      releaseWarm = release;
+      await prepare(stored, "", cleanup, true);
+      return;
+    }
+  };
+  const timer = setTimeout(() => void warm().catch(release), 500);
+  return () => {
+    clearTimeout(timer);
+    release();
+  };
 }
 
 export async function openPublished({ path, rendition, lang }: ChapterRequest) {
@@ -197,6 +248,13 @@ function controls(scope: string): ControlStore {
       }, 0);
     },
   };
+}
+
+export function insertPublished(root: HTMLElement, page: Published, html: string): void {
+  const fragment = prepared.get(page);
+  if (!fragment || root.firstChild) return;
+  if (fragment.firstChild) root.append(fragment);
+  else root.innerHTML = html;
 }
 
 export function mountPublished(scroller: HTMLElement, page: Published, path: string): () => void {
