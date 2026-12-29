@@ -112,7 +112,7 @@ pub(crate) async fn broadcast_tree(state: &AppState) {
 }
 
 /// The adapter command for speech, empty when only the local voices are set up.
-fn speech_command() -> Option<String> {
+pub(crate) fn speech_command() -> Option<String> {
     env_var("LIVEVIEW_EDGE_TTS_CMD")
         .or_else(|| env_var("LIVEVIEW_KOKORO_TTS_CMD").map(|_| String::new()))
 }

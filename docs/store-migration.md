@@ -23,9 +23,7 @@ it is, so going back is possible until you delete it.
 
 ## Move
 
-1. Run `liveview sync` of the **earlier** version once. It removes rows that
-   belong to nothing, which the import refuses.
-2. Stop the sync. Wait until no narration is running, then save what the server
+1. Stop the sync. Wait until no narration is running, then save what the server
    answers:
 
    ```bash
@@ -33,16 +31,16 @@ it is, so going back is possible until you delete it.
    curl -fsS "$OLD_SERVER/api/dag" > /srv/export/dag.json
    ```
 
-3. Stop the server of the earlier version. From here on readers keep their
+2. Stop the server of the earlier version. From here on readers keep their
    progress on the device and send it later.
-4. Export the rows and the objects:
+3. Export the rows and the objects:
 
    ```bash
    psql "$DATABASE_URL" -X -v dir=/srv/export -f export.sql
    rclone copy remote:liveview /srv/export/objects
    ```
 
-5. Import, with the same `LIVEVIEW_TTS_VOICE` as the server has:
+4. Import:
 
    ```bash
    liveview import-store /srv/export --store /srv/liveview --dag /srv/export/dag.json \
@@ -56,18 +54,51 @@ it is, so going back is possible until you delete it.
    It copies everything, and then compares every row, every text and every
    object with the export, and its own `/api/dag` with the saved one. Only the
    addresses of the lists of voices and contents may differ, because they tell of
-   the audio switch. It prints
-   the differences and exits with an error if there is any. The store has no
-   `liveview.db` until all of it is right. Run the command again after the cause
-   is removed; a store that is complete is never overwritten.
+   the audio switch. It prints which kinds of resources differ and exits with an
+   error if there is any other difference. The store has no `liveview.db` until
+   all of it is right. Run the command again after the cause is removed; a store
+   that is complete is never overwritten.
 
+5. Give the new server and its sync the [settings of the old
+   ones](#settings-that-change-an-answer).
 6. Start this version with `LIVEVIEW_STORE_DIR=/srv/liveview`, for the server,
    the sync and the other commands. `/api/root` answers the same root as before
    with an epoch that is one higher. Devices fetch the manifest and those lists
    again, and nothing else.
-7. Run `liveview sync`. It reports `0 put` for an unchanged corpus.
+7. Run `liveview sync`. It reports `0 put` if the corpus did not change since the
+   last sync of the earlier version, and publishes what did change.
 
-If step 5 names an object that is missing, the earlier store has lost it
+### When the earlier version has to sync first
+
+Usually it does not, and a sync is no harmless preparation: it also publishes
+whatever changed in the corpus since the last one. It is needed when
+
+- the import says that a row belongs to a book or chapter that is not there. A
+  sync that was interrupted can leave such rows, and the next one removes them;
+- the last sync of the earlier version failed or was interrupted.
+
+Run it with the earlier version, and begin again with step 1: the saved
+`/api/dag` and the export have to describe the library after that sync.
+
+### Settings that change an answer
+
+The import needs none of these variables. The server and the sync do, with the
+values they had, or readers see other voices than before:
+
+| Variable | Read by | What it changes |
+|---|---|---|
+| `LIVEVIEW_TTS_VOICE` | server, sync | The voice of books that name none, in the lists of voices and contents. With `LIVEVIEW_PREGEN_TEXT_AUDIO` also the root |
+| `LIVEVIEW_KOKORO_TTS_CMD` | server | The offline voices in the lists of voices. It counts as soon as it is set, even to nothing |
+| `LIVEVIEW_EDGE_TTS_CMD` | server | Without it and without the Kokoro command, the lists of voices say that no audio can be made |
+| `LIVEVIEW_PREGEN_TEXT_AUDIO` | sync | The root: the same library gets another one |
+| `LIVEVIEW_BOOK_END_PHRASES` | server | The spoken end of a book, which is in no list |
+
+The lists of voices and contents are part of `/api/dag`, so with another setting
+devices fetch them again.
+
+### When an object is missing
+
+If step 4 names an object that is missing, the earlier store has lost it
 already. For audio, remove its row from `assets` in the old database; the next
 sync of the earlier version then forgets the recording and makes it again.
 

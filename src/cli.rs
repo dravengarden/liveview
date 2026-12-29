@@ -280,7 +280,8 @@ pub struct ImportStoreArgs {
     pub objects: Option<PathBuf>,
 
     /// The `/api/dag` answer of the old server. The import stops if the new
-    /// store would answer anything else.
+    /// store would answer anything else, except for the addresses of the lists
+    /// of voices and contents.
     #[arg(long, value_name = "FILE")]
     pub dag: Option<PathBuf>,
 

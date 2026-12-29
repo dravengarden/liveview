@@ -144,13 +144,18 @@ switches (req-sp0010), and that is compared too. The lists of voices name the
 switch, so the epoch is one higher than before. What an
 earlier attempt left is not trusted: objects and derivatives are compared with
 the source again. One import works in a directory at a time, and an existing
-store is never written. The way back carries what the reader wrote, and there
+store is never written. With the `/api/dag` answer of the earlier server, the
+import also compares what a server would answer, and names each kind of resource
+that differs. Only the addresses of the lists of voices and contents may differ:
+they also depend on the switches and on the environment of the server. The way back carries what the reader wrote, and there
 the newer value wins, and of two with the same time the one that comes back. See
 [Moving a store from PostgreSQL](../../docs/store-migration.md).
 
 - Verified-by: `test:src/store/transfer.rs::an_import_keeps_every_value`
 - Verified-by: `test:src/store/transfer.rs::an_import_writes_scripts_voices_switches_and_packs`
 - Verified-by: `test:src/store/transfer.rs::any_difference_stops_the_import`
+- Verified-by: `test:src/dag_check.rs::lists_that_name_voices_may_have_other_addresses`
+- Verified-by: `test:src/dag_check.rs::a_difference_is_named_by_its_kind`
 - Verified-by: `test:src/store/transfer.rs::a_retry_takes_derivatives_from_the_source`
 - Verified-by: `test:src/store/transfer.rs::a_second_import_does_not_disturb_the_first`
 - Verified-by: `test:src/store/transfer.rs::a_chapter_without_its_text_columns_is_refused`

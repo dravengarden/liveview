@@ -650,7 +650,7 @@ fn explain(error: String) -> String {
     if error.contains("FOREIGN KEY") {
         return format!(
             "{error}: a row belongs to a book or chapter that is not there; run a sync with the \
-             earlier version, which removes such rows, then export again"
+             earlier version, which removes such rows, then save /api/dag and export again"
         );
     }
     error

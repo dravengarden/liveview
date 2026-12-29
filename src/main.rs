@@ -7,6 +7,7 @@ mod cli;
 mod commands;
 mod config;
 mod content;
+mod dag_check;
 mod http;
 mod interactive_view;
 mod library;

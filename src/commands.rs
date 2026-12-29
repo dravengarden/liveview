@@ -134,68 +134,34 @@ pub(crate) async fn run_import_store(args: cli::ImportStoreArgs) -> Result<(), S
     })
     .await?;
     if let Some(file) = &args.dag {
-        compare_dag(imported.store(), file).await?;
+        let lists = compare_dag(imported.store(), file).await?;
+        println!(
+            "import-store: /api/dag is the same, except for the addresses of {lists} lists of \
+             voices and contents, which also depend on the audio switches and the environment"
+        );
     }
     println!("import-store: {}", imported.finish().await?);
     Ok(())
 }
 
-/// Compare what a server over `store` answers to `/api/dag` with the answer of
-/// the earlier server in `file`. The order of the resources means nothing. The
-/// lists of a book's voices and contents have other names, because they tell of
-/// the audio switch and of unfinished audio; what they are made from is compared
-/// row by row in the import.
-async fn compare_dag(store: &SqliteStore, file: &Path) -> Result<(), String> {
-    let sorted = |bytes: &[u8]| -> Result<serde_json::Value, String> {
-        let mut dag: serde_json::Value =
-            serde_json::from_slice(bytes).map_err(|e| format!("/api/dag: {e}"))?;
-        let resources = dag["resources"].as_array_mut();
-        let resources = resources.ok_or("/api/dag: no resources")?;
-        for resource in resources.iter_mut() {
-            let url = resource["url"].as_str().unwrap_or_default();
-            let of_a_book = ["/api/speech/", "/api/contents/"];
-            if resource["kind"] == "list" && of_a_book.iter().any(|list| url.starts_with(list)) {
-                resource["hash"] = serde_json::Value::Null;
-            }
-        }
-        resources.sort_by_cached_key(ToString::to_string);
-        Ok(dag)
-    };
+/// Compare what a server over `store` and with this environment answers to
+/// `/api/dag` with the answer of the earlier server in `file`. Returns how many
+/// lists may have another address.
+async fn compare_dag(store: &SqliteStore, file: &Path) -> Result<usize, String> {
     let before = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let catalog = Catalog::load(store).await?;
     let state = app_state(
         Arc::new(store.clone()),
         Arc::new(store.files().clone()),
         catalog,
-        None,
+        speech_command(),
         None,
     );
     let response = api_dag(axum::extract::State(state), HeaderMap::new()).await;
     let after = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .map_err(|e| e.to_string())?;
-    let (before, after) = (sorted(&before)?, sorted(&after)?);
-    if before == after {
-        return Ok(());
-    }
-    let list = |dag: &serde_json::Value| -> std::collections::BTreeSet<String> {
-        let resources = dag["resources"].as_array().into_iter().flatten();
-        resources.map(ToString::to_string).collect()
-    };
-    let (old, new) = (list(&before), list(&after));
-    let mut text = format!(
-        "the new store answers another /api/dag: root {} instead of {}",
-        after["root"], before["root"]
-    );
-    for (sign, resource) in old
-        .difference(&new)
-        .map(|resource| ('-', resource))
-        .chain(new.difference(&old).map(|resource| ('+', resource)))
-        .take(20)
-    {
-        text.push_str(&format!("\n  {sign} {resource}"));
-    }
-    Err(text)
+    dag_check::compare(&before, &after)
 }
 
 /// `liveview export-reader` entry point.
