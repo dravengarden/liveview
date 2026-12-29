@@ -155,6 +155,7 @@ async fn try_synth_once(cmd: &str, voice: &str, text: &str, speed: u16) -> Resul
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = std::env::temp_dir().join(format!("lv-tts-{}-{n}.mp3", std::process::id()));
+    let _scratch = crate::server::encoding::Scratch(tmp.clone());
 
     let run = tokio::process::Command::new(cmd)
         .arg(format!("--rate={:+}%", i32::from(speed) - 100))

@@ -54,7 +54,8 @@ it is, so going back is possible until you delete it.
    It copies everything, and then compares every row, every text and every
    object with the export, and its own `/api/dag` with the saved one. Only the
    addresses of the lists of voices and contents may differ, because they tell of
-   the audio switch. It prints which kinds of resources differ and exits with an
+   the audio switch, and those of transcripts that borrow the script of another
+   language, because they name it now. It prints which kinds of resources differ and exits with an
    error if there is any other difference. The store has no `liveview.db` until
    all of it is right. Run the command again after the cause is removed; a store
    that is complete is never overwritten.

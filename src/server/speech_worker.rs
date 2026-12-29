@@ -120,8 +120,15 @@ async fn work(store: &SqliteStore, command: &str, tx: &broadcast::Sender<String>
         tokio::select! {
             made = &mut making => break made,
             _ = heartbeat.tick() => {
-                if let Err(error) = store.renew_job(job).await {
-                    tracing::warn!(%error, "speech lease renewal failed");
+                match store.renew_job(job).await {
+                    Ok(true) => {}
+                    // Nobody would record the result. Dropping the work ends its
+                    // processes.
+                    Ok(false) => {
+                        tracing::info!(book = %job.book_slug, path = %job.rel_path, "speech is not wanted any more");
+                        return;
+                    }
+                    Err(error) => tracing::warn!(%error, "speech lease renewal failed"),
                 }
             }
         }
@@ -155,4 +162,30 @@ async fn make(
 ) -> Result<(String, String), String> {
     let texts = scripts::unpack(&store.scripts().get(&job.speech_hash).await?)?;
     synthesize_chapter(store, store.files(), command, &job.recipe, &texts).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::content::ContentStore;
+    use crate::store::testing::{Fixture, chapter};
+
+    #[tokio::test]
+    async fn work_that_is_not_wanted_any_more_stops() {
+        let store = Fixture::new().await;
+        store.book("tide").await;
+        store.chapter(&chapter("tide", "01.md", "h", "Words")).await;
+        store.queue_missing(None).await.unwrap();
+        let job = store.claim_job(false).await.unwrap().unwrap();
+        // A provider that never answers.
+        let command = store.db().dir().join("slow");
+        std::fs::write(&command, "#!/bin/sh\nexec sleep 600\n").unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+        std::fs::set_permissions(&command, mode).unwrap();
+        store.set_audio("tide", false, None, None).await.unwrap();
+        let (tx, _rx) = broadcast::channel(1);
+        let working = work(&store, command.to_str().unwrap(), &tx, &job);
+        let stopped = tokio::time::timeout(Duration::from_secs(10), working).await;
+        assert!(stopped.is_ok(), "it goes on for nobody");
+    }
 }

@@ -175,15 +175,16 @@ async fn reload_chapter(state: &AppState, row: &ChapterRecord) -> Result<Chapter
 /// Record a synthesized pair on `row`, conditional on the row still having the
 /// script it was synthesized from. When nothing was written, serve what the row
 /// holds now if it is audio for the same script (a concurrent writer
-/// won — its pair is the consistent one to serve); otherwise the chapter
-/// changed during the synth and this result is discarded.
+/// won — its pair is the consistent one to serve), and `None` when the audio of
+/// the book was switched off meanwhile; otherwise the chapter changed during the
+/// synth and this result is discarded.
 async fn record_chapter_audio(
     state: &AppState,
     row: &ChapterRecord,
     voice: &str,
     audio_hash: String,
     marks_hash: String,
-) -> Result<ChapterAudio, String> {
+) -> Result<Option<ChapterAudio>, String> {
     let recorded = state
         .store
         .set_chapter_audio(&AudioBake {
@@ -199,14 +200,15 @@ async fn record_chapter_audio(
         .await
         .map_err(|e| format!("record audio: {e}"))?;
     if recorded {
-        return Ok(ChapterAudio {
+        return Ok(Some(ChapterAudio {
             hash: audio_hash,
             marks: Some(marks_hash),
-        });
+        }));
     }
     let now = reload_chapter(state, row).await?;
     match recorded_audio(&now) {
-        Some(audio) if now.speech_hash == row.speech_hash => Ok(audio),
+        Some(audio) if now.speech_hash == row.speech_hash => Ok(Some(audio)),
+        None if !state.store.audio_on(&row.book_slug).await? => Ok(None),
         _ => Err("chapter changed during synthesis; result discarded".to_string()),
     }
 }
@@ -230,6 +232,9 @@ fn recorded_audio(row: &ChapterRecord) -> Option<ChapterAudio> {
 /// an installed reader plays; the result is recorded on the chapter. A book that
 /// is off never starts work here, so a client that repeats a request costs
 /// nothing. `None` means that there is no audio and none is made.
+///
+/// The worker may be making the same chapter. Then one of the two works in vain:
+/// whoever records first wins, and neither replaces the other's recording.
 async fn chapter_audio(
     state: &AppState,
     row: &ChapterRecord,
@@ -264,9 +269,7 @@ async fn chapter_audio(
         &texts,
     )
     .await?;
-    record_chapter_audio(state, &row, &voice, audio_hash, marks_hash)
-        .await
-        .map(Some)
+    record_chapter_audio(state, &row, &voice, audio_hash, marks_hash).await
 }
 
 /// Parse operator-defined end-of-book phrases. No language or wording is built

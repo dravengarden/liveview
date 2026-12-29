@@ -12,7 +12,8 @@ directory, `LIVEVIEW_STORE_DIR`: the SQLite file `liveview.db`, the objects
 under `objects/` and the narration scripts under `scripts/`. It creates what is missing and brings the schema up to date;
 it refuses a schema that it does not know, and it does not fall back to a local
 book directory. A file of an earlier schema version moves in place, in one
-transaction: audio, voices and every address of a resource stay. SQLite holds book, rendition, edition, chapter, asset,
+transaction: audio, voices and every address of a resource stay. If the text of a
+chapter cannot be read, it does not move and stays as it was. SQLite holds book, rendition, edition, chapter, asset,
 reading-state and job rows. A chapter's source and rendered content are one
 compressed object, named by the BLAKE3 hash of its content before compression.
 See `src/bootstrap.rs`, `src/store/sql/schema.sql` and
@@ -27,6 +28,7 @@ The sign-in database is a separate file.
 - Verified-by: `test:src/store/db.rs::every_statement_fits_the_schema`
 - Verified-by: `test:src/store/db.rs::a_file_is_reopened_private_and_a_newer_one_is_refused`
 - Verified-by: `test:src/store/migrate.rs::a_file_of_version_1_moves_in_place`
+- Verified-by: `test:src/store/migrate.rs::a_text_that_cannot_be_read_stops_the_migration`
 - Verified-by: `test:src/store/sqlite.rs::a_lost_body_is_an_error_and_not_an_empty_chapter`
 
 ### req-sv0002: Content-addressed bytes
@@ -146,15 +148,17 @@ earlier attempt left is not trusted: objects and derivatives are compared with
 the source again. One import works in a directory at a time, and an existing
 store is never written. With the `/api/dag` answer of the earlier server, the
 import also compares what a server would answer, and names each kind of resource
-that differs. Only the addresses of the lists of voices and contents may differ:
-they also depend on the switches and on the environment of the server. The way back carries what the reader wrote, and there
-the newer value wins, and of two with the same time the one that comes back. See
+that differs. Only the addresses of the lists of voices and contents may differ,
+because they also depend on the switches and on the environment of the server, and
+those of transcripts that borrow the script of the default language (req-sv0011).
+The way back carries what the reader wrote, and there the newer value wins, and of two with the same time the one that comes back. See
 [Moving a store from PostgreSQL](../../docs/store-migration.md).
 
 - Verified-by: `test:src/store/transfer.rs::an_import_keeps_every_value`
 - Verified-by: `test:src/store/transfer.rs::an_import_writes_scripts_voices_switches_and_packs`
 - Verified-by: `test:src/store/transfer.rs::any_difference_stops_the_import`
 - Verified-by: `test:src/dag_check.rs::lists_that_name_voices_may_have_other_addresses`
+- Verified-by: `test:src/dag_check.rs::a_transcript_may_name_the_script_of_the_default_language`
 - Verified-by: `test:src/dag_check.rs::a_difference_is_named_by_its_kind`
 - Verified-by: `test:src/store/transfer.rs::a_retry_takes_derivatives_from_the_source`
 - Verified-by: `test:src/store/transfer.rs::a_second_import_does_not_disturb_the_first`
@@ -171,8 +175,13 @@ Each line is one JSON object: `hash`, the address of a resource in the manifest;
 answers with; and those bytes as the string `body`. So a line can be checked and
 kept without the lines around it.
 
-A publish builds the pack of a book when a text of the book changed, or when the
-book has none, and names it in the same batch as the new texts. New audio does
+A chapter without a narration script of its own language has the transcript of the
+default language's script, and its address names that language and script. So
+another default language moves the address, and the pack is built again with it.
+
+A publish builds the pack of a book when a text or the default language changed,
+or when the book has none, and names it in the same batch as the new texts. A book
+that lost its last text loses its pack. New audio does
 not build one: a pack may lack the newest marks, or have marks that nobody lists
 any more. The list pack is built once for each root and kept in memory. Whoever
 misses a resource after a pack asks for that resource itself, and a server or a
@@ -182,4 +191,5 @@ book without a pack answers 404. The manifest names no pack. See
 - Verified-by: `test:src/store/packs.rs::a_pack_has_a_line_for_each_body`
 - Verified-by: `test:src/store/packs.rs::a_transcript_is_that_of_the_narration_script`
 - Verified-by: `test:src/http/manifest_tests.rs::packs_carry_what_the_single_addresses_answer`
+- Verified-by: `test:src/sync/run.rs::a_pack_follows_the_default_language_and_goes_with_the_last_text`
 - Verified-by: `test:src/sync/run.rs::a_new_text_builds_the_pack_of_its_book_and_new_audio_does_not`

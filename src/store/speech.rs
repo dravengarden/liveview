@@ -11,7 +11,7 @@ use serde_json::json;
 use sqlx::FromRow;
 
 use super::db::{Statement, lists, statement};
-use super::jobs::Voices;
+use super::jobs::{Voices, enqueue_rows};
 use super::sqlite::SqliteStore;
 use crate::speech::{Recipe, SpeechConfig, SpeechOverride, SpeechPolicy};
 
@@ -107,7 +107,8 @@ impl Variant {
 
 /// The voice of a server that sets one for books that name none.
 pub fn server_voice() -> Option<String> {
-    std::env::var("LIVEVIEW_TTS_VOICE").ok()
+    let voice = std::env::var("LIVEVIEW_TTS_VOICE").ok();
+    voice.filter(|voice| !voice.is_empty())
 }
 
 fn config(text: Option<&str>) -> Result<SpeechConfig, String> {
@@ -270,15 +271,10 @@ impl SqliteStore {
             ];
             batch.extend(self.prune(&unwanted, revision));
             let voices = self.voices().await?;
-            batch.extend(
-                self.revoice(
-                    (book, rendition),
-                    (&before, &voices),
-                    (&policies, &voices),
-                    revision,
-                )
-                .await?,
-            );
+            let revoiced = self
+                .revoice((book, rendition), (&before, &voices), (&policies, &voices))
+                .await?;
+            batch.extend(enqueue_rows(revoiced, revision, false));
             batch.push(statement("policy_move").bind(revision));
             if self.db.batch(batch).await?.last() == Some(&1) {
                 return self.prune_variants(book, rendition).await;

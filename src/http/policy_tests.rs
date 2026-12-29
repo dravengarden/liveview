@@ -156,12 +156,12 @@ fn derived_text_hashes_move_with_renderer_and_overlay() {
     assert_eq!(v2.text, "abc:r2");
     assert_eq!(v2.units, "abc:r2:units");
     assert_eq!(
-        content::answers::names("abc", 2, Some("ov")).spoken,
+        content::answers::names("abc", 2, Some(content::answers::Script::Own("ov"))).spoken,
         "abc:r2:spoken:ov"
     );
     assert_ne!(
-        content::answers::names("abc", 2, Some("ov")).spoken,
-        content::answers::names("abc", 2, Some("ov2")).spoken
+        content::answers::names("abc", 2, Some(content::answers::Script::Own("ov"))).spoken,
+        content::answers::names("abc", 2, Some(content::answers::Script::Own("ov2"))).spoken
     );
 }
 

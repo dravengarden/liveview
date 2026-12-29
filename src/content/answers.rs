@@ -58,19 +58,31 @@ pub struct Names {
     pub units: String,
 }
 
+/// The `.spoken.md` file that `/api/spoken` answers with for a text chapter, by
+/// its content hash.
+#[derive(Clone, Copy)]
+pub enum Script<'a> {
+    Own(&'a str),
+    /// The chapter's language has none, so that of the default language is read.
+    Default(&'a str, &'a str),
+}
+
 /// The replica keeps a body for as long as its address is unchanged, so each
 /// address folds in everything the served bytes derive from: the source hash,
 /// the renderer version (a re-render of unchanged source must still reach
-/// devices), and for the transcript the `.spoken.md` overlay it narrates.
+/// devices), and for the transcript the `.spoken.md` script it narrates. That is
+/// the script of this language, or else that of the rendition's default language,
+/// whose name is then part of the answer and of the address.
 /// Version 1 keeps the source hash alone, the address every device already has.
-pub fn names(content_hash: &str, render_version: i32, overlay: Option<&str>) -> Names {
+pub fn names(content_hash: &str, render_version: i32, script: Option<Script<'_>>) -> Names {
     let base = if render_version <= 1 {
         content_hash.to_string()
     } else {
         format!("{content_hash}:r{render_version}")
     };
-    let spoken = match overlay {
-        Some(overlay) => format!("{base}:spoken:{overlay}"),
+    let spoken = match script {
+        Some(Script::Own(script)) => format!("{base}:spoken:{script}"),
+        Some(Script::Default(lang, script)) => format!("{base}:spoken:{lang}:{script}"),
         None => format!("{base}:spoken"),
     };
     Names {

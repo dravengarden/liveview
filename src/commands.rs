@@ -134,16 +134,19 @@ pub(crate) async fn run_import_store(args: cli::ImportStoreArgs) -> Result<(), S
     })
     .await?;
     if let Some(file) = &args.dag {
-        let lists = match compare_dag(imported.store(), file).await {
-            Ok(lists) => lists,
-            Err(error) => {
-                imported.abandon().await;
-                return Err(error);
-            }
-        };
+        let dag_check::Skipped { lists, transcripts } =
+            match compare_dag(imported.store(), file).await {
+                Ok(skipped) => skipped,
+                Err(error) => {
+                    imported.abandon().await;
+                    return Err(error);
+                }
+            };
         println!(
             "import-store: /api/dag is the same, except for the addresses of {lists} lists of \
-             voices and contents, which also depend on the audio switches and the environment"
+             voices and contents, which also depend on the audio switches and the environment, \
+             and of {transcripts} transcripts, which now name the script they borrow from the \
+             default language"
         );
     }
     println!("import-store: {}", imported.finish().await?);
@@ -152,8 +155,8 @@ pub(crate) async fn run_import_store(args: cli::ImportStoreArgs) -> Result<(), S
 
 /// Compare what a server over `store` and with this environment answers to
 /// `/api/dag` with the answer of the earlier server in `file`. Returns how many
-/// lists may have another address.
-async fn compare_dag(store: &SqliteStore, file: &Path) -> Result<usize, String> {
+/// addresses may differ.
+async fn compare_dag(store: &SqliteStore, file: &Path) -> Result<dag_check::Skipped, String> {
     let before = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let catalog = Catalog::load(store).await?;
     let state = app_state(

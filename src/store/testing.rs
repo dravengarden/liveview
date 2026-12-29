@@ -52,7 +52,11 @@ impl Fixture {
 
     /// The same files as another process would open them.
     pub async fn reopen(&self) -> SqliteStore {
-        SqliteStore::open(self.dir.path()).await.unwrap()
+        self.try_reopen().await.unwrap()
+    }
+
+    pub async fn try_reopen(&self) -> Result<SqliteStore, String> {
+        SqliteStore::open(self.dir.path()).await
     }
 
     /// Publish `changes` under a new root.
@@ -142,6 +146,11 @@ impl Fixture {
     pub async fn row(&self, book: &str, path: &str) -> ChapterRecord {
         let row = self.get_chapter(book, "text", "en", path).await;
         row.unwrap().unwrap()
+    }
+
+    pub async fn sql(&self, sql: &'static str) {
+        let done = sqlx::raw_sql(sql).execute(self.db().pool()).await;
+        done.unwrap();
     }
 
     /// Let every claimed job be claimed again.

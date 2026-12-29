@@ -19,6 +19,23 @@ fn expected_to_differ(resource: &Value) -> bool {
             .any(|list| url.starts_with(list))
 }
 
+/// Whether a transcript names the script of the default language. Earlier versions
+/// left it out of the address.
+fn names_default_script(resource: &Value) -> bool {
+    let hash = resource["hash"].as_str().unwrap_or_default();
+    let script = hash.split_once(":spoken:").map(|(_, script)| script);
+    resource["kind"] == "spoken" && script.is_some_and(|script| script.contains(':'))
+}
+
+/// What may differ, and is left out of the comparison.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Skipped {
+    /// Lists of voices and contents.
+    pub lists: usize,
+    /// Transcripts of chapters that borrow the script of the default language.
+    pub transcripts: usize,
+}
+
 /// The resources by kind and path. A path can be listed more than once.
 type Resources = BTreeMap<(String, String), Vec<Value>>;
 
@@ -29,6 +46,10 @@ fn resources(dag: &Value) -> Result<Resources, String> {
         let mut resource = resource.clone();
         if expected_to_differ(&resource) {
             resource["hash"] = Value::Null;
+        } else if names_default_script(&resource) {
+            let hash = resource["hash"].as_str().unwrap_or_default();
+            let (text, _) = hash.split_once(":spoken:").unwrap_or_default();
+            resource["hash"] = format!("{text}:spoken").into();
         }
         let part = |name: &str| resource[name].as_str().unwrap_or_default().to_owned();
         all.entry((part("kind"), part("path")))
@@ -60,9 +81,8 @@ fn changed_fields(old: &[Value], new: &[Value]) -> String {
 }
 
 /// Compare the answer of the earlier server with the one of the new store. The
-/// order of the resources means nothing. Returns how many lists were left out
-/// of the comparison of addresses.
-pub(crate) fn compare(before: &[u8], after: &[u8]) -> Result<usize, String> {
+/// order of the resources means nothing. Returns how many addresses may differ.
+pub(crate) fn compare(before: &[u8], after: &[u8]) -> Result<Skipped, String> {
     let parse = |bytes| serde_json::from_slice(bytes).map_err(|e| format!("/api/dag: {e}"));
     let (before, after): (Value, Value) = (parse(before)?, parse(after)?);
     let (old, new) = (resources(&before)?, resources(&after)?);
@@ -91,8 +111,12 @@ pub(crate) fn compare(before: &[u8], after: &[u8]) -> Result<usize, String> {
         named.push(format!("{what} {kind} {path}{detail}"));
     }
     if lines.is_empty() && named.is_empty() {
-        let lists = new.values().flatten();
-        return Ok(lists.filter(|list| expected_to_differ(list)).count());
+        let all = after["resources"].as_array().into_iter().flatten();
+        let count = |is: fn(&Value) -> bool| all.clone().filter(|resource| is(resource)).count();
+        return Ok(Skipped {
+            lists: count(expected_to_differ),
+            transcripts: count(names_default_script),
+        });
     }
     if before["root"] == after["root"] {
         lines.insert(0, "the root is the same".into());
@@ -140,11 +164,30 @@ mod tests {
         let contents = |hash| resource("list", "/api/contents/tide?rendition=text", hash);
         let old = dag("r", &[text.clone(), voices("1"), contents("1")]);
         let new = dag("r", &[contents("2"), voices("2"), text.clone()]);
-        assert_eq!(compare(&old, &new), Ok(2));
+        let skipped = Skipped {
+            lists: 2,
+            transcripts: 0,
+        };
+        assert_eq!(compare(&old, &new), Ok(skipped));
 
         // They must still be there.
         let said = compare(&old, &dag("r", &[contents("2"), text])).unwrap_err();
         assert!(said.contains("1 list missing"), "{said}");
+    }
+
+    #[test]
+    fn a_transcript_may_name_the_script_of_the_default_language() {
+        let spoken = |hash| [resource("spoken", "tide/a.md#spoken", hash)];
+        let old = dag("r", &spoken("h:r2:spoken"));
+        let skipped = Skipped {
+            lists: 0,
+            transcripts: 1,
+        };
+        let new = dag("r", &spoken("h:r2:spoken:en:script"));
+        assert_eq!(compare(&old, &new), Ok(skipped));
+        for other in ["i:r2:spoken:en:script", "h:r2:spoken:script"] {
+            assert!(compare(&old, &dag("r", &spoken(other))).is_err(), "{other}");
+        }
     }
 
     #[test]

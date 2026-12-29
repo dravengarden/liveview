@@ -256,20 +256,19 @@ pub(crate) async fn api_dag(State(state): State<SharedState>, headers: HeaderMap
             encode_query_value(&c.rendition)
         );
         if c.file_type == "markdown" || c.file_type == "html" {
-            let overlay = RenditionKind::Text
-                .is(&c.rendition)
-                .then(|| c.rel_path.strip_suffix(".md"))
-                .flatten()
-                .and_then(|stem| {
-                    overlays
-                        .get(&(
-                            c.book_slug.as_str(),
-                            c.lang.as_str(),
-                            format!("{stem}.spoken.md").as_str(),
-                        ))
-                        .copied()
-                });
-            let hashes = content::answers::names(&c.content_hash, c.render_version, overlay);
+            let script = |lang: &str| {
+                let stem = c.rel_path.strip_suffix(".md")?;
+                let path = format!("{stem}.spoken.md");
+                let of_text = RenditionKind::Text.is(&c.rendition);
+                let found = overlays.get(&(c.book_slug.as_str(), lang, path.as_str()));
+                found.copied().filter(|_| of_text)
+            };
+            let default = || {
+                let lang = c.default_lang.as_deref()?;
+                Some(Script::Default(lang, script(lang)?))
+            };
+            let named = script(&c.lang).map(Script::Own).or_else(default);
+            let hashes = content::answers::names(&c.content_hash, c.render_version, named);
             resources.push(serde_json::json!({
                 "path": doc, "hash": hashes.text, "kind": "text",
                 "bytes": c.html_bytes.unwrap_or(0), "url": format!("/api/file?{q}"),

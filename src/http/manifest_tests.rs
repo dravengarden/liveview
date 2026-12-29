@@ -172,6 +172,7 @@ impl ContentStore for LibraryStore {
             .books
             .iter()
             .map(|(slug, chapter)| DagChapter {
+                default_lang: None,
                 book_slug: (*slug).into(),
                 rendition: "text".into(),
                 lang: "en".into(),
@@ -403,6 +404,7 @@ async fn an_html_chapter_is_listed_without_a_transcript_or_units() {
 mod on_a_real_store {
     use super::*;
     use crate::store::model::ChapterRecord;
+    use crate::store::publish::Changes;
     use crate::store::testing::{Fixture, chapter};
 
     /// The addresses of all resources, by path.
@@ -517,6 +519,16 @@ mod on_a_real_store {
         store.chapter(&chapter("tide", "02.md", "b", "two")).await;
         let script = chapter("tide", "02.spoken.md", "c", "A script.");
         store.chapter(&script).await;
+        // A translation borrows the script.
+        store
+            .apply(Changes {
+                editions: vec![("tide".into(), "text".into(), "de".into(), "de".into(), 1)],
+                ..Default::default()
+            })
+            .await;
+        let mut german = chapter("tide", "02.md", "d", "zwei");
+        german.lang = "de".into();
+        store.chapter(&german).await;
         let marks = store.put_blob(b"[ ]".to_vec(), "application/json").await;
         let (audio, marks) = (
             store.put_blob(vec![1], "audio/x-caf").await.unwrap(),
@@ -536,6 +548,7 @@ mod on_a_real_store {
         let mut packed = pack(&app, "/api/pack").await;
         assert!(packed.keys().all(|hash| hash.starts_with("list-")));
         packed.extend(pack(&app, "/api/pack/tide").await);
+        let mut borrowed = false;
         let mut kinds = std::collections::BTreeSet::new();
         for resource in manifest["resources"].as_array().unwrap() {
             let part = |name: &str| resource[name].as_str().unwrap();
@@ -543,6 +556,7 @@ mod on_a_real_store {
                 continue;
             }
             kinds.insert(part("kind").to_owned());
+            borrowed |= part("hash") == "d:spoken:en:c";
             let single = get(&app, part("url"), &[]).await;
             let single = String::from_utf8(body_bytes(single).await).unwrap();
             assert_eq!(
@@ -552,6 +566,7 @@ mod on_a_real_store {
                 part("url")
             );
         }
+        assert!(borrowed, "the address names the script that is read");
         assert!(packed.is_empty(), "nothing that the manifest does not list");
         let all = ["list", "marks", "spoken", "text", "units"];
         assert!(kinds.iter().eq(all.iter()));
@@ -622,6 +637,11 @@ mod on_a_real_store {
         let chapters = voices().await["chapters"].as_array().unwrap().clone();
         let silent = chapters.iter().map(|chapter| chapter["silent"] == true);
         assert_eq!(silent.collect::<Vec<_>>(), [false, false, false, true]);
+        // Without settings no voice is named, and the chapters say it themselves.
+        let told = |n: usize| chapters[n]["status"].as_str();
+        assert_eq!(chapters[0]["voices"], serde_json::json!([]));
+        assert_eq!(told(0), Some("ready"));
+        assert_eq!((told(1), told(3)), (Some("queued"), None));
         assert_eq!(
             put("/api/audio/tide", r#"{"on":false}"#).await,
             StatusCode::NO_CONTENT
