@@ -1,0 +1,8 @@
+:where(.doc [data-figure] > [data-slot=body]) > p { position: relative; }
+:where(.doc [data-figure]) button:where([data-enlarge]) { position: absolute; inset: 0; width: 100%; }
+:where(.doc) dialog:where([data-image-viewer]) { box-sizing: border-box; width: 100vw; height: 100dvh; max-width: none; max-height: none; overflow: auto; }
+:where(.doc [data-image-viewer]) img { display: block; max-width: none; margin: auto; }
+:where(.doc [data-image-viewer]) button { position: sticky; top: 0; left: 0; }
+@media print {
+  :where(.doc [data-figure]) button:where([data-enlarge]) { display: none; }
+}

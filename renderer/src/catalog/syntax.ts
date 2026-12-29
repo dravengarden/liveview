@@ -3,14 +3,28 @@ export const syntax = {
   "containers": {
     "callout": [],
     "prereq": [],
+    "chart": [],
+    "explore": [],
+    "figure": [],
     "fold": [],
+    "listing": [
+      "at"
+    ],
+    "steps": [
+      "step"
+    ],
     "tabs": [
       "tab"
+    ],
+    "walkthrough": [
+      "step"
     ]
   },
   "fences": [
     "state",
-    "mermaid"
+    "chart",
+    "mermaid",
+    "results"
   ],
   "strict": true,
   "alerts": {

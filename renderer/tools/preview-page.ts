@@ -46,9 +46,28 @@ export async function previewPage(
   const names = baseOnly ? ["base.css"] : ["base.css", "theme.css", "ink.css"];
   const css = await Promise.all(names.map((name) => readFile(new URL(name, styles), "utf8")));
   const { html, title, blocks, problems } = result;
+  if (html.includes('data-component="figure@1"')) {
+    css.push(await readFile(new URL("../components/figure/base.css", styles), "utf8"));
+    if (!baseOnly) css.push(await readFile(new URL("../components/figure/theme.css", styles), "utf8"));
+  }
+  if (!baseOnly && html.includes('data-component="listing@1"')) {
+    css.push(await readFile(new URL("../components/listing/theme.css", styles), "utf8"));
+  }
+  if (!baseOnly && /data-(?:steps|guide)=/.test(html)) {
+    css.push(await readFile(new URL("../components/steps/theme.css", styles), "utf8"));
+    if (html.includes('data-component="walkthrough@1"')) css.push(await readFile(new URL("../components/walkthrough/theme.css", styles), "utf8"));
+  }
   if (html.includes('data-component="tabs@1"')) {
     css.push(await readFile(new URL("../components/tabs/base.css", styles), "utf8"));
     if (!baseOnly) css.push(await readFile(new URL("../components/tabs/theme.css", styles), "utf8"));
+  }
+  if (html.includes('data-component="chart@1"')) {
+    css.push(await readFile(new URL("../components/chart/base.css", styles), "utf8"));
+  }
+  for (const name of ["explore", "results", "chart"]) {
+    if (!baseOnly && html.includes('data-component="' + name + '@1"')) {
+      css.push(await readFile(new URL("../components/" + name + "/theme.css", styles), "utf8"));
+    }
   }
   if (!baseOnly && /data-(?:tone|disclosure|header)=/.test(html)) {
     css.push(await readFile(new URL("../parts/theme.css", styles), "utf8"));
@@ -80,7 +99,7 @@ ${html.replace(/(<img src=")([^"]*)/g, (_, tag: string, src: string) => tag + (i
       `<li>${escapeHtml(`${level}, line ${line}, column ${column}: ${message} (${code})`)}</li>`
     ).join("")
   }</ul></aside>
-<script>${PAGE_SCRIPT}</script>${/data-(?:copy-code|component)=/.test(html) ? `<script type="module">${await clientScript()} enhance(document.querySelector(".doc"));</script>` : ""}
+<script>${PAGE_SCRIPT}</script>${/data-(?:copy-code|component)=/.test(html) ? `<script type="module">${await clientScript(html)} enhance(document.querySelector(".doc"));</script>` : ""}
 </html>
 `;
 }

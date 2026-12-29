@@ -11,8 +11,9 @@ export type InlineTag =
 
 export interface Image {
   readonly kind: "image";
-  /** A relative address, percent-encoded. The host resolves it. */
+  /** A percent-encoded relative address or the host-supplied image address. */
   readonly src: string;
+  readonly missing?: boolean;
   readonly alt: string;
   readonly title?: string;
   /** Size in CSS pixels, as the author gave it. */
@@ -62,6 +63,7 @@ export interface Listing {
   readonly text: string;
   readonly language: string;
   readonly meta: string;
+  readonly spoken?: string;
 }
 
 /** A block, with the line of the source where it starts, from 1. */

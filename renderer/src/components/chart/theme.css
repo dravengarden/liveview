@@ -1,0 +1,10 @@
+:where(.doc) figure:where([data-chart]) { margin: var(--doc-gap) 0; }
+:where(.doc [data-chart]) figcaption { font-weight: 600; text-align: start; color: var(--doc-text); }
+:where(.doc) div:where([data-key]) { display: flex; gap: .4em 1em; flex-wrap: wrap; }
+:where(.doc) div:where([data-plot]) { font-size: .85em; font-variant-numeric: tabular-nums; }
+:where(.doc [data-plot]) > svg { fill: currentColor; }
+:where(.doc) div:where([data-axis]) { text-align: center; }
+:where(.doc [data-chart]) :is(g,span):where([data-series="0"]) { color: var(--doc-accent); }
+:where(.doc [data-chart]) :is(g,span):where([data-series="1"]) { color: var(--doc-code-string); }
+:where(.doc [data-chart]) :is(g,span):where([data-series="2"]) { color: var(--doc-code-constant); }
+:where(.doc [data-chart]) :is(g,span):where([data-series="3"]) { color: var(--doc-code-entity); }

@@ -25,7 +25,16 @@ export function checkState(input: unknown, line: Line, add: Add) {
     }
   }
   for (const [name, c] of Object.entries(spec.controls ?? {})) {
+    if (c.kind === "slider" && (c.min >= c.max || (c.step ?? 1) <= 0 || Math.max(Math.abs(c.min), Math.abs(c.max)) > 1e15)) {
+      add(line(["controls", name]), { code: "bad-range", message: "Expected increasing slider bounds within ±1e15 and a positive step." });
+    }
     if (c.kind === "slider" && (c.start < c.min || c.start > c.max)) add(line(["controls", name, "start"]), { code: "out-of-range", message: `\`${name}\` starts at ${c.start}, outside ${c.min} to ${c.max}.` });
+    if (c.kind === "slider" && c.step && c.step > 0) {
+      const steps = (c.start - c.min) / c.step;
+      if (Math.abs(steps - Math.round(steps)) > 1e-7) {
+        add(line(["controls", name, "start"]), { code: "off-step", message: "Expected a start value reachable from the minimum in whole steps." });
+      }
+    }
     if (c.kind === "choice" && !c.options.includes(c.start)) add(line(["controls", name, "start"]), { code: "not-an-option", message: `\`${name}\` starts at “${c.start}”, which is not one of its options.`, ...suggest(c.start, c.options) });
   }
   const edges = new Map<string, string[]>();
@@ -46,6 +55,10 @@ export function checkState(input: unknown, line: Line, add: Add) {
     }
   };
   for (const [name, d] of Object.entries(spec.data ?? {})) {
+    if (d.range && (d.range.step ?? 1) <= 0) add(line(["data", name, "range"]), { code: "bad-range", message: "Expected a positive range step." });
+    for (const key of Object.keys(d.add ?? {})) {
+      if (!NAME.test(key)) add(line(["data", name, "add", key]), { code: "bad-name", message: "Expected a column name made of letters, digits and _." });
+    }
     const sources = [d.rows, d.range, d.of].filter((s) => s !== undefined).length;
     if (sources !== 1) add(line(["data", name]), { code: "one-source", message: `Dataset \`${name}\` needs exactly one of rows, range or of.` });
     if (d.of !== undefined) {

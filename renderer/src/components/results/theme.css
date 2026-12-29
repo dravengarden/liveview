@@ -1,0 +1,5 @@
+:where(.doc [data-results] dl) div { min-width: 0; overflow-wrap: anywhere; }
+:where(.doc [data-results]) dl { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,8em),1fr)); gap: .5em; }
+:where(.doc [data-results]) dt { font-size: .9em; color: var(--doc-muted); }
+:where(.doc [data-results]) dd { margin: 0; font-size: 1.25em; font-weight: 600; font-variant-numeric: tabular-nums; }
+:where(.doc [data-results]) span:where([aria-live]) { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
