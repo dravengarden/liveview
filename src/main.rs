@@ -67,10 +67,9 @@ fn main() {
         tracing_subscriber::fmt().with_env_filter(filter).init();
     }
 
-    // `liveview check` is fully synchronous + offline — handle it before
-    // spinning up the tokio runtime, then exit with its status code.
+    // Only the v2 checker starts a local worker runtime.
     if let Some(Command::Check(args)) = cli.command.clone() {
-        let code = check::run(&args.paths, args.format, args.deny_warnings);
+        let code = check::run(&args);
         std::process::exit(code);
     }
 

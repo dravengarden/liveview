@@ -90,6 +90,19 @@ static RAW_MATH_DISPLAY_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\\[
 
 impl Validator for MarkdownValidator {
     fn check(&self, file: &CheckFile, ctx: &CheckCtx) -> Vec<Diagnostic> {
+        self.house_rules(file, ctx, true)
+    }
+}
+
+impl MarkdownValidator {
+    // V2 checks pictures against the renderer's resource list, including
+    // references in HTML and components and fallback to the base edition.
+    pub(super) fn house_rules(
+        &self,
+        file: &CheckFile,
+        ctx: &CheckCtx,
+        images: bool,
+    ) -> Vec<Diagnostic> {
         let arena = Arena::new();
         // Parse with the renderer's exact options so "checked" == "rendered".
         let root = parse_document(&arena, &file.source, &renderer::markdown_options());
@@ -97,7 +110,7 @@ impl Validator for MarkdownValidator {
         let mut diags = Vec::new();
         self.check_footnotes(file, root, &mut diags);
         self.check_broken_ref_links(file, root, &mut diags);
-        self.check_assets(file, ctx, root, &mut diags);
+        self.check_assets(file, ctx, root, images, &mut diags);
         self.check_stray_emphasis(file, root, &mut diags);
         self.check_stray_math_delim(file, root, &mut diags);
         self.check_raw_math_delim(file, root, &mut diags);
@@ -268,13 +281,14 @@ impl MarkdownValidator {
         file: &CheckFile,
         ctx: &CheckCtx,
         root: &'a AstNode<'a>,
+        images: bool,
         diags: &mut Vec<Diagnostic>,
     ) {
         for node in root.descendants() {
             let data = node.data.borrow();
             let (url, is_image) = match &data.value {
                 NodeValue::Link(l) => (l.url.as_str(), false),
-                NodeValue::Image(l) => (l.url.as_str(), true),
+                NodeValue::Image(l) if images => (l.url.as_str(), true),
                 _ => continue,
             };
             if !is_relative_local(url) {

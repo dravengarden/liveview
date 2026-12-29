@@ -1,9 +1,10 @@
 //! `liveview check` — a standalone content checker for the book corpus.
 //!
-//! P0 is pure-Rust and offline: it parses each Markdown file with the *same*
+//! The v1 gate parses each Markdown file with the *same*
 //! comrak options the server renders with (`renderer::markdown_options`) and
 //! reports structural problems comrak silently swallows — dangling/unused
-//! footnotes, broken reference links, and missing local assets.
+//! footnotes, broken reference links, and missing local assets. The optional
+//! v2 report in `body` uses the publication worker and keeps the house rules.
 //!
 //! Design: a tiny [`Validator`] trait + a registry keyed by [`FileType`]; each
 //! source (Markdown, math, Mermaid, SVG, Typst, JSON, Excalidraw, Interactive
@@ -11,6 +12,7 @@
 //! validator emits the unified [`Diagnostic`], so `--format json` is one stable
 //! schema across all of them.
 
+mod body;
 pub mod diagnostic;
 pub mod excalidraw;
 pub mod gate;
@@ -29,7 +31,7 @@ use std::path::{Path, PathBuf};
 use walkdir::{DirEntry, WalkDir};
 
 use crate::check::diagnostic::{Diagnostic, Severity, render_human, render_json, worst_severity};
-use crate::cli::OutputFormat;
+use crate::cli::{CheckArgs, OutputFormat};
 use crate::shared::FileType;
 
 /// A markdown (or other) file loaded for checking.
@@ -126,8 +128,16 @@ pub fn check_source(rel: &str, source: &str, dir: &Path, file_type: FileType) ->
 /// - Exit code: `2` if any `Error`; `1` if `deny_warnings` and any `Warning`;
 ///   `0` otherwise. (Distinct codes so CI can treat warnings as soft unless
 ///   asked.)
-pub fn run(paths: &[PathBuf], format: OutputFormat, deny_warnings: bool) -> i32 {
-    let (files, diags) = match collect(paths) {
+pub fn run(args: &CheckArgs) -> i32 {
+    let result = if args.body_v2.is_empty() {
+        collect(&args.paths)
+    } else {
+        collect_files(&args.paths).and_then(|files| {
+            let diags = body::check(&files, &args.body_v2)?;
+            Ok((files, diags))
+        })
+    };
+    let (files, diags) = match result {
         Ok(result) => result,
         Err(e) => {
             eprintln!("check: {e}");
@@ -135,6 +145,11 @@ pub fn run(paths: &[PathBuf], format: OutputFormat, deny_warnings: bool) -> i32 
         }
     };
 
+    let format = if args.json {
+        OutputFormat::Json
+    } else {
+        args.format
+    };
     match format {
         OutputFormat::Json => println!("{}", render_json(&diags)),
         OutputFormat::Human => {
@@ -151,7 +166,7 @@ pub fn run(paths: &[PathBuf], format: OutputFormat, deny_warnings: bool) -> i32 
 
     match worst_severity(&diags) {
         Some(Severity::Error) => 2,
-        Some(Severity::Warning) if deny_warnings => 1,
+        Some(Severity::Warning) if args.deny_warnings => 1,
         _ => 0,
     }
 }
@@ -160,20 +175,18 @@ pub fn run(paths: &[PathBuf], format: OutputFormat, deny_warnings: bool) -> i32 
 /// Production policy (`gate`) and the CLI share this exact renderer-backed pass.
 pub fn collect(paths: &[PathBuf]) -> Result<(Vec<CheckFile>, Vec<Diagnostic>), String> {
     let files = collect_files(paths)?;
-    let mut diags = Vec::new();
-    for file in &files {
-        let ctx = CheckCtx {
-            dir: file
-                .path
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| PathBuf::from(".")),
-        };
-        for validator in validators_for(&file.file_type) {
-            diags.extend(validator.check(file, &ctx));
-        }
-    }
+    let diags = files.iter().flat_map(legacy_checks).collect();
     Ok((files, diags))
+}
+
+fn legacy_checks(file: &CheckFile) -> Vec<Diagnostic> {
+    let ctx = CheckCtx {
+        dir: file.path.parent().unwrap_or(Path::new(".")).to_owned(),
+    };
+    validators_for(&file.file_type)
+        .into_iter()
+        .flat_map(|v| v.check(file, &ctx))
+        .collect()
 }
 
 /// Expand the CLI paths into the set of markdown `CheckFile`s to check.

@@ -85,12 +85,9 @@ pub enum Command {
     /// for the way back to an earlier version.
     ExportReader(ExportReaderArgs),
 
-    /// Structurally check book content offline, with the *same* engines the
-    /// server renders with — so "clean" means "renders". Covers markdown
-    /// (dangling/unused footnotes, broken reference links, missing assets),
-    /// math (real KaTeX), mermaid diagram types, inline SVG (XML well-formed),
-    /// typst syntax, and JSON / Excalidraw. Exit code is non-zero on any error
-    /// (or any warning with `--deny-warnings`).
+    /// Check book content offline. Defaults to the v1 production checks.
+    /// Use --body-v2 for the publication worker's report on text editions.
+    /// Errors exit 2. Warnings exit 1 with --deny-warnings. Notices never fail.
     Check(CheckArgs),
 
     /// Enforce the production content policy for one book or an entire shelf.
@@ -234,6 +231,15 @@ pub struct CheckArgs {
     /// of Diagnostic, for tooling / agents).
     #[arg(long, value_enum, default_value = "human")]
     pub format: OutputFormat,
+
+    /// Short spelling of --format json.
+    #[arg(long)]
+    pub json: bool,
+
+    /// Check v2 text in all books or only the named slugs. Repeat or separate with commas.
+    #[arg(long, value_name = "SLUG", require_equals = true, num_args = 0..=1,
+        default_missing_value = "*", value_delimiter = ',')]
+    pub body_v2: Vec<String>,
 
     /// Treat warnings as failures (exit non-zero if any warning is found).
     #[arg(long)]

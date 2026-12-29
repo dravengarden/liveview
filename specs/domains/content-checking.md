@@ -16,7 +16,7 @@ not imply a dedicated validator for every format.
 
 ### req-ck0002: Markdown parser parity
 
-Checker and renderer MUST share the Comrak options builder in
+The v1 checker and renderer MUST share the Comrak options builder in
 `src/content/renderer.rs` for Markdown extensions and parsing. The checker
 must diagnose dangling/unused footnotes, broken references, missing relative
 assets and stray emphasis or math delimiters without treating code examples
@@ -30,7 +30,7 @@ as prose. Rendered source positions support read-aloud alignment.
 
 ### req-ck0003: Format-specific validation
 
-The validator registry MUST check Markdown structure, math, Mermaid, inline
+The v1 validator registry MUST check Markdown structure, math, Mermaid, inline
 SVG and Interactive View fences; standalone Typst syntax, JSON, Excalidraw
 and Interactive View have dedicated validators. HTML, CSV, LaTeX and binary
 formats have no standalone validator in this registry. Validation must not
@@ -80,3 +80,57 @@ is blocking; see [publication](publication.md).
 
 - Verified-by: `test:src/check/gate.rs::unchanged_or_reduced_warning_budget_passes`
 - Verified-by: `test:src/check/gate.rs::increase_and_new_rule_are_regressions`
+
+### req-ck0007: Version 2 publication report
+
+The default check and production gate retain the version 1 policy during
+migration. To compare both answers, run the two checks on the same paths.
+
+```sh
+liveview check --json shelf/
+liveview check --body-v2 --json shelf/
+liveview check --body-v2=atlas,field-notes --json shelf/
+liveview check --body-v2 chapter.md
+```
+
+Bare `--body-v2` selects all text editions and standalone Markdown. Use
+`--body-v2=SLUG` with the equals sign for a book in the input paths. Repeat
+it or separate slugs with commas. An unmatched slug fails the command.
+Unselected books, audio scripts and standalone data files retain v1 checks.
+The report runs offline and changes neither publication nor the gate baseline.
+
+Selected Markdown MUST use the publication worker's problems, including
+the catalog names and suggested fixes in the [component guide](../../renderer/AUTHORING.md).
+The checker retains footnote, reference, chapter link and delimiter checks.
+It confirms literal emphasis and display delimiters against published block
+text and resolves picture references within the edition, including fallback
+to the default language. The production gate still audits spoken companions
+and book structure.
+
+`--json` and `--format json` write one JSON array to stdout in input order,
+with sorted directory traversal. Each finding has the following fields.
+
+| Field | Meaning |
+| --- | --- |
+| `file` | Input path as checked |
+| `line`, `col`, `end_line`, `end_col` | One-based location. Worker findings are points with UTF-16 columns |
+| `source`, `rule` | Validator and stable diagnostic code. For `renderer`, `rule` is the worker code verbatim |
+| `severity` | `error`, `warning` or `info`. Worker information maps to `info` |
+| `message` | Description for the author |
+| `hint`, `snippet` | Suggested fix and source excerpt, each a string or null |
+
+Errors exit 2. Warnings alone exit 1 with `--deny-warnings`. Otherwise the
+command exits 0, including when only notices are present. Collection,
+selection and worker failures exit 2 with a diagnostic on stderr instead
+of a partial JSON report.
+
+After the last v1 book migrates, retire the Markdown KaTeX pass, Mermaid
+type check, inline SVG XML check and legacy Interactive View fence pass
+for text chapters. Retain standalone validators and house rules. Retire
+the v1 selector and gate baseline only once spoken sources and warning
+budgets have their replacement policy.
+
+- Verified-by: `test:src/check/body.rs::selection_does_not_consume_paths`
+- Verified-by: `test:src/check/body.rs::worker_reports_all_problems_and_catalog_suggestions`
+- Verified-by: `test:src/check/body.rs::selected_text_uses_edition_fallback_and_preserves_notices`
+- Verified-by: `test:src/check/body.rs::confirm_emphasis_against_published_text`
