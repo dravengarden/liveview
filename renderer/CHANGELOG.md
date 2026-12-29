@@ -2,6 +2,10 @@
 
 ## 0.1.0 (unreleased)
 
+- Preserve published Markdown heading fragments and leave full-width punctuation outside bare web links.
+- Contract 4 recognizes more inline formula endings. Only blocks with newly recognized formulas change canonical text and digest.
+- Center code captions and hide numbers on listings shorter than five lines unless marked or requested with `line-numbers`. Every line keeps its target.
+
 - Contract 3 replaces the prose fallback for code with exact body text and line targets. Other block ids are unchanged. Publish syntax colours with the registered languages and optionally enable copy with `enhance`.
 
 - Render prose to static HTML: headings, paragraphs, lists with tasks, quotes, rules, emphasis, links and inline code.

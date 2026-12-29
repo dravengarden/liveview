@@ -53,7 +53,7 @@ export function placeBlocks(blocks: readonly Block[], lang: string): Placement {
     if (block === undefined) throw new Error("every block has an id");
     records.push({ id: block, ...record });
     const heading = "kind" in node && node.kind === "heading" ? node : null;
-    const anchor = heading && anchorOf(record.text);
+    const anchor = heading && anchorOf(heading.anchorText ?? record.text);
     if (heading && anchor !== null && topLevel.has(heading)) {
       outline.push({ depth: heading.depth, text: record.text, anchor, block });
     }

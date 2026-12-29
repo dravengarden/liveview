@@ -30,6 +30,8 @@ To learn what a document needs, render it without `files` and read `resources`. 
 
 Fences and indented blocks keep their text. For a title and marked lines, write the opening fence followed by `ts title="Fold paper" {1,3-5}`. Numbers start at one and count blank lines. The caption, line numbers and controls are outside the code text. A shell or console listing can hold a curl command with a single-quoted JSON object or array after `-d`, `--data`, `--data-raw`, `--data-binary` or `--json`. The body gets JSON colours in place.
 
+The theme shows numbers for five lines or more, for a listing with marked lines, or when the fence asks for them with `ts line-numbers`. The `line:n` targets are always present. A host can show numbers on all listings with `.doc [data-number] { display: inline-block; }` or hide them all with `.doc [data-number] { display: none; }`.
+
 `render` and `renderTree` take an optional `languages` array. It replaces the [defaults](src/languages/defaults.ts). Import `languages` and the `CodeLanguage` type from `liveview-renderer/languages` to extend them. Each entry supplies a name, aliases, display label, licence and a lazy TextMate grammar with the same name. Include notices for the grammar and its dependencies in `THIRD-PARTY-NOTICES`. An unknown name stays on plain code and gets one information report per occurrence. An unnamed block stays plain silently.
 
 Publish with Shiki's JavaScript engine. Each worker compiles an immutable language entry once, on first use, including simultaneous requests. Each has an isolated grammar registry so another page cannot add injections. Each block starts with fresh lexer state. Lines of 4,096 UTF-16 units or more stay plain to bound grammar work. Pages without registered code never load Shiki.
@@ -51,9 +53,15 @@ CommonMark, with GitHub's tables, strikethrough, task items and bare addresses, 
 - A line break in the source disappears between two Chinese or Japanese characters, also across emphasis. Elsewhere it is a space.
 - Straight quotes become curly outside code and addresses. Dashes stay as typed.
 - A link goes to `http`, `https`, `mailto`, `tel` or a relative address. Any other loses its address and is an error.
-
+- A bare web address stops at `（）。，；：！？、「」『』【】《》`. Use an explicit Markdown link or angle brackets when the punctuation is part of the address.
 - An image comes from a relative address. One that stands alone in its paragraph is a block, and its `alt` is the text.
 - Front matter is `---` on the first line, keys, and `---` again. It is taken off and returned as text: the renderer needs none of it, and which keys exist is for the host to decide. A document that starts with a rule keeps it.
+
+### Heading fragments
+
+The `id` on a Markdown heading keeps the published Comrak fragment. Read its text before collapsing spaces, including inline code, TeX, link text and image alt text. Skip HTML tags, including unknown tags. A line break counts as a space unless it joins two CJK characters. Lowercase the text, keep Unicode letters, marks, numbers, connector punctuation and hyphens, and turn each ASCII space into one hyphen. Other characters, including the ideographic space U+3000, drop out. For example, `# F  $x$` gives `f--x` and `# Cell<T>` gives `cell`.
+
+Skip empty fragments. For a duplicate, append the first free suffix from `-1`, `-2` and so on in document order. These fragments are independent of narration ids.
 
 ### Formulas
 
@@ -97,6 +105,7 @@ Each has a `level`, a stable `code`, a `message`, `line` and `column` from 1, an
 - A table is one block: a tab between cells, a line break between rows. An image or drawing is a block if it has words. Its element, `tag`, may be inside the element with `data-block`.
 - Canonical text is what the page shows, with every run of spaces collapsed. A forced line break counts as a space.
 - In contract 2 each inline formula occupies one U+FFFC. Its entry in `formulas` has the UTF-16 offset `at` in the final text and the original `tex` without delimiters. A display block has kind `math`, tag `div` and the TeX itself as text, trimmed at both ends.
+- Contract 4 recognizes additional formula endings, including a final operator, comma, period, question mark, degree sign, combining mark or a number followed by 万 or 亿. Blocks containing newly recognized formulas get the U+FFFC text, TeX entries and corresponding ids. Heading fragments and code numbering are outside the digest.
 - Contract 3 gives code kind `code`, tag `pre`, and the Markdown body with LF line endings, without fence delimiters or the newline separating the closing fence. Spaces, tabs and blank lines count. As elsewhere, an empty body has no record. A line has target `line:3`, and a range such as `line:3-5` includes both ends. Like table cells these are implicit, absent from `targets`. Language, title and marks are outside the digest.
 - The id is the digest of kind, text and inline formulas, then `.2`, `.3` for repeated content. Moving a block keeps its id.
 - In the page, `data-block`, `data-kind` and `data-line` are on the element. Text inside a nested `data-block`, such as a list in a list item, belongs to that block alone.
@@ -128,6 +137,8 @@ These attributes are a public contract, like the block ids. Everything else is p
 | `data-sourcepos` | Every top-level block | Its first line, as `12:1-12:1` |
 | `data-formula` | `span` or `code` | A formula or its fallback. Use the block record for its text instead of reading two copies from the visual and MathML trees |
 | `data-code` | `figure` | The author’s language name, or empty |
+| `data-unnumbered` | `figure` | A short listing whose numbers the theme hides |
+| `data-number` | `span` | One-based line number displayed by the theme |
 | `data-target`, `data-marked` | `span` | Line key, with the second attribute on marked lines |
 | `data-token` | `span` | Code colour role in the theme |
 | `data-chrome` | Caption, copy button and number | Ignore for narration and copying |
@@ -145,8 +156,8 @@ Speed is part of the contract. `just renderer-check` fails when one of these doe
 | Time for ordinary documents, as a multiple of a [reference loop](test/bench.ts) over 10,000 characters | English 1.3, Chinese 1.9, mixed 1.5 | 0.47, 0.89, 0.75 |
 | Time for four times the length, for ordinary documents and about 40 hostile ones. In step it is 4, with the square of the length 16 | 8 | 1 to 7.1 |
 | `base.css` after gzip | 700 bytes | 652 |
-| `theme.css` after gzip | 3,000 bytes | 2,722 |
-| The package's own code, minified, after gzip | 18,000 bytes | 17,202 |
+| `theme.css` after gzip | 3,000 bytes | 2,735 |
+| The package's own code, minified, after gzip | 18,000 bytes | 17,665 |
 | Language registry with grammars, minified and gzipped | 170,000 bytes | 159,807 |
 | Reader script, minified and gzipped | 1,000 bytes | 609 |
 

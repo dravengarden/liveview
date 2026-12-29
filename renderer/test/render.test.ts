@@ -115,3 +115,31 @@ test("an empty document is an empty page", async () => {
     { html: "", title: null, outline: [], resources: [], frontMatter: null, problems: [] },
   ]);
 });
+
+test("heading fragments keep published spelling separately from narration", async () => {
+  const source = [
+    "# F $x$", "# F $y$", "# F $x$", "# Map　Go", "# Group  A", "# Cell<T>",
+    "## *See* [both](./two) `a_b` ![Map](map.svg)", "# Cell&lt;T&gt;", "# Cell",
+    "来\n**看**\n---",
+  ].join("\n\n");
+  const page = await render(source, { lang: "en" });
+  assert.deepEqual(page.outline.map(h => h.anchor), [
+    "f-x", "f-y", "f-x-1", "mapgo", "group--a", "cell", "see-both-a_b-map", "cellt", "cell-1", "来看",
+  ]);
+  assert.deepEqual(page.outline.slice(0, 6).map(h => h.text), [
+    "F \uFFFC", "F \uFFFC", "F \uFFFC", "Map Go", "Group A", "Cell<T>",
+  ]);
+  for (const { anchor } of page.outline) assert.ok(page.html.includes(`id="${anchor}"`));
+});
+
+test("full-width punctuation bounds bare addresses without changing explicit destinations", async () => {
+  const link = '<a href="http://www.example.org">www.example.org</a>';
+  for (const end of "）。，；：！？、」』】》") {
+    assert.equal(await html(`（www.example.org${end}再看`), `<p>（${link}${end}再看</p>`);
+  }
+  assert.equal(await html("www.example.org，www.example.org。"), `<p>${link}，${link}。</p>`);
+  assert.equal(await html("见（https://example.org/a）、再读（www.example.org）"),
+    `<p>见（<a href="https://example.org/a">https://example.org/a</a>）、再读（${link}）</p>`);
+  assert.equal(await html("[www.example.org。](p) <https://example.org/a。>"),
+    '<p><a href="p">www.example.org。</a> <a href="https://example.org/a%E3%80%82">https://example.org/a。</a></p>');
+});

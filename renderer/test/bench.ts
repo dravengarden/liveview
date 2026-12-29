@@ -103,6 +103,7 @@ export const HOSTILE: Readonly<Record<string, (size: number) => string>> = {
   "open display": (size) => "$$" + repeat("x\n")(size),
   "many displays": repeat("$$a+b$$\n\n" + "plain ".repeat(40) + "\n\n"),
   "bare addresses": repeat("www.a.b c@d.e https://f.g/h "),
+  "addresses beside punctuation": repeat("www.example.org，"),
   "open comments": repeat("a <!-- "),
   "comments in a block": repeat("<!--"),
   "open tags": repeat("<a "),

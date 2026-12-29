@@ -11,7 +11,7 @@ import { cjkFriendlyExtension } from "micromark-extension-cjk-friendly";
 import { gfmStrikethroughCjkFriendly } from "micromark-extension-cjk-friendly-gfm-strikethrough";
 import { gfmTable } from "micromark-extension-gfm-table";
 import { gfmTaskListItem } from "micromark-extension-gfm-task-list-item";
-import { addressSyntax, addressTree, linkAddresses } from "./bare-addresses.ts";
+import { addressSyntax, addressTree, linkAddresses, splitAddress } from "./bare-addresses.ts";
 import { formulaSyntax, formulaTree } from "./formula.ts";
 import { splitFrontMatter } from "./front-matter.domain.ts";
 import { limits } from "./limits.ts";
@@ -137,8 +137,11 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
         return [{ kind: node.type, children: inlines(node.children) }];
       case "delete":
         return [{ kind: "strike", children: inlines(node.children) }];
-      case "link":
-        return link(node, node);
+      case "link": {
+        const first = typed(node)[0];
+        const parts = first === "<" || first === "[" ? null : splitAddress(node);
+        return parts ? inlines(parts) : link(node, node);
+      }
       case "linkReference": {
         const definition = definitions.get(node.identifier);
         return definition ? link(node, definition) : [{ kind: "text", text: typed(node) }];
@@ -216,7 +219,7 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
       case "paragraph":
         return [paragraph(line, textOf(node))];
       case "heading":
-        return [{ kind: "heading", line, depth: node.depth, content: textOf(node) }];
+        return [{ kind: "heading", line, depth: node.depth, anchorText: headingText(node.children), content: textOf(node) }];
       case "blockquote":
         return [{ kind: "quote", line, blocks: blocks(node.children) }];
       case "list":
@@ -276,6 +279,30 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
   };
 
   return { blocks: blocks(tree.children), listings, equations, report, problems: all, resources: units.resources(), frontMatter };
+}
+
+/** Match the published heading fragments. Inline tags contribute no letters,
+ * even when the HTML reader shows an unknown tag literally. */
+function headingText(content: readonly PhrasingContent[]): string {
+  return content.map((node): string => {
+    if ("children" in node) return headingText(node.children);
+    switch (node.type) {
+      case "text":
+      case "formula":
+        return node.value;
+      case "inlineCode":
+        return "`" + node.value + "`";
+      case "break":
+        return " ";
+      case "image":
+      case "imageReference":
+        return "[" + (node.alt ?? "") + "]";
+      case "html":
+        return "<>";
+      case "footnoteReference":
+        return "";
+    }
+  }).join("");
 }
 
 const DEEPEST = 100;

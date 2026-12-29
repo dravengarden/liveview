@@ -68,6 +68,8 @@ export type Block =
   | { readonly kind: "paragraph"; readonly line: number; readonly content: readonly Inline[] }
   | {
     readonly kind: "heading";
+    /** Markdown heading text before whitespace and formulas are settled for narration. */
+    readonly anchorText?: string;
     readonly line: number;
     readonly depth: 1 | 2 | 3 | 4 | 5 | 6;
     readonly content: readonly Inline[];

@@ -300,6 +300,7 @@
 }
 
 :where(.doc [data-code]) figcaption {
+  margin: 0;
   display: flex;
   align-items: center;
   gap: 0.8em;
@@ -345,6 +346,10 @@
   text-align: right;
   color: var(--doc-code-comment);
   user-select: none;
+}
+
+:where(.doc [data-unnumbered]) span:where([data-number]) {
+  display: none;
 }
 
 :where(.doc [data-code] [data-number])::before {

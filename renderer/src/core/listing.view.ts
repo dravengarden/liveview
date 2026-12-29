@@ -27,7 +27,9 @@ export function listingView(
   const title = /(?:^|\s)title=(?:"([^"]*)"|'([^']*)'|(\S+))/.exec(block.meta);
   const caption = title?.[1] ?? title?.[2] ?? title?.[3] ?? "";
   const lines = block.text.split("\n");
-  const changes = marks(block.meta.replace(title?.[0] ?? "", ""), lines.length);
+  const meta = block.meta.replace(title?.[0] ?? "", "");
+  const changes = marks(meta, lines.length);
+  const unnumbered = lines.length < 5 && !changes.some(n => n > 0) && !/(?:^|\s)line-numbers(?:\s|$)/.test(meta);
   let active = 0;
   let offset = 0;
   const content: Child[] = [];
@@ -48,7 +50,7 @@ export function listingView(
     }, element("span", { "aria-hidden": "true", "data-chrome": "", "data-number": i + 1 }), tokens));
     offset += line.length + 1;
   }
-  return element("figure", { "data-code": block.language },
+  return element("figure", { "data-code": block.language, "data-unnumbered": unnumbered },
     element("figcaption", { "data-chrome": "" },
       element("span", {}, caption || label || labels.code),
       caption && label ? element("span", {}, label) : [],
