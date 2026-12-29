@@ -1,3 +1,4 @@
+import type { Json } from "../../contract/component.domain.ts";
 import type { Registration } from "../../catalog/definition.ts";
 import { field } from "../../catalog/definition.ts";
 import { object, oneOf, text } from "../../catalog/schema.ts";
@@ -7,13 +8,20 @@ import { view } from "./explore.view.ts";
 export default {
   layout(body, props) {
     const placement = props["controls"];
-    let split = placement === "start" ? 0 : body.length;
+    const dock = placement ? -1 : body.findLastIndex(child =>
+      child.kind === "component" && child.name === "chart" && !!field(child.props, "bound"));
+    const split = placement === "start" ? 0 : dock < 0 ? body.length : dock + 1;
+    const state = props["state"];
     const children = body.map((child, index) => {
       if (child.kind !== "component" || child.name !== "chart") return child;
-      if (!placement && field(child.props, "bound")) split = index + 1;
-      if (field(child.props, "title") !== props["title"]) return child;
       if (!child.props || typeof child.props !== "object") return child;
-      return { ...child, props: { ...child.props, sharedTitle: true } };
+      const sharedTitle = field(child.props, "title") === props["title"];
+      if (index === dock && state && typeof state === "object" && "controls" in state) {
+        props["docked"] = true;
+        // SAFETY: only the validated state fence supplies the control specs.
+        return { ...child, props: { ...child.props, sharedTitle, controls: state.controls as Json } };
+      }
+      return sharedTitle ? { ...child, props: { ...child.props, sharedTitle } } : child;
     });
     return { body: children.slice(0, split), tail: children.slice(split) };
   },

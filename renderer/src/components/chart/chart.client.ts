@@ -21,7 +21,8 @@ export function enhance(root: HTMLElement, page: ParentNode): () => void {
 }
 
 function follow(root: HTMLElement, config: Chart) {
-  const original = [...root.children].map(child => child.cloneNode(true));
+  // The enclosing scope owns the controls and restores them on disposal.
+  const original = [...root.children].map(child => child.hasAttribute("data-controls") ? child : child.cloneNode(true));
   const details = root.querySelector("details")!;
   const body = root.querySelector("tbody")!;
   const graph = root.querySelector<HTMLElement>("[data-plot]")!;

@@ -72,7 +72,9 @@ test("round ticks, optional names, author precision and control placement", asyn
   assert.match(html, /data-ticks=""[^]*?>-5<[^]*?>0<[^]*?>5<[^]*?>10</);
   assert.doesNotMatch(html, /<figcaption|>size</);
   assert.ok(html.indexOf("data-plot") < html.indexOf("data-controls"));
-  assert.ok(html.indexOf("data-controls") < html.indexOf("data-results"));
+  assert.ok(html.indexOf("data-controls") < html.indexOf("<summary"));
+  assert.ok(html.indexOf("<summary") < html.indexOf("data-results"));
+  assert.equal(html.match(/data-controls=/g)?.length, 1);
   const moved = await show(s.replace("explore Lengths", "explore Lengths {controls=end}"));
   assert.ok(moved.html.indexOf("data-controls") > moved.html.indexOf("data-results"));
 });
@@ -118,14 +120,19 @@ test("one frame updates the existing SVG and matches publishing, with host resto
       };
       set(0); paint();
       const checks = [find("dd").textContent === "Not available", find("[data-plot]").hidden];
+      const summary = find("summary");
+      checks.push(find("details").hidden, slider.compareDocumentPosition(summary) === Node.DOCUMENT_POSITION_FOLLOWING);
       set(4); set(3); paint();
       checks.push(frames.length === 0, path === find("[data-path]"), saved.scale === 3,
         find("[data-value]").textContent === "2", find("[aria-live]").textContent === "");
       for (const selector of ["svg", "tbody", "dl"]) {
         checks.push(find(selector).outerHTML === document.querySelector("aside " + selector).outerHTML);
       }
+      checks.push(!find("details").hidden);
+      root.dispatchEvent(new CustomEvent("place", {detail: {block: find("[data-chart]").dataset.block, target: "row:1"}}));
+      checks.push(find("details").open);
       dispatchEvent(new Event("beforeprint"));
-      checks.push(find("dd").textContent === "3.0");
+      checks.push(find("dd").textContent === "3.0", find("summary") === summary);
       dispatchEvent(new Event("afterprint"));
       checks.push(find("dd").textContent === "2.0");
       stop();
@@ -141,7 +148,7 @@ test("one frame updates the existing SVG and matches publishing, with host resto
     const { stdout } = await promisify(execFile)(chromium, [
       "--headless", "--no-sandbox", "--virtual-time-budget=5000", "--dump-dom", pathToFileURL(page).href,
     ]);
-    assert.equal(/<output>([^<]*)/.exec(stdout)?.[1], "1".repeat(16));
+    assert.equal(/<output>([^<]*)/.exec(stdout)?.[1], "1".repeat(21));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -1,13 +1,14 @@
 import type { ComponentDefinition } from "../../contract/component.domain.ts";
+import { controls, type Words } from "../../parts/controls.view.ts";
 import type { Chart, Plot } from "./chart.domain.ts";
 import { element } from "../../core/html.ts";
 import { disclosure } from "../../parts/units.ts";
 
 export const view: ComponentDefinition["view"] = ({ root, props, data, labels }) => {
   // SAFETY: these are this entry's checked props, prepared model and labels.
-  const { bound, table: _table, ...config } = props as unknown as Chart;
+  const { bound, table: _table, controls: fields, ...config } = props as unknown as Chart;
   const m = data as Plot;
-  const words = labels as { data: string; empty: string };
+  const words = labels as unknown as Words & { lang: "en" | "zh"; data: string; empty: string };
   const plot = element("svg", { width: "100%", height: m.height, "aria-hidden": "true", overflow: "visible" },
     config.markerLabel ? element("text", { "data-marker-label": "", x: Math.max(0, m.marker) + "%", y: -10,
       visibility: m.marker < 0 ? "hidden" : "visible", "text-anchor": m.marker < 33 ? "start" : m.marker > 67 ? "end" : "middle" }, config.markerLabel) : [],
@@ -34,11 +35,10 @@ export const view: ComponentDefinition["view"] = ({ root, props, data, labels })
   return element("figure", { ...root, "data-chart": config.type,
     ...(bound ? { "data-follows": "", "data-props": JSON.stringify(config) } : {}) },
     config.sharedTitle ? [] : element("figcaption", {}, config.title),
-    bound ? values : [],
     element("p", { "data-empty": "", hidden: !m.empty }, words.empty),
     element("div", { "data-plot": "", "data-chrome": "", role: "img", "aria-label": m.summary, hidden: m.empty },
       element("div", { "data-key": "" }, m.series.length === 1 ? (config.type === "bar" ? m.columns[0] : m.columns[1]) ?? "" : m.series.map(({ label, value }, i) => element("span", { "data-series": i },
         ["━", "┅", "···", "┅·"][i]!, " ", label || String(i + 1), " ", element("strong", {}, value)))),
       plot, element("div", { "data-axis": "" }, config.type === "bar" ? m.columns.slice(1).filter(Boolean).join(" · ") : m.columns[0] ?? "")),
-    bound ? [] : values);
+    controls(fields, words.lang, words), values);
 };

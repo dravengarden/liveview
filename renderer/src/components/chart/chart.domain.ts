@@ -1,3 +1,4 @@
+import type { StateSpec } from "../../catalog/contract.domain.ts";
 import type { Reading } from "../../catalog/scope.domain.ts";
 import type { Json } from "../../contract/component.domain.ts";
 
@@ -10,6 +11,7 @@ export interface Chart {
   readonly y?: readonly Axis[];
   readonly marker?: string;
   readonly markerLabel?: string;
+  readonly controls?: StateSpec["controls"];
   readonly sharedTitle?: boolean;
   readonly table?: readonly (readonly string[])[];
   readonly bound?: Readonly<Record<string, unknown>>;

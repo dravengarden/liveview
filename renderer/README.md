@@ -120,7 +120,7 @@ GitHub alerts become callouts. NOTE and TIP use note, IMPORTANT uses key, and WA
 
 ### Exploration and charts
 
-Put one `state` fence directly inside `:::explore Question`. Define named `controls` (slider, toggle or choice), `data` (rows, range or another dataset with optional filtering and calculated columns) and `values` (checked expressions). Inline `{{total | round(1)}}`, a `results` fence and a `chart` fence read the nearest scope. A standalone chart can take one Markdown table with a header, up to 500 rows and one to four series. Include units in the labels. A marker follows a numeric input or calculation along the horizontal axis. Use `markerLabel` for its caption. Omit axis labels to leave them unnamed. Results preserve the number unless you supply `digits`. Controls follow the last bound chart by default. Set `{controls=start}` or `{controls=end}` on the group to change that order. Bars run horizontally in series order. Lines have distinct dash patterns. A disclosure gives the exact values and opens on a `row:n` announcement.
+Put one `state` fence directly inside `:::explore Question`. Define named `controls` (slider, toggle or choice), `data` (rows, range or another dataset with optional filtering and calculated columns) and `values` (checked expressions). Inline `{{total | round(1)}}`, a `results` fence and a `chart` fence read the nearest scope. A standalone chart can take one Markdown table with a header, up to 500 rows and one to four series. Include units in the labels. A marker follows a numeric input or calculation along the horizontal axis. Use `markerLabel` for its caption. Omit axis labels to leave them unnamed. Results preserve the number unless you supply `digits`. By default the last bound chart shows its controls immediately below the plot, then a compact disclosure for the data table. Set `{controls=start}` or `{controls=end}` on the group to change that order. Bars run horizontally in series order. Lines have distinct dash patterns. A disclosure gives the exact values and opens on a `row:n` announcement.
 
 Contract 4 records the starting values. Publication, printing and the page without scripts all show that state. Undefined calculations and magnitudes above 10¹⁵ show an unavailable message. The reader coalesces changes into one animation frame, updates the SVG in place and waits 400 ms for results to settle before announcing them. While a scope has `data-changed`, lookup returns the whole block. Reset restores precise targets.
 
@@ -285,11 +285,11 @@ Speed is part of the contract. `just renderer-check` fails when one of these doe
 | Core `base.css` after gzip | 700 bytes | 652 |
 | Core `theme.css` after gzip | 3,000 bytes | 2,784 |
 | Diagram styles, font declaration and imports after gzip | 3,200 bytes | 2,785 |
-| Component styles after gzip | 2,700 bytes | 2,559 |
+| Component styles after gzip | 2,700 bytes | 2,551 |
 | Inter WOFF2 | 50,000 bytes | 48,256 |
-| The package's own code, minified, after gzip | 54,000 bytes | 52,473 |
+| The package's own code, minified, after gzip | 54,000 bytes | 52,640 |
 | Language registry with grammars, minified and gzipped | 170,000 bytes | 159,807 |
-| Reader script, minified and gzipped | 15,000 bytes | 14,197 |
+| Reader script, minified and gzipped | 15,000 bytes | 14,205 |
 | Contract with DOM lookup, minified and gzipped | 2,200 bytes | 1,229 |
 
 Responsive tick selection, reference labels and control placement add 2,000 bytes to the publishing budget, 1,000 to the reader and 200 to the component styles. The shared expression kernel, control bindings and live SVG updates add 9,300 bytes to the full reader limit. Publishing controls, readouts and chart geometry adds 4,000 bytes to the own-code limit and their styles add 500 bytes to the component limit.

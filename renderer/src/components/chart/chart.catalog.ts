@@ -1,12 +1,13 @@
 import type { Registration } from "../../catalog/definition.ts";
 import { list, object, oneOf, text } from "../../catalog/schema.ts";
 import { input, plot } from "./chart.domain.ts";
+import { words } from "../explore/explore.domain.ts";
 import { view } from "./chart.view.ts";
 
 const axis = object({ column: text("column name") }, { label: text("axis or series name with unit", 60) });
 const labels = {
-  en: { data: "Show the data", empty: "No data for these settings" },
-  zh: { data: "查看数据", empty: "当前设置下没有可用数据" },
+  en: { ...words.en, lang: "en", data: "Show the data", empty: "No data for these settings" },
+  zh: { ...words.zh, lang: "zh", data: "查看数据", empty: "当前设置下没有可用数据" },
 };
 
 export default {

@@ -171,8 +171,12 @@ export function createCatalog(syntax: Syntax, registrations: readonly Registrati
             }
             const slots: Record<string, readonly Block[]> = {};
             const first = content[0];
+            const enriched: Record<string, unknown> = { ...input, ...(child ? { position: ++position } : {}),
+              ...(states.has(raw) ? { state: states.get(raw) } : {}),
+              ...(table ? { table: [...table.head, ...table.rows].map(row => row.map(cell => canonicalText(cell.content))) } : {}),
+              ...(Object.keys(bound).length ? { bound } : {}) };
             const layout = registry.get(name)?.layout;
-            if (layout) Object.assign(slots, layout(content, input));
+            if (layout) Object.assign(slots, layout(content, enriched));
             else if (entry.content?.accepts === "media") {
               const diagram = first?.kind === "component" && registry.get(first.name)?.entry.sourceFence;
               if (first && first.kind !== "image" && !diagram) {
@@ -197,10 +201,6 @@ export function createCatalog(syntax: Syntax, registrations: readonly Registrati
               }
             } else if (!table && (content.length || (entry.content && entry.content.accepts !== "table") || child)) slots["body"] = content;
             if (entry.children) slots["items"] = items;
-            const enriched = { ...input, ...(child ? { position: ++position } : {}),
-              ...(states.has(raw) ? { state: states.get(raw) } : {}),
-              ...(table ? { table: [...table.head, ...table.rows].map(row => row.map(cell => canonicalText(cell.content))) } : {}),
-              ...(Object.keys(bound).length ? { bound } : {}) };
             // SAFETY: values originate in plain YAML, scalar attributes or the expression kernel.
             return { kind: "component", name: entry.name, version: entry.version, line, props: enriched as Json, slots,
               ...(entry.sourceFence ? { fallbackSource: String(body) } : {}) };

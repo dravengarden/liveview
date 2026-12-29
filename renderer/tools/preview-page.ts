@@ -61,6 +61,10 @@ export async function previewPage(
     css.push(await readFile(new URL("../components/tabs/base.css", styles), "utf8"));
     if (!baseOnly) css.push(await readFile(new URL("../components/tabs/theme.css", styles), "utf8"));
   }
+  if (!baseOnly && /data-(?:tone|disclosure|header)=/.test(html)) {
+    css.push(await readFile(new URL("../parts/theme.css", styles), "utf8"));
+    css.push(await readFile(new URL("../components/callout/theme.css", styles), "utf8"));
+  }
   if (html.includes('data-component="chart@1"')) {
     css.push(await readFile(new URL("../components/chart/base.css", styles), "utf8"));
   }
@@ -68,10 +72,6 @@ export async function previewPage(
     if (!baseOnly && html.includes('data-component="' + name + '@1"')) {
       css.push(await readFile(new URL("../components/" + name + "/theme.css", styles), "utf8"));
     }
-  }
-  if (!baseOnly && /data-(?:tone|disclosure|header)=/.test(html)) {
-    css.push(await readFile(new URL("../parts/theme.css", styles), "utf8"));
-    css.push(await readFile(new URL("../components/callout/theme.css", styles), "utf8"));
   }
   if (html.includes('data-component="diagram@1"')) {
     const diagram = new URL("../src/components/diagram/", import.meta.url);
