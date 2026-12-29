@@ -22,8 +22,13 @@ export function createReaderCatalog(progress: Pick<ReadingProgress, "loadRecent"
   const spines = memoryStore<Readonly<Record<string, TreeNode[]>>>({});
   const recent = memoryStore<readonly ProgressEntry[]>([]);
 
+  // An error can have a JSON body of its own, which is not the resource.
+  const json = async <T>(response: Response): Promise<T> => {
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return await response.json() as T;
+  };
   const fetchJson = async <T>(url: string, options?: { fresh: true }): Promise<T> =>
-    (await contentFetch(url, options)).json() as Promise<T>;
+    json<T>(await contentFetch(url, options));
 
   const putSpine: ReaderCatalog["putSpine"] = (slug, rendition, nodes) =>
     spines.set((prev) => {
@@ -63,7 +68,7 @@ export function createReaderCatalog(progress: Pick<ReadingProgress, "loadRecent"
     for (const [res, forest] of [[bareTree, textForest], [audioTree, audioForest]] as const) {
       if (!res) continue;
       try {
-        forest.set(keepIfSame((await res.json()) as TreeNode[]));
+        forest.set(keepIfSame(await json<TreeNode[]>(res)));
       } catch {
         /* malformed — keep the prior forest, next deploy retries */
       }

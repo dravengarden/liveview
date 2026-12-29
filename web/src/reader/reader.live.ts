@@ -26,14 +26,14 @@ import {
 } from "./reader.service.ts";
 import {
   excalidrawDrawing,
-  fileUrl,
   highlightCode,
   loadedTypesetter,
   loadTypesetter,
+  openFile,
 } from "./renderers.ts";
 
 const Renderers = Layer.succeed(DocumentRenderers, {
-  fileUrl,
+  openFile,
   // Already on the page: ready in the same render.
   typesetter: Effect.suspend(() => {
     const ready = loadedTypesetter();

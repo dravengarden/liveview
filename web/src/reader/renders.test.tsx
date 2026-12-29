@@ -9,6 +9,7 @@ import { Effect, Layer } from "effect";
 import type { ReactNode } from "react";
 import { memoryStore } from "@/_store/store.domain.ts";
 import type { AudioTime } from "@/audio/playback.domain.ts";
+import { SignInOff } from "@/account/account.fixtures.ts";
 import { Connected, NoReleaseChannel } from "@/app/connection.fixtures.ts";
 import { English } from "@/i18n/i18n.fixtures.ts";
 import { Shelved } from "@/library/library.fixtures.ts";
@@ -313,7 +314,7 @@ test("the root renders neither for the clock, nor for generation progress, nor f
       <Profiler id="app" onRender={() => void commits++}><App /></Profiler>,
       [
         Silent, Shelved, Normal, FixedPageStyle, Quiet, Downloading, Build, Undisturbed,
-        Connected, NoReleaseChannel, BookOpen, English, player.layer, narration, navigation,
+        Connected, SignInOff, NoReleaseChannel, BookOpen, English, player.layer, narration, navigation,
       ],
       async (host, act) => {
         const pick = (selector: string): HTMLElement => {

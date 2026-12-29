@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use tauri::http::header::{AUTHORIZATION, HeaderValue};
 use tauri::http::{Request, Response};
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -87,22 +88,43 @@ fn successful_response(
     })
 }
 
+/// Whether the page's session may take this route: encrypted, or inside this
+/// device. A session is lost to anyone on the way of plain HTTP.
+fn may_carry_session(origin: &str) -> bool {
+    let Ok(uri) = origin.parse::<tauri::http::Uri>() else {
+        return false;
+    };
+    match uri.scheme_str() {
+        Some("https") => true,
+        Some("http") => matches!(uri.host(), Some("127.0.0.1" | "localhost" | "[::1]")),
+        _ => false,
+    }
+}
+
+/// The page's `Authorization`, marked so that no log prints it.
+fn page_session(request: &Request<Vec<u8>>) -> Option<HeaderValue> {
+    let mut session = request.headers().get(AUTHORIZATION)?.clone();
+    session.set_sensitive(true);
+    Some(session)
+}
+
 /// Race every configured route and return the first successful HTTP response.
 /// Fast failures do not hide a slower healthy route.
-async fn send_remote<F>(
+async fn send_remote(
     client: &reqwest::Client,
     path: &str,
-    configure: F,
-) -> Result<reqwest::Response, FetchFailure>
-where
-    F: Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
-{
+    session: Option<&HeaderValue>,
+) -> Result<reqwest::Response, FetchFailure> {
     use futures_util::stream::{FuturesUnordered, StreamExt as _};
 
     let mut pending = FuturesUnordered::new();
     for origin in remote_origins() {
         let label = origin.to_string();
-        let request = configure(client.get(format!("{origin}{path}"))).send();
+        let mut request = client.get(format!("{origin}{path}"));
+        if let Some(session) = session.filter(|_| may_carry_session(origin)) {
+            request = request.header(AUTHORIZATION, session);
+        }
+        let request = request.send();
         pending.push(async move { (label, request.await) });
     }
     let mut errors = Vec::new();
@@ -391,8 +413,12 @@ fn http_client(connect_ms: u64, timeout_s: u64) -> reqwest::Client {
         .unwrap_or_default()
 }
 
-async fn dl(client: &reqwest::Client, path: &str) -> Result<Vec<u8>, String> {
-    let response = send_remote(client, &format!("/app-dist/{path}"), |request| request)
+async fn dl(
+    client: &reqwest::Client,
+    path: &str,
+    session: Option<&HeaderValue>,
+) -> Result<Vec<u8>, String> {
+    let response = send_remote(client, &format!("/app-dist/{path}"), session)
         .await
         .map_err(|e| format!("dl {path}: {e}"))?;
     let expected = response.content_length();
@@ -475,7 +501,12 @@ impl HostState {
             .is_file()
     }
 
-    async fn put_from_url(&self, p: &str, v: Option<&str>) -> Result<&'static str, String> {
+    async fn put_from_url(
+        &self,
+        p: &str,
+        v: Option<&str>,
+        session: Option<&HeaderValue>,
+    ) -> Result<&'static str, String> {
         let plan = overlay_put_plan(p, v).map_err(str::to_string)?;
         match plan {
             PutPlan::Hashed { rel } => {
@@ -483,7 +514,7 @@ impl HostState {
                 if dest.is_file() {
                     return Ok("skipped");
                 }
-                let bytes = dl(&self.client, &rel).await?;
+                let bytes = dl(&self.client, &rel, session).await?;
                 write_file(&dest, &bytes)?;
                 Ok("ok")
             }
@@ -493,7 +524,7 @@ impl HostState {
                     .join("roots")
                     .join(ver_dir(&ver))
                     .join("index.html");
-                let bytes = dl(&self.client, "index.html").await?;
+                let bytes = dl(&self.client, "index.html", session).await?;
                 check_index_version(&bytes, &ver)?;
                 write_file(&dest, &bytes)?;
                 Ok("ok")
@@ -665,6 +696,7 @@ async fn scheme_dispatch(
     path: &str,
     query: &str,
     body: &[u8],
+    session: Option<&HeaderValue>,
 ) -> (u16, Vec<u8>) {
     let post = method.eq_ignore_ascii_case("POST");
     match path {
@@ -690,7 +722,7 @@ async fn scheme_dispatch(
                 return (400, b"missing p".to_vec());
             };
             let v = query_get(query, "v");
-            match state.put_from_url(&p, v.as_deref()).await {
+            match state.put_from_url(&p, v.as_deref(), session).await {
                 Ok(msg) => (200, msg.as_bytes().to_vec()),
                 Err(e) => (400, e.into_bytes()),
             }
@@ -754,6 +786,7 @@ pub fn handle<R: Runtime>(
     let method = request.method().to_string();
     let path = request.uri().path().to_string();
     let query = request.uri().query().unwrap_or("").to_string();
+    let session = page_session(&request);
     let body = request.into_body();
     tauri::async_runtime::spawn(async move {
         if let Some(rel0) = app_rel(&path) {
@@ -779,7 +812,9 @@ pub fn handle<R: Runtime>(
             return;
         }
         let (status, body) = match app.try_state::<HostState>() {
-            Some(state) => scheme_dispatch(&state, &method, &path, &query, &body).await,
+            Some(state) => {
+                scheme_dispatch(&state, &method, &path, &query, &body, session.as_ref()).await
+            }
             None => (503, b"host not ready".to_vec()),
         };
         responder.respond(respond(status, content_type_for(&path, &body), None, body));
@@ -855,6 +890,38 @@ mod tests {
             PutPlan::Index { .. } => panic!("hashed path must not use roots/"),
         }
         assert!(query_get(query, "u").is_some(), "fixture still carries u=");
+    }
+
+    #[test]
+    fn a_session_takes_only_private_routes_and_is_never_printed() {
+        for origin in [
+            "https://reader.example",
+            "https://reader.example:8443",
+            "http://127.0.0.1:4160",
+            "http://localhost:4160",
+            "http://[::1]:4160",
+        ] {
+            assert!(may_carry_session(origin), "{origin}");
+        }
+        for origin in [
+            "http://reader.example",
+            "http://192.0.2.7:4160",
+            "http://127.0.0.1.evil.example",
+            "ftp://127.0.0.1",
+            "reader.example",
+            "",
+        ] {
+            assert!(!may_carry_session(origin), "{origin}");
+        }
+        let request = Request::builder()
+            .uri("lvsync://localhost/appshell/putFromUrl?p=a.js")
+            .header(AUTHORIZATION, "Bearer secret")
+            .body(Vec::new())
+            .unwrap();
+        let session = page_session(&request).unwrap();
+        assert_eq!(session, "Bearer secret");
+        assert!(!format!("{session:?}").contains("secret"));
+        assert!(page_session(&Request::new(Vec::new())).is_none());
     }
 
     #[test]
@@ -1020,30 +1087,37 @@ mod tests {
     #[tokio::test]
     async fn origins_and_host_info_reject_retired_legacy_routes() {
         let (root, state) = temp_state("routes");
-        let (status, body) = scheme_dispatch(&state, "GET", "/origins", "", b"").await;
+        let (status, body) = scheme_dispatch(&state, "GET", "/origins", "", b"", None).await;
         assert_eq!(status, 200);
         let origins: Vec<String> = serde_json::from_slice(&body).unwrap();
         assert_eq!(origins, remote_origins());
 
-        let (status, body) = scheme_dispatch(&state, "GET", "/host-info", "", b"").await;
+        let (status, body) = scheme_dispatch(&state, "GET", "/host-info", "", b"", None).await;
         assert_eq!(status, 200);
         let info: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(info["protocol"], HOST_PROTOCOL);
         assert_eq!(info["nativeVersion"], "0.1.0-test");
         assert_eq!(info["debugEmbedded"], cfg!(debug_assertions));
 
-        let (status, _) = scheme_dispatch(&state, "GET", "/legacy-index", "", b"").await;
+        let (status, _) = scheme_dispatch(&state, "GET", "/legacy-index", "", b"", None).await;
         assert_eq!(status, 404);
-        let (status, _) = scheme_dispatch(&state, "POST", "/legacy-wipe", "", b"").await;
-        assert_eq!(status, 404);
-
-        let (status, _) = scheme_dispatch(&state, "GET", "/resolve", "u=/api/x", b"").await;
-        assert_eq!(status, 404);
-        let (status, _) = scheme_dispatch(&state, "GET", "/ota-check", "", b"").await;
+        let (status, _) = scheme_dispatch(&state, "POST", "/legacy-wipe", "", b"", None).await;
         assert_eq!(status, 404);
 
-        let (status, body) =
-            scheme_dispatch(&state, "POST", "/appshell/putFromUrl", "p=../x.js", b"").await;
+        let (status, _) = scheme_dispatch(&state, "GET", "/resolve", "u=/api/x", b"", None).await;
+        assert_eq!(status, 404);
+        let (status, _) = scheme_dispatch(&state, "GET", "/ota-check", "", b"", None).await;
+        assert_eq!(status, 404);
+
+        let (status, body) = scheme_dispatch(
+            &state,
+            "POST",
+            "/appshell/putFromUrl",
+            "p=../x.js",
+            b"",
+            None,
+        )
+        .await;
         assert_eq!(status, 400);
         assert!(String::from_utf8_lossy(&body).contains(".."));
 

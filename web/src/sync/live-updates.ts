@@ -7,12 +7,18 @@ import { dispatchLibraryUpdate, setLiveSocketConnected } from "@/liveSocket.ts";
 import { runOtaCheck } from "@/otaUpdater.ts";
 import { setPwaBackendConnected } from "@/pwa.ts";
 import { noteServerReachable } from "@/serverReachability.ts";
+import { needsSignIn } from "@/session.domain.ts";
+import { sessionSocketProtocols } from "@/session-token.ts";
+import { checkSession, noteSessionRequired, sessionState } from "@/session.ts";
 import { emitServerSettingPush } from "@/syncBackends.ts";
 import { flushSyncQueue } from "@/syncQueue.ts";
 import { dispatchChapterReady } from "@/syncStore.ts";
 import type { WsMessage } from "@/types/protocol.domain";
 import { webSocketUrl } from "@/webSocketUrl.ts";
 import type { LiveUpdateHandlers } from "./sync.service.ts";
+
+/** The server ended the socket because its session ended. */
+const SESSION_ENDED = 4401;
 
 /** Open the page's one socket and keep it open, reconnecting with backoff,
  *  until the returned function is called. */
@@ -24,12 +30,14 @@ export function openLiveUpdates(
   let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
 
   const connect = (): void => {
-    if (stopped) return;
+    // Signed out: the server would refuse the socket. Signing in connects again.
+    if (stopped || needsSignIn(sessionState.get())) return;
 
     // The native shell runs from lvsync://localhost, so its WebSocket must use
     // the backend selected by selectRemote(). Browser/PWA stays same-origin.
     const url = webSocketUrl(BUNDLED, REMOTE, window.location);
-    const ws = new WebSocket(url);
+    const protocols = sessionSocketProtocols(url);
+    const ws = protocols.length > 0 ? new WebSocket(url, protocols) : new WebSocket(url);
     activeSocket = ws;
 
     ws.onopen = () => {
@@ -96,12 +104,20 @@ export function openLiveUpdates(
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       // Cleanup closes the socket too. Do not turn that intentional close into
       // a new reconnect loop, and ignore events from a superseded socket.
       if (stopped || activeSocket !== ws) return;
       activeSocket = null;
       setLiveSocketConnected(false);
+      if (event.code === SESSION_ENDED) noteSessionRequired();
+      if (needsSignIn(sessionState.get())) {
+        // Not an outage: nothing to retry or to warn about.
+        setPwaBackendConnected(false);
+        return;
+      }
+      // A refused handshake looks like any other failure from here.
+      if (sessionState.get().status === "signed-in") void checkSession();
       // Raises the warning past the failure threshold and hands back the
       // exponential-backoff delay to wait before retrying.
       reconnectTimeout = setTimeout(() => {
@@ -124,10 +140,15 @@ export function openLiveUpdates(
     setLiveSocketConnected(false);
   };
   window.addEventListener("offline", onOffline);
+  const stopFollowingSession = sessionState.subscribe(() => {
+    if (needsSignIn(sessionState.get())) activeSocket?.close();
+    else if (activeSocket === null && reconnectTimeout === null) connect();
+  });
   connect();
 
   return () => {
     stopped = true;
+    stopFollowingSession();
     window.removeEventListener("offline", onOffline);
     setPwaBackendConnected(false);
     setLiveSocketConnected(false);

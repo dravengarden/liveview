@@ -13,6 +13,7 @@ export default defineSpecConfig({
       ],
       specs: [
         "specs/architecture/server-storage.md",
+        "specs/architecture/sign-in.md",
         "specs/domains/publication.md",
         "specs/domains/content-checking.md",
         "specs/domains/library-organization.md",
@@ -29,6 +30,7 @@ export default defineSpecConfig({
         "specs/architecture/content-replica.md",
         "specs/architecture/app-updates.md",
         "specs/architecture/web-modules.md",
+        "specs/architecture/sign-in.md",
         "specs/domains/cache-retention.md",
         "specs/domains/playback.md",
         "specs/domains/connectivity.md",
@@ -48,6 +50,7 @@ export default defineSpecConfig({
       specs: [
         "specs/architecture/native-host.md",
         "specs/architecture/app-updates.md",
+        "specs/architecture/sign-in.md",
         "specs/domains/playback.md",
       ],
       requireSpec: true,

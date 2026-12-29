@@ -1,0 +1,139 @@
+---
+type: living_spec
+status: current
+description: Optional sign-in with a Cardea v4 issuer, sessions, route access, and the credentials of each client.
+---
+
+# Sign-in
+
+Sign-in is optional and off by default. It protects one owner's library on a public address; it is not multi-user authorization. The issuer is a [Cardea](../decisions/adr-0012-optional-cardea-sign-in.md) v4 (enhanced) issuer. The [operator guide](../../docs/sign-in.md) covers registration, activation and rollback.
+
+## Server
+
+### req-sg0001: Off means unchanged, half on means stopped
+
+Without `LIVEVIEW_AUTH_CONFIG_FILE` there MUST be no sign-in route, header, cookie, storage or outgoing request, and every route behaves as before. With it, any missing, malformed, unknown or insufficiently private setting MUST stop the server at startup. So does another variable that starts with `LIVEVIEW_AUTH`, and `LIVEVIEW_ACCESS_TOKEN` without `accept_access_token`: a proxy that adds that token to every request would let everyone in.
+
+- Verified-by: `test:src/http/access_tests.rs::without_sign_in_there_are_no_auth_routes_or_headers`
+- Verified-by: `test:src/auth/config.rs::sign_in_is_off_without_the_variable_and_never_by_mistake`
+- Verified-by: `test:src/auth/config.rs::every_missing_or_malformed_setting_is_an_error`
+- Verified-by: `test:src/auth/config.rs::a_key_file_error_never_shows_the_key`
+
+### req-sg0002: Every route names its access
+
+Every route MUST be declared through the table in `src/http/access.rs` with an access class, so that a new route cannot be public by omission. With sign-in on, only these are public:
+
+| Public | Why |
+|---|---|
+| `/auth/session`, `/auth/start`, `/auth/callback`, `/auth/app/session` | Sign-in itself; they reveal whether the caller is signed in and nothing about the library |
+| `/api/version` | Health and the build id, which the public page contains anyway |
+| `/`, `/assets/*` and other files of the page | The minimal shell: code without content. An installed reader must start offline and offer to sign in |
+
+Content, state, audio, speech, `/ws`, `/api/ingest` and the app's update bundle (`/app-dist/*`, also when reached as a file of the page) need a session or an accepted machine credential. Responses to them MUST NOT be stored by a shared cache.
+
+- Verified-by: `test:src/http/access_tests.rs::every_route_needs_a_session_unless_it_is_listed_here`
+- Verified-by: `test:src/http/access_tests.rs::routes_are_only_declared_through_the_table`
+- Verified-by: `test:src/http/access_tests.rs::the_page_is_public_but_the_update_bundle_inside_it_is_not`
+
+### req-sg0003: The profile
+
+The server MUST use pushed authorization requests, S256 PKCE, `private_key_jwt` with the composite ML-DSA-65 and Ed25519 signature, and an id token checked for issuer, audience, nonce, time, type, pinned key id, both signatures and an allowed subject. Nothing falls back to a weaker method. The issuer is reached over HTTPS without redirects.
+
+- Verified-by: `test:src/auth/hybrid.rs::keys_and_signatures_match_the_golden_vectors`
+- Verified-by: `test:src/auth/hybrid.rs::every_negative_golden_vector_is_refused`
+- Verified-by: `test:src/auth/hybrid.rs::a_key_set_with_an_unpinned_or_repeated_key_is_refused`
+- Verified-by: `test:src/auth/cardea.rs::requests_are_sorted_escaped_and_signed_over_their_exact_bytes`
+- Verified-by: `test:src/auth/cardea.rs::an_id_token_must_answer_this_request_now`
+
+### req-sg0004: Browser sessions
+
+A browser session MUST live in a `__Host-` cookie with `Secure`, `HttpOnly` and `SameSite=Strict`. A write or WebSocket with that cookie needs the public origin as its `Origin`. A sign-in is bound to the browser that started it, works once, and cannot be started or redirected by another site. Starts are limited, because each uses up the issuer's patience with this server.
+
+- Verified-by: `test:src/http/access_tests.rs::a_browser_signs_in_uses_the_library_and_signs_out`
+- Verified-by: `test:src/http/access_tests.rs::a_sign_in_cannot_be_started_or_steered_by_another_site`
+
+### req-sg0005: App sessions
+
+The app MUST sign in through the system's browser session. It sends an S256 challenge and a state, and gets back a one-time code that lasts 60 seconds and is worth nothing without the verifier. Code and verifier are exchanged in a request body. A session token MUST NOT appear in a URL.
+
+- Verified-by: `test:src/http/access_tests.rs::an_app_signs_in_with_a_verifier_only_it_knows`
+- Verified-by: `test:web/src/session.test.ts::the app redeems its one-time code with the verifier of its own challenge`
+
+### req-sg0006: Sessions end
+
+A session ends after its idle time, after its maximum time, on sign-out, or when revoked for one device or for all (`/auth/logout`, `liveview sessions revoke`). An open WebSocket MUST close with 4401 within a minute of that. Only hashes of tokens are stored.
+
+- Verified-by: `test:src/auth/sqlite.rs::sessions_end_by_idleness_age_and_revocation`
+- Verified-by: `test:src/http/access_tests.rs::a_socket_needs_a_session_and_closes_when_it_is_revoked`
+
+### req-sg0007: Storage that D1 can run
+
+Sign-ins, handoffs and sessions MUST stay behind the `AuthStore` trait in `src/auth/store.rs`, apart from the content store. The SQLite implementation uses one file named by the configuration. Its statements are SQLite dialect, and each one-time use or revocation is one conditional statement, never a transaction around application code. Token verification and session rules do not depend on the host.
+
+- Verified-by: `test:src/auth/sqlite.rs::a_sign_in_is_taken_once_by_its_own_state_and_in_time`
+- Verified-by: `test:src/auth/sqlite.rs::concurrent_use_of_one_handoff_gives_one_session`
+- Verified-by: `test:src/auth/sqlite.rs::revoking_everything_also_ends_what_is_under_way`
+- Verified-by: `test:src/auth/sqlite.rs::the_file_is_private_and_keeps_revocations_across_a_restart`
+
+### req-sg0008: Refusals are recognizable
+
+A refusal for want of a session MUST carry `x-liveview-auth: required` and no body. A store failure carries `unavailable` and 503, so an outage is never shown as being signed out. A refused `PUT` to `/api/progress` or `/api/settings` answers 503, because readers built before sign-in drop a queued write on any 4xx.
+
+- Verified-by: `test:src/http/access_tests.rs::a_broken_store_is_not_a_signed_out_reader`
+- Verified-by: `test:src/http/access_tests.rs::every_route_needs_a_session_unless_it_is_listed_here`
+- Verified-by: `test:src/http/access_tests.rs::each_way_to_fail_has_its_own_outcome_and_no_session`
+
+## Reader
+
+### req-sg0009: The library outlives the session
+
+An expired session, a refusal, an unreachable server and signing out MUST NOT remove or hide downloaded books, reading progress or queued writes. Queued writes are delivered with the next session. Signing out ends the session on the server first, and says so when the server cannot be told. Someone who gives a device away removes its data by removing the app or the site's data.
+
+- Verified-by: `test:web/src/session.test.ts::signing out touches nothing that is stored for reading`
+- Verified-by: `test:web/src/session.test.ts::an unreachable server does not end a session`
+- Verified-by: `test:web/src/session-clients.test.ts::a queued write outlives the session and is delivered with the next`
+- Verified-by: `test:web/src/session-clients.test.ts::a refusal is never taken for the library`
+
+### req-sg0010: Nobody is asked without need
+
+The reader MUST learn about sign-in only from a server that refuses it. It then offers to sign in on the shelf, in place of a chapter that did not open, and in the settings, never over a chapter that did. Signed in, signing in, ended, unfinished, denied, expired, refused, too many attempts, service unavailable and no connection each have their own text. While signed out the live socket rests, and nothing is reported as an outage.
+
+- Verified-by: `test:web/src/session.test.ts::a server without sign-in is never asked about one`
+- Verified-by: `test:web/src/session.test.ts::every way out of the app's sign-in has its own outcome`
+- Verified-by: `test:web/src/session.test.ts::a sign-in that comes back without a session was denied, cancelled or too late`
+- Verified-by: `test:web/src/account/account.test.tsx::each outcome of a sign-in has words of its own in both languages`
+- Verified-by: `test:web/src/session-clients.test.ts::the socket rests while signed out and connects again after signing in`
+
+### req-sg0011: Sign-in is not app content
+
+The service worker MUST leave `/auth/` to the browser and MUST NOT store a redirected answer.
+
+- Verified-by: `test:web/src/pwa.test.ts::sign-in is never answered from, or kept in, a cache`
+- Verified-by: `test:web/src/pwa.test.ts::a redirected answer is shown but not kept as app content`
+
+### req-sg0012: How each client authenticates
+
+A browser sends its cookie with everything. The app's page and server have different origins, so there each caller carries the token from the Keychain. The token goes only to the selected server, and only over HTTPS or loopback.
+
+| Caller in the app | Credential |
+|---|---|
+| Every `fetch` of the page: content, progress, settings, speech, APM, update manifest | `Authorization`, added by the innermost `fetch` layer (`web/src/session.ts`) |
+| Replica worker | Its own copy of the token, `Authorization` |
+| WebSocket | A `lv-session.` subprotocol; the server selects `liveview.v1` and never echoes the token |
+| `<img>` and embedded files | Fetched with the token and shown as a blob; an HTML file then has an origin of its own |
+| Update files (`/appshell/putFromUrl`) | The page's `Authorization`, forwarded by the Rust host |
+| `AVPlayer` | The session cookie, for that request only |
+| Audio downloads, lock-screen artwork, widget snapshot | `Authorization` (`NativeSession`) |
+| Widget process | `Authorization` from the shared Keychain group; without that entitlement, the snapshot it has |
+
+- Verified-by: `test:web/src/session.test.ts::only the chosen server, over a private route, sees the app's token`
+- Verified-by: `test:web/src/session.test.ts::requests carry the token beside their own headers`
+- Verified-by: `test:web/src/session-clients.test.ts::the app's images and files arrive with its session`
+- Verified-by: `test:web/src/native-host.test.ts::the overlay download carries the session in a header, never in the URL`
+- Verified-by: `test:app/src-tauri/src/host.rs::a_session_takes_only_private_routes_and_is_never_printed`
+
+### req-sg0013: Older apps
+
+Sign-in in the app needs the additive `lvNativeSession` handler. An app without it MUST keep its downloaded library and say that it needs an update. The handler answers only the main frame.
+
+- Verified-by: `test:web/src/session.test.ts::an app without the handler, or without HTTPS, does not start a sign-in`

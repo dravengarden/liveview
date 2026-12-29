@@ -11,6 +11,7 @@
 
 import { setAllowsCellular } from "./native-host.ts";
 import { remoteUrl } from "./apiBase.ts";
+import { elementsLackSession, sessionBlobUrl } from "./session-media.ts";
 import { pwaDownloadsEnabled, pwaOfflineAvailable } from "./pwa.ts";
 import { nativeReportsOffline } from "./connectivity.ts";
 import { nativeSyncAvailable } from "./platform/shell.ts";
@@ -76,6 +77,24 @@ export function cardBackdropSrc(slug: string): string {
   return artworkBlobSrc("card-backdrop", slug) ?? remoteUrl(u);
 }
 
+/** The stored artwork or, in an app that signs in, the server's: the element's
+ *  own request for it was refused. */
+async function recoveredArtworkSrc(
+  kind: "cover" | "backdrop" | "card-backdrop",
+  slug: string,
+  image: HTMLImageElement,
+): Promise<string | null> {
+  const stored = await materializeArtworkSrc(kind, slug);
+  if (stored || !elementsLackSession()) return stored ?? null;
+  try {
+    const url = await sessionBlobUrl(remoteUrl(`/api/${kind}?book=${encodeURIComponent(slug)}`));
+    image.addEventListener("load", () => URL.revokeObjectURL(url), { once: true });
+    return url;
+  } catch {
+    return null;
+  }
+}
+
 /** Offline fallback for a failed native cover request. Returns `true` only when
  *  it changed the image source, so callers can stop retrying after both routes
  *  fail and reveal their gradient placeholder. */
@@ -85,7 +104,7 @@ export function recoverCoverImage(
 ): boolean {
   if (image.dataset["lvCover"] === slug) return false;
   image.dataset["lvCover"] = slug;
-  void materializeArtworkSrc("cover", slug).then((url) => {
+  void recoveredArtworkSrc("cover", slug, image).then((url) => {
     if (url) image.src = url;
     else image.style.display = "none";
   });
@@ -100,7 +119,7 @@ export function recoverBackdropImage(
 ): boolean {
   if (image.dataset["lvBackdrop"] === slug) return false;
   image.dataset["lvBackdrop"] = slug;
-  void materializeArtworkSrc("backdrop", slug).then((url) => {
+  void recoveredArtworkSrc("backdrop", slug, image).then((url) => {
     if (url) image.src = url;
     else image.style.display = "none";
   });
@@ -122,7 +141,7 @@ export function recoverCardBackdropImage(
   const stage = image.dataset["lvCardBackdrop"];
   if (stage === "idb") return false;
   image.dataset["lvCardBackdrop"] = "idb";
-  void materializeArtworkSrc("card-backdrop", slug).then((url) => {
+  void recoveredArtworkSrc("card-backdrop", slug, image).then((url) => {
     if (url) image.src = url;
     else image.style.display = "none";
   });

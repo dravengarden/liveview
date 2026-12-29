@@ -14,7 +14,7 @@
 
 import { ORIGINS_LIMIT_MS, withLimit } from "./boot.ts";
 import { HOST_ORIGIN } from "./native-host.ts";
-import { noteServerStatus, noteServerUnreachable } from "./serverReachability.ts";
+import { noteServerResponse, noteServerUnreachable } from "./serverReachability.ts";
 
 const CONFIGURED_REMOTES = (
   (import.meta as { env?: { VITE_LIVEVIEW_ORIGINS?: string } }).env
@@ -205,7 +205,7 @@ export function installApiShim(): void {
           : null);
       return orig(url, { ...init, signal }).then(
         (response) => {
-          noteServerStatus(response.status);
+          noteServerResponse(response);
           return response;
         },
         (error: unknown) => {

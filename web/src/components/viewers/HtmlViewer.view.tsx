@@ -1,7 +1,12 @@
 import type { ReactNode } from "react";
 import { Box } from "@mui/material";
 
-export function HtmlView({ url, path }: { readonly url: string; readonly path: string }): ReactNode {
+export function HtmlView({ url, path, isolated = false }: {
+  readonly url: string;
+  readonly path: string;
+  /** Give the document an origin of its own, away from the reader's data. */
+  readonly isolated?: boolean;
+}): ReactNode {
   return (
     <Box
       sx={{
@@ -13,6 +18,7 @@ export function HtmlView({ url, path }: { readonly url: string; readonly path: s
       <iframe
         src={url}
         title={path}
+        {...(isolated ? { sandbox: "allow-scripts allow-popups allow-forms" } : {})}
         style={{
           width: "100%",
           height: "100%",

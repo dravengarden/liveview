@@ -26,9 +26,10 @@
 // the client never has to compare values, only deliver its final state with a
 // timestamp. Delivery, not acceptance, is the queue's success condition: any HTTP
 // response (even a rejected-as-stale 204) means the server has made its call, so
-// the entry is dropped; only a network failure keeps it for retry.
+// the entry is dropped; only a network failure or a missing session keeps it for
+// retry.
 
-import { onServerReachability } from "./serverReachability.ts";
+import { onServerReachability, SIGN_IN_HEADER } from "./serverReachability.ts";
 
 interface Entry {
   value: string;
@@ -122,6 +123,9 @@ export async function flushSyncQueue(): Promise<void> {
           // 4xx for a value the server won't take) means "delivered, server decided"
           // → retire, but only if the slot hasn't been superseded by a newer edit.
           if (res.status >= 500) continue;
+          // Signed out: the server has not looked at the value. Keep it for the
+          // next session, whenever that is.
+          if (res.headers.has(SIGN_IN_HEADER)) continue;
           const cur = pending.get(key);
           if (cur && cur.ts === e.ts && cur.value === e.value) {
             pending.delete(key);

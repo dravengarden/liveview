@@ -1,4 +1,4 @@
-import { Context, Data, type Effect } from "effect";
+import { Context, Data, type Effect, type Scope } from "effect";
 import type { ReadableStore, Store } from "@/_store/store.domain.ts";
 import type { ExcalidrawData } from "@/components/viewers/excalidraw.domain.ts";
 import type { Typeset } from "@/components/viewers/latex.domain.ts";
@@ -24,6 +24,18 @@ import type { KeyPress } from "./shortcuts.domain.ts";
 export class RendererUnavailable extends Data.TaggedError("RendererUnavailable")<{
   readonly cause: unknown;
 }> {}
+
+/** The file of an open chapter could not be fetched. */
+export class FileUnavailable extends Data.TaggedError("FileUnavailable")<{
+  readonly cause: unknown;
+}> {}
+
+export interface OpenFile {
+  readonly url: string;
+  /** Fetched by this page, and therefore of its origin: a document in it must be
+   *  kept apart from the reader. */
+  readonly blob: boolean;
+}
 
 /** The books, their contents trees and the latest reading positions. */
 export class ReaderCatalog extends Context.Service<ReaderCatalog, {
@@ -175,7 +187,8 @@ export class Notices extends Context.Service<Notices, {
 
 /** The libraries behind the document viewers. */
 export class DocumentRenderers extends Context.Service<DocumentRenderers, {
-  readonly fileUrl: (path: string) => string;
+  /** An address that an element can load the file from. */
+  readonly openFile: (path: string) => Effect.Effect<OpenFile, FileUnavailable, Scope.Scope>;
   readonly typesetter: Effect.Effect<Typeset, RendererUnavailable>;
   /** Colours the element showing `source` that it is attached to. */
   readonly highlightCode: (source: string) => Attach<HTMLElement>;

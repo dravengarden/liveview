@@ -2,12 +2,15 @@
 // app's own assets (no CDN), except Excalidraw, which only exists where the
 // host page provides it.
 
+import { Effect, type Scope } from "effect";
 import type { ComponentType, ReactNode } from "react";
 import { remoteUrl } from "@/apiBase";
 import type { ExcalidrawData } from "@/components/viewers/excalidraw.domain.ts";
 import type { Typeset } from "@/components/viewers/latex.domain.ts";
 import { ensureScript, ensureStyle, publicAsset } from "@/ensureAsset";
+import { elementsLackSession, sessionBlobUrl } from "@/session-media.ts";
 import type { Attach } from "./dom-host.ts";
+import { FileUnavailable, type OpenFile } from "./reader.service.ts";
 import "./enrich.ts"; // declares window.katex and window.hljs
 
 declare global {
@@ -36,8 +39,21 @@ declare global {
 /** The file route for a document. Absolute in the bundled native shell: a
  *  relative URL would resolve against the lvsync:// document origin, which does
  *  not serve /api/raw. */
-export function fileUrl(path: string): string {
-  return remoteUrl(`/api/raw?path=${encodeURIComponent(path)}`);
+const fileUrl = (path: string): string => remoteUrl(`/api/raw?path=${encodeURIComponent(path)}`);
+
+/** The open file for an element. In an app that signs in, the element cannot ask
+ *  for it itself, and the file arrives as a blob. */
+export function openFile(
+  path: string,
+): Effect.Effect<OpenFile, FileUnavailable, Scope.Scope> {
+  if (!elementsLackSession()) return Effect.succeed({ url: fileUrl(path), blob: false });
+  return Effect.acquireRelease(
+    Effect.tryPromise({
+      try: () => sessionBlobUrl(fileUrl(path)),
+      catch: (cause) => new FileUnavailable({ cause }),
+    }),
+    (url) => Effect.sync(() => URL.revokeObjectURL(url)),
+  ).pipe(Effect.map((url) => ({ url, blob: true })));
 }
 
 /** KaTeX, when it is already on the page. */

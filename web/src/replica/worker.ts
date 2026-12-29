@@ -1,9 +1,16 @@
+import { sessionHeaders, sessionToken, setSessionToken } from "../session-token.ts";
 import { MAIN_THREAD_BUDGET_MS, TEXT_ART_CONCURRENCY } from "./schema.domain.ts";
 
 export interface ReplicaWorkerInit {
   type: "init";
   remoteBase: string;
   origins: string[];
+}
+
+/** The worker's copy of the app's session (session-token.ts). */
+export interface ReplicaWorkerSession {
+  type: "session";
+  session: ReturnType<typeof sessionToken>;
 }
 
 export interface ReplicaWorkerFillItem {
@@ -21,7 +28,7 @@ export interface ReplicaWorkerFill {
   persistFullSizeArtwork?: boolean;
 }
 
-export type ReplicaWorkerIn = ReplicaWorkerInit | ReplicaWorkerFill;
+export type ReplicaWorkerIn = ReplicaWorkerInit | ReplicaWorkerFill | ReplicaWorkerSession;
 
 /** Workers never see installApiShim(); every fetch URL must already be absolute. */
 export function joinRemoteUrl(remoteBase: string, pathOrUrl: string): string {
@@ -36,6 +43,10 @@ export function replicaWorkerInitMessage(
   origins: readonly string[],
 ): ReplicaWorkerInit {
   return { type: "init", remoteBase, origins: [...origins] };
+}
+
+export function replicaWorkerSessionMessage(): ReplicaWorkerSession {
+  return { type: "session", session: sessionToken() };
 }
 
 export async function runWithTimeBudget<T>(
@@ -74,6 +85,7 @@ export function spawnReplicaWorker(init: {
       name: "lv-replica",
     });
     worker.postMessage(replicaWorkerInitMessage(init.remoteBase, init.origins));
+    if (sessionToken()) worker.postMessage(replicaWorkerSessionMessage());
     return worker;
   } catch {
     return null;
@@ -164,7 +176,8 @@ async function workerFill(
         self.postMessage({ type: "filled", hash: item.hash });
         return;
       }
-      const response = await fetch(url, { cache: "no-store" });
+      const headers = sessionHeaders(url);
+      const response = await fetch(url, { cache: "no-store", ...(headers ? { headers } : {}) });
       if (!response.ok) {
         self.postMessage({
           type: "error",
@@ -212,6 +225,10 @@ if (inDedicatedWorker()) {
     if (msg.type === "init") {
       workerRemoteBase = msg.remoteBase;
       self.postMessage({ type: "ready", remoteBase: workerRemoteBase });
+      return;
+    }
+    if (msg.type === "session") {
+      setSessionToken(msg.session?.token ?? null, msg.session?.origin ?? null);
       return;
     }
     if (msg.type === "fill") {

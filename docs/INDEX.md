@@ -31,6 +31,7 @@ material, operational guidance, research evidence, and historical notes.
 - [`offline-rearchitecture.md`](offline-rearchitecture.md) — Offline Rearchitecture (historical for storage ownership; SW-on-iOS rejection and O(1) stats still stand)
 - [`ota-optimization.md`](ota-optimization.md) — Ota Optimization
 - [`reading-voices.md`](reading-voices.md) — Reading voices: speech inheritance, manifest and API policy, background preparation, and local Kokoro synthesis
+- [`sign-in.md`](sign-in.md) — Sign-in with Cardea: registration, configuration, switch-on order, sessions and rollback
 - [`pwa.md`](pwa.md) — PWA installation, book audio preloading, cache status, network policy, and native differences
 
 ### Design

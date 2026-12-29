@@ -1,3 +1,4 @@
+import { onSessionToken } from "../session-token.ts";
 import { readAgg } from "./agg.ts";
 import { pwaDownloadsEnabled, pwaNetworkAvailable, pwaOfflineAvailable } from "../pwa.ts";
 import { deleteBlob, getBlobRecord, hasBlob, putBlob } from "./blobs.ts";
@@ -35,6 +36,7 @@ import {
   type ReplicaWorkerFill,
   type ReplicaWorkerFillItem,
   runWithTimeBudget,
+  replicaWorkerSessionMessage,
   spawnReplicaWorker,
 } from "./worker.ts";
 
@@ -50,6 +52,8 @@ export function setReplicaRemote(
   remoteBase = base;
   origins = [...remoteOrigins];
 }
+
+onSessionToken(() => worker?.postMessage(replicaWorkerSessionMessage()));
 
 export function replicaRemoteBase(): string {
   return remoteBase;

@@ -464,7 +464,7 @@ import WidgetKit
               let label = item["label"] as? String else { continue }
         var coverFile: String?
         if let raw = item["coverURL"] as? String, let url = URL(string: raw),
-           let bytes = try? Data(contentsOf: url) {
+           let bytes = Self.fetchCover(url) {
           let safe = slug.map { $0.isLetter || $0.isNumber || $0 == "-" ? $0 : "-" }
           let name = "widget-cover-\(String(safe)).img"
           if (try? bytes.write(to: root.appendingPathComponent(name), options: .atomic)) != nil {
@@ -488,6 +488,18 @@ import WidgetKit
         DispatchQueue.main.async { WidgetCenter.shared.reloadAllTimelines() }
       }
     }
+  }
+
+  /// Blocks the snapshot's own queue, never a caller.
+  private static func fetchCover(_ url: URL) -> Data? {
+    let done = DispatchSemaphore(value: 0)
+    var body: Data?
+    URLSession.shared.dataTask(with: NativeSession.request(url)) { data, response, _ in
+      if (response as? HTTPURLResponse)?.statusCode == 200 { body = data }
+      done.signal()
+    }.resume()
+    done.wait()
+    return body
   }
 
   // MARK: media cache
@@ -601,7 +613,7 @@ import WidgetKit
   private func runScheduled(_ item: DLItem) {
     inFlight.insert(item.key)
     dlInflight += 1
-    let task = nextDLSession().downloadTask(with: item.url)
+    let task = nextDLSession().downloadTask(with: NativeSession.request(item.url))
     task.taskDescription = "\(item.key)|\(item.expectedBytes)"
     task.resume()
   }
@@ -767,7 +779,7 @@ import WidgetKit
       emit("{type:'error',message:'offline-uncached'}")
       return
     } else {
-      item = AVPlayerItem(url: url)
+      item = NativeSession.playerItem(url)
       playingFromCache = false
       downloadToCache(url, key, expectedBytes: currentExpectedBytes)
     }
@@ -1136,7 +1148,7 @@ import WidgetKit
       )
     }
     teardownItem()
-    let fresh = AVPlayerItem(url: origin)
+    let fresh = NativeSession.playerItem(origin)
     observeItem(fresh)
     player.replaceCurrentItem(with: fresh)
     if wantsToPlay {
@@ -1190,7 +1202,7 @@ import WidgetKit
   private func loadArtwork(_ urlString: String?) {
     guard let urlString, urlString != artworkURL, let url = URL(string: urlString) else { return }
     artworkURL = urlString
-    URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+    URLSession.shared.dataTask(with: NativeSession.request(url)) { [weak self] data, _, _ in
       guard let data, let image = UIImage(data: data) else { return }
       // Preserve the authored portrait cover. iOS owns compact versus expanded
       // Now Playing layout and derives the appropriate rendition itself.
@@ -1423,7 +1435,7 @@ import WidgetKit
     if (!replaceExisting && onDisk(key, expectedBytes: expectedBytes)) ||
        inFlight.contains(key) { return }
     inFlight.insert(key)
-    let task = fgSession.downloadTask(with: url) { [weak self] tmp, resp, _ in
+    let task = fgSession.downloadTask(with: NativeSession.request(url)) { [weak self] tmp, resp, _ in
       guard let self else { return }
       defer { DispatchQueue.main.async { self.inFlight.remove(key) } }
       guard let tmp, let code = (resp as? HTTPURLResponse)?.statusCode, code == 200 else {

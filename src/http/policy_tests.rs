@@ -204,7 +204,7 @@ fn artwork_resource_is_content_addressed_and_book_scoped() {
 
 /// Minimal AppState over an empty in-memory FsStore (no pg/rustfs, no audio
 /// worker) with the given APM sink — enough to exercise `api_ingest` directly.
-async fn state_with(apm: Option<ApmSink>) -> SharedState {
+pub(super) async fn state_with(apm: Option<ApmSink>) -> SharedState {
     let fs = Arc::new(FsStore::new(Vec::new()));
     let store: Arc<dyn crate::store::content::ContentStore> = fs.clone();
     let obj: Arc<dyn crate::store::content::BlobStore> = fs;

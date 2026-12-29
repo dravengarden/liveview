@@ -308,6 +308,7 @@ liveview --config liveview.toml --host 0.0.0.0 --port 4160
 | `LIVEVIEW_APM_ALLOW_UNAUTHENTICATED` | 显式允许无 token 的 APM 接收端；默认 false |
 | `LIVEVIEW_ALLOWED_ORIGINS` | 额外的、逗号分隔的精确 CORS 来源。`lvsync://localhost` 与 `tauri://localhost` 始终允许，以便原生 WKWebView `fetch` `/api`。通配符 `*` 会被拒绝 |
 | `LIVEVIEW_ACCESS_TOKEN[_FILE]` | 可选；每个 API 与 WebSocket 请求都需携带的 Bearer token |
+| `LIVEVIEW_AUTH_CONFIG_FILE` | 可选的 [Cardea 登录](docs/sign-in.md)；未设置时没有登录 |
 
 默认 Nix 包不含语音提供方。`.#liveview-with-edge-tts` 会加入参考适配器，但在设置
 `LIVEVIEW_EDGE_TTS_CMD=edge-tts` 之前合成仍处于禁用状态。浏览器端 APM 采集需要在
@@ -318,11 +319,12 @@ liveview --config liveview.toml --host 0.0.0.0 --port 4160
 阅读器中不会出现任何发布渠道或端点。
 
 > [!IMPORTANT]
-> LiveView 不提供用户账号或多用户授权。面向公网部署时，请把它放在可信的反向代理或
-> 身份感知访问层之后，在那里终止 TLS，并限制对存储服务的访问。作为纵深防御，代理
-> 可以向上游注入 `Authorization: Bearer …`，由 LiveView 校验匹配的
+> LiveView 默认没有登录。面向公网部署时，请在 TLS 代理之后开启
+> [Cardea 登录](docs/sign-in.md)，或把它放在身份感知访问层之后。登录保护的是一位
+> 所有者的书库，不提供多用户授权。两种方式都需要限制对存储服务的访问。使用访问层
+> 时，代理可以向上游注入 `Authorization: Bearer …`，由 LiveView 校验匹配的
 > `LIVEVIEW_ACCESS_TOKEN`。这种由代理注入的模式也覆盖浏览器 API 无法直接附加请求头
-> 的媒体与 WebSocket 请求。
+> 的媒体与 WebSocket 请求。不要把注入的 token 与登录同时使用，否则任何人都能进入。
 
 原生 WKWebView 来源（`lvsync://localhost`，以及旧外壳使用的 `tauri://localhost`）
 始终在 CORS 允许列表中。单独托管的阅读器仍需在 `LIVEVIEW_ALLOWED_ORIGINS` 中逐一

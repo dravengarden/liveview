@@ -10,6 +10,7 @@ import {
   Offline as AppOffline,
   OfflineBook as AppOfflineBook,
   Shelf as AppShelf,
+  SignedOutShelf as AppSignedOutShelf,
   Speaking as AppSpeaking,
 } from "./app.stories.tsx";
 import {
@@ -52,6 +53,7 @@ export default canvas({
       frame("Playing, generating, update waiting, desktop", AppBusy, { device: "desktop-1280" }),
       frame("Empty library", AppEmpty, { device: "iphone18Pro" }),
       frame("Offline shelf", AppOffline, { device: "iphone18Pro" }),
+      frame("Signed out shelf", AppSignedOutShelf, { device: "iphone18Pro" }),
       frame("Offline book", AppOfflineBook, { device: "iphone18Pro" }),
       frame("Huge library", AppHuge, { device: "iphone18Pro" }),
       frame("Huge contents, iPad", AppHugeContents, { device: "ipadPro11" }),

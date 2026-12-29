@@ -23,7 +23,7 @@ The complete example to copy is the connection banner, `web/src/app/connection.*
 | `x.frame.tsx` | Props and slots to focus, gestures, measurement, portals and React context | Frame, View, Domain types, plain modules without network or storage |
 | `x.view.tsx` | Props to markup | View, Domain types |
 
-Directories are features: `library`, `reader`, `playback`, `settings`, `sync`, `app` (composition and app-wide status), plus `ui` (primitive Views), `shell` (the Frames: sheets, dock, navigation, lightbox) and `i18n`. A plain module without a suffix may support any layer, but it is checked as part of every layer that imports it.
+Directories are features: `account`, `library`, `reader`, `playback`, `settings`, `sync`, `app` (composition and app-wide status), plus `ui` (primitive Views), `shell` (the Frames: sheets, dock, navigation, lightbox) and `i18n`. A plain module without a suffix may support any layer, but it is checked as part of every layer that imports it.
 
 These consequences are easy to trip over:
 

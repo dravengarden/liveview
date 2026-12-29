@@ -44,7 +44,7 @@ import {
   excalidrawDocument,
   jsonDocument,
   latexDocument,
-  openFileUrl,
+  openFile,
   typstDocument,
 } from "./documents.model.ts";
 import { MarkdownArticle } from "./MarkdownArticle.view.tsx";
@@ -252,7 +252,11 @@ function EmbeddedFile(
     readonly path: string;
   },
 ): ReactNode {
-  return <View url={useAtomValue(openFileUrl)} path={path} />;
+  const { t } = useAtomValue(i18n);
+  const file = useAtomValue(openFile);
+  if (file.state === "loading") return <ViewerLoading />;
+  if (file.state === "failed") return <DocumentNotice text={t("content.loadFailed")} />;
+  return <View url={file.url} path={path} isolated={file.blob} />;
 }
 
 /** The viewer of each file type. Image, PDF and HTML load by path. */

@@ -1,0 +1,403 @@
+//! Optional sign-in with Cardea (specs/architecture/sign-in.md).
+//!
+//! [`Auth`] owns the flow and the sessions. It knows no HTTP server, clock or
+//! database: callers pass the time, and the issuer and the store are interfaces.
+//! `http::sign_in` puts it on the wire.
+
+mod cardea;
+pub(crate) mod config;
+mod hybrid;
+mod issuer;
+#[cfg(test)]
+pub(crate) mod local_issuer;
+mod sqlite;
+mod store;
+
+pub(crate) use cardea::escape;
+pub(crate) use config::Config;
+pub(crate) use store::{AppRequest, Session, SessionKind, StoreError};
+
+use cardea::{Client, Expected, random_id, sha256};
+use hybrid::decode_exact;
+use issuer::{HttpIssuer, Issuer};
+use store::{Approval, AuthStore, NewSession, NewSignIn, SignIn};
+
+/// The issuer keeps a request for 300 s and an opened one for up to 300 s more.
+pub(crate) const SIGN_IN_LIFETIME: i64 = 660;
+/// The issuer blocks an application that keeps asking for more than it allows, and
+/// anyone can press "sign in". So stay below its limit of five in five minutes.
+const START_WINDOW: i64 = 300;
+const START_LIMIT: i64 = 4;
+/// How long the app has to collect its session after the browser finished.
+const HANDOFF_LIFETIME: i64 = 60;
+/// Write a session's last use at most this often.
+const TOUCH_INTERVAL: i64 = 3600;
+
+/// Why a sign-in did not finish. Each one has its own message in the reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Failure {
+    /// Too many sign-ins were started; wait.
+    Busy,
+    /// The issuer or the store did not answer.
+    Unavailable,
+    /// The sign-in is too old, was already used, or began in another browser.
+    Expired,
+    /// The issuer reported that the owner said no.
+    Denied,
+    /// The answer did not check out, or this person may not sign in here.
+    Refused,
+}
+
+impl Failure {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Busy => "busy",
+            Self::Unavailable => "unavailable",
+            Self::Expired => "expired",
+            Self::Denied => "denied",
+            Self::Refused => "refused",
+        }
+    }
+}
+
+impl From<StoreError> for Failure {
+    fn from(error: StoreError) -> Self {
+        tracing::error!(name: "sign_in.store_failed", error = %error.0, "sign-in store failed");
+        Self::Unavailable
+    }
+}
+
+/// A started sign-in: the ID that binds it to this browser, and where to go.
+pub(crate) struct Started {
+    pub(crate) id: String,
+    pub(crate) authorize_url: String,
+}
+
+/// A finished sign-in.
+pub(crate) enum Finished {
+    Browser {
+        token: String,
+        return_to: String,
+    },
+    /// The one-time code the app exchanges with its verifier.
+    App {
+        code: String,
+        state: String,
+    },
+}
+
+pub(crate) struct Auth {
+    client: Client,
+    issuer: Box<dyn Issuer>,
+    store: Box<dyn AuthStore>,
+    allowed_subjects: Vec<String>,
+    pub(crate) public_origin: String,
+    pub(crate) session_max: i64,
+    session_idle: i64,
+}
+
+impl Auth {
+    pub(crate) async fn open(config: Config) -> Result<Self, String> {
+        let store = open_store(&config).await?;
+        Ok(Self::new(config, Box::new(HttpIssuer::new()?), store))
+    }
+
+    fn new(config: Config, issuer: Box<dyn Issuer>, store: Box<dyn AuthStore>) -> Self {
+        Self {
+            client: config.client,
+            issuer,
+            store,
+            allowed_subjects: config.allowed_subjects,
+            public_origin: config.public_origin,
+            session_max: config.session_max,
+            session_idle: config.session_idle,
+        }
+    }
+
+    pub(crate) async fn start(
+        &self,
+        return_to: &str,
+        app: Option<AppRequest>,
+        now: i64,
+    ) -> Result<Started, Failure> {
+        if let Err(error) = self.store.prune(now).await {
+            tracing::warn!(error = %error.0, "sign-in store was not pruned");
+        }
+        let [id, state, nonce, verifier] = std::array::from_fn(|_| random_id::<32>());
+        let id_hash = sha256(id.as_bytes());
+        let begun = self
+            .store
+            .begin(
+                NewSignIn {
+                    id_hash: id_hash.clone(),
+                    state_hash: sha256(state.as_bytes()),
+                    nonce: nonce.clone(),
+                    verifier: verifier.clone(),
+                    return_to: return_to.into(),
+                    app,
+                    created_at: now,
+                    expires_at: now + SIGN_IN_LIFETIME,
+                },
+                now - START_WINDOW,
+                START_LIMIT,
+            )
+            .await?;
+        if !begun {
+            return Err(Failure::Busy);
+        }
+        let answer = self
+            .issuer
+            .post(self.client.push(&state, &nonce, &verifier, now))
+            .await
+            .map_err(|error| unreachable_issuer("request", &error))?;
+        if answer.status == 429 {
+            return Err(Failure::Busy);
+        }
+        // The profile answers 201; accept any success with a valid body.
+        let request_id = accepted("request", &answer).and_then(|()| {
+            self.client
+                .pushed(&answer.body)
+                .map_err(|_| Failure::Refused)
+        })?;
+        if !self.store.bind_request(&id_hash, &request_id).await? {
+            return Err(Failure::Expired);
+        }
+        Ok(Started {
+            id,
+            authorize_url: self.client.authorize_url(&request_id),
+        })
+    }
+
+    /// The browser came back with a code.
+    pub(crate) async fn finish(
+        &self,
+        id: &str,
+        state: &str,
+        code: &str,
+        now: i64,
+    ) -> Result<Finished, Failure> {
+        let sign_in = self.take(id, state, now).await?;
+        decode_exact(code, 32).map_err(|_| Failure::Refused)?;
+        let approval = self.redeem(&sign_in, code, now).await?;
+        if !self.allowed_subjects.contains(&approval.subject) {
+            tracing::warn!(name: "sign_in.subject_refused", "an approved person may not sign in here");
+            return Err(Failure::Refused);
+        }
+        if let Some(app) = sign_in.app {
+            let code = random_id::<32>();
+            let offered = self
+                .store
+                .offer(
+                    &sha256(code.as_bytes()),
+                    &app.challenge,
+                    &approval,
+                    now + HANDOFF_LIFETIME,
+                )
+                .await?;
+            return if offered {
+                Ok(Finished::App {
+                    code,
+                    state: app.state,
+                })
+            } else {
+                Err(Failure::Refused)
+            };
+        }
+        let (token, session) = self.new_session(now);
+        if !self.store.open_session(&approval, session).await? {
+            return Err(Failure::Refused);
+        }
+        tracing::info!(name: "sign_in.finished", kind = "browser", "signed in");
+        Ok(Finished::Browser {
+            token,
+            return_to: sign_in.return_to,
+        })
+    }
+
+    /// The browser came back with an error instead of a code. Only the browser that
+    /// started the sign-in can end it.
+    pub(crate) async fn fail(&self, id: &str, state: &str, error: &str, now: i64) -> Failure {
+        match self.take(id, state, now).await {
+            Ok(_) if error == "access_denied" => Failure::Denied,
+            Ok(_) => Failure::Refused,
+            Err(failure) => failure,
+        }
+    }
+
+    async fn take(&self, id: &str, state: &str, now: i64) -> Result<SignIn, Failure> {
+        self.store
+            .take(&sha256(id.as_bytes()), &sha256(state.as_bytes()), now)
+            .await?
+            .ok_or(Failure::Expired)
+    }
+
+    async fn redeem(&self, sign_in: &SignIn, code: &str, now: i64) -> Result<Approval, Failure> {
+        let tokens = self
+            .issuer
+            .post(self.client.exchange(code, &sign_in.verifier, now))
+            .await
+            .map_err(|error| unreachable_issuer("token", &error))?;
+        accepted("token", &tokens)?;
+        let jwks = self
+            .issuer
+            .get(&self.client.jwks_url())
+            .await
+            .map_err(|error| unreachable_issuer("keys", &error))?;
+        accepted("keys", &jwks)?;
+        self.client
+            .approval(
+                &tokens.body,
+                &jwks.body,
+                &Expected {
+                    nonce: &sign_in.nonce,
+                    request_id: &sign_in.request_id,
+                    started_at: sign_in.created_at,
+                },
+                now,
+            )
+            .map_err(|_| {
+                tracing::warn!(name: "sign_in.token_refused", "the issuer's answer did not verify");
+                Failure::Refused
+            })
+    }
+
+    /// The app trades its one-time code for a session token.
+    pub(crate) async fn redeem_handoff(
+        &self,
+        code: &str,
+        verifier: &str,
+        now: i64,
+    ) -> Result<Option<String>, StoreError> {
+        let (token, session) = self.new_session(now);
+        let redeemed = self
+            .store
+            .redeem(
+                &sha256(code.as_bytes()),
+                &sha256(verifier.as_bytes()),
+                session,
+            )
+            .await?;
+        if redeemed {
+            tracing::info!(name: "sign_in.finished", kind = "app", "signed in");
+        }
+        Ok(redeemed.then_some(token))
+    }
+
+    fn new_session(&self, now: i64) -> (String, NewSession) {
+        let token = random_id::<32>();
+        let session = NewSession {
+            id: random_id::<12>(),
+            token_hash: sha256(token.as_bytes()),
+            created_at: now,
+            idle_until: now + self.session_idle,
+            expires_at: now + self.session_max,
+        };
+        (token, session)
+    }
+
+    /// The session a token opens now. A person removed from the configuration loses
+    /// their sessions with it.
+    pub(crate) async fn session(
+        &self,
+        token: &str,
+        now: i64,
+    ) -> Result<Option<Session>, StoreError> {
+        if decode_exact(token, 32).is_err() {
+            return Ok(None);
+        }
+        let Some(session) = self.store.session(&sha256(token.as_bytes()), now).await? else {
+            return Ok(None);
+        };
+        if !self.allowed_subjects.contains(&session.subject) {
+            return Ok(None);
+        }
+        if now - session.seen_at >= TOUCH_INTERVAL
+            && let Err(error) = self
+                .store
+                .touch(&session.id, now, now + self.session_idle)
+                .await
+        {
+            // The session stands; it only ends sooner when this keeps failing.
+            tracing::warn!(error = %error.0, "session use was not recorded");
+        }
+        Ok(Some(session))
+    }
+
+    pub(crate) async fn revoke(&self, id: &str, now: i64) -> Result<bool, StoreError> {
+        self.store.revoke(id, now).await
+    }
+
+    pub(crate) async fn revoke_all(&self, now: i64) -> Result<u64, StoreError> {
+        self.store.revoke_all(now).await
+    }
+}
+
+async fn open_store(config: &Config) -> Result<Box<dyn AuthStore>, String> {
+    Ok(Box::new(
+        sqlite::SqliteAuthStore::open(&config.database).await?,
+    ))
+}
+
+fn unreachable_issuer(step: &'static str, error: &str) -> Failure {
+    tracing::warn!(name: "sign_in.issuer_unreachable", step, error, "the issuer did not answer");
+    Failure::Unavailable
+}
+
+fn accepted(step: &'static str, answer: &issuer::Answer) -> Result<(), Failure> {
+    if (200..300).contains(&answer.status) {
+        return Ok(());
+    }
+    // The body may repeat what was sent; the status is enough.
+    tracing::warn!(name: "sign_in.issuer_refused", step, status = answer.status, "the issuer refused");
+    Err(if answer.status >= 500 {
+        Failure::Unavailable
+    } else {
+        Failure::Refused
+    })
+}
+
+pub(crate) fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs().cast_signed())
+}
+
+/// Whether a value is what a client of ours makes from 32 random bytes or SHA-256.
+pub(crate) fn is_token(value: &str) -> bool {
+    decode_exact(value, 32).is_ok()
+}
+
+/// `liveview sessions`: the same file as the server, but only its database.
+pub(crate) async fn run_sessions(args: &crate::cli::SessionsArgs) -> Result<(), String> {
+    use crate::cli::SessionsCommand;
+    let path = config::configured()?
+        .ok_or_else(|| format!("sign-in is off: {} is not set", config::CONFIG_ENV))?;
+    let store = open_store(&Config::load(&path)?).await?;
+    let now = now();
+    match &args.command {
+        SessionsCommand::List => {
+            for session in store.sessions(now).await.map_err(|error| error.0)? {
+                println!(
+                    "{}\t{}\t{}\tcreated {}\tlast used {}\tends {}",
+                    session.id,
+                    session.kind.as_str(),
+                    session.subject,
+                    session.created_at,
+                    session.seen_at,
+                    session.idle_until.min(session.expires_at),
+                );
+            }
+        }
+        SessionsCommand::Revoke { id: Some(id), .. } => {
+            if !store.revoke(id, now).await.map_err(|error| error.0)? {
+                return Err("no such session, or it had already ended".into());
+            }
+            println!("revoked {id}");
+        }
+        SessionsCommand::Revoke { .. } => {
+            let count = store.revoke_all(now).await.map_err(|error| error.0)?;
+            println!("revoked {count} sessions");
+        }
+    }
+    Ok(())
+}

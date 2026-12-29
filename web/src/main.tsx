@@ -4,6 +4,7 @@ import { App } from "./App";
 import { RegistryContext, scheduleTask } from "@effect/atom-react";
 import { Layer } from "effect";
 import { AtomRegistry } from "effect/reactivity";
+import { AccountLive } from "./account/account.live.ts";
 import { ConnectionLive } from "./app/connection.live.ts";
 import { application } from "./app-runtime.ts";
 import { AudioPlayerProvider } from "./audio/player";
@@ -24,6 +25,7 @@ import {
   selectRemote,
 } from "./apiBase";
 import { markBoot, startReplica } from "./boot.ts";
+import { installSessionFetch, startSession } from "./session.ts";
 import { startConnectivity } from "./connectivity";
 import { startSyncQueue } from "./syncQueue";
 import { startApm } from "./apm";
@@ -45,6 +47,12 @@ import "./styles/index.css";
 markBoot("start");
 await selectRemote();
 markBoot("remote");
+
+// Requests carry the app's session, and refusals for want of one are noticed. The
+// innermost layer, so everything below goes through it. Then learn whether this
+// device is signed in; only an app with a Keychain waits here, briefly.
+installSessionFetch();
+await startSession();
 
 // When bundled into the native shell (local origin), point relative /api/* fetches
 // at the remote server so the app works; reader CONTENT still resolves offline via
@@ -108,6 +116,7 @@ application.seedLive(
   registry,
   // The shelf is derived from other features' services.
   LibraryLive.pipe(Layer.provideMerge(Layer.mergeAll(
+    AccountLive,
     ConnectionLive,
     I18nLive,
     PlaybackLive,

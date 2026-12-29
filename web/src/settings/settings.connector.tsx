@@ -70,7 +70,12 @@ import { ThemePickerView } from "./theme-picker.view.tsx";
 
 /** The gear and the settings it opens. The shelf and the reader each keep one,
  *  so the visible page belongs to the instance. */
-export function SettingsConnector(): ReactNode {
+export function SettingsConnector(
+  { account }: {
+    /** The account's section, for a library that asks for a sign-in. */
+    readonly account?: ReactNode;
+  },
+): ReactNode {
   const { t } = useAtomValue(i18n);
   const { downloads } = useAtomValue(downloadCapabilities);
   const build = useAtomValue(readerBuildId);
@@ -105,6 +110,7 @@ export function SettingsConnector(): ReactNode {
         <SettingsSectionView title={t("settings.language")} spacing={1}>
           <LanguagePickerConnector />
         </SettingsSectionView>
+        {account}
         <SettingsSectionView title={t("settings.about")} spacing={0.5}>
           <AboutView text={t("settings.aboutText")} build={`build ${build}`} />
         </SettingsSectionView>

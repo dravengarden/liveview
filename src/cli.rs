@@ -94,6 +94,10 @@ pub enum Command {
     /// by default; `--retry` re-queues failed tasks.
     Tasks(TasksArgs),
 
+    /// List or revoke sign-in sessions. Reads the same
+    /// `LIVEVIEW_AUTH_CONFIG_FILE` as the server and works while it runs.
+    Sessions(SessionsArgs),
+
     /// Evaluate read-aloud playability: a dry-run of the speech registry over the
     /// corpus reporting, per non-prose resource (table / diagram / formula / code
     /// / figure) and per read-hostile inline span (URL / address / phone), what
@@ -377,5 +381,24 @@ pub enum DirCommand {
         revision: u64,
         #[arg(long)]
         expected_revision: u64,
+    },
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct SessionsArgs {
+    #[command(subcommand)]
+    pub command: SessionsCommand,
+}
+#[derive(Subcommand, Debug, Clone)]
+pub enum SessionsCommand {
+    /// Print every usable session: id, kind, subject and times (Unix seconds).
+    List,
+    /// End one session, or all of them.
+    #[command(group = clap::ArgGroup::new("which").required(true))]
+    Revoke {
+        #[arg(group = "which")]
+        id: Option<String>,
+        #[arg(long, group = "which")]
+        all: bool,
     },
 }

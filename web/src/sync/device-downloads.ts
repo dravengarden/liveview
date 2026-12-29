@@ -40,7 +40,9 @@ const TOTAL_KEY = "lv.offline.audioTotalBytes";
 /** The precomputed totals, a tiny response; the DAG itself is megabytes.
  *  Network first, so a deploy's new totals show. */
 async function librarySize(): Promise<LibrarySize> {
-  const sizes = await (await contentFetch("/api/sizes")).json() as {
+  const response = await contentFetch("/api/sizes");
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const sizes = await response.json() as {
     audio_bytes?: number;
     audio_count?: number;
     text_bytes?: number;

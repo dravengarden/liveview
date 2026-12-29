@@ -1,6 +1,7 @@
 // The figures of a rendered chapter: images, mermaid diagrams and standalone
 // SVGs, sized for the column and collected into one lightbox gallery.
 
+import { elementsLackSession, sessionBlobUrl } from "@/session-media.ts";
 import { chapterImageUrl, type Figure } from "./article.domain.ts";
 
 // Open a figure (diagram / image) on a real TAP, not a naive `click`. A figure
@@ -162,6 +163,25 @@ function inlineWidth(svg: SVGSVGElement, body: HTMLElement): number | null {
   );
 }
 
+/** Load an image with the app's session. Returns its cleanup. */
+function showWithSession(img: HTMLImageElement, url: string): () => void {
+  let blob: string | null = null;
+  let disposed = false;
+  img.removeAttribute("src");
+  void sessionBlobUrl(url).then((loaded) => {
+    if (disposed) return URL.revokeObjectURL(loaded);
+    blob = loaded;
+    img.src = loaded;
+  }).catch(() => {
+    // As without a session: the browser shows the image as missing.
+    img.src = url;
+  });
+  return () => {
+    disposed = true;
+    if (blob !== null) URL.revokeObjectURL(blob);
+  };
+}
+
 /** Make every (non-linked) doc image and diagram a zoomable, tappable target and
  *  collect them into an ordered gallery for the lightbox. The open listener is
  *  bound to a wrapper element directly, NOT delegated from the container: iOS
@@ -183,9 +203,20 @@ export function wireFigures(
   const cleanups: (() => void)[] = [];
   imgs.forEach((img) => {
     const url = chapterImageUrl(currentPath, img.getAttribute("src") ?? "");
-    if (url !== null) img.src = url;
     const idx = gallery.length;
-    gallery.push({ src: img.currentSrc || img.src, alt: img.alt });
+    if (url !== null && elementsLackSession()) {
+      cleanups.push(showWithSession(img, url));
+      // The address is known once the file is here.
+      gallery.push({
+        get src() {
+          return img.currentSrc || img.src;
+        },
+        alt: img.alt,
+      });
+    } else {
+      if (url !== null) img.src = url;
+      gallery.push({ src: img.currentSrc || img.src, alt: img.alt });
+    }
     let wrap = img.parentElement;
     if (
       !(wrap instanceof HTMLElement) ||

@@ -2,6 +2,7 @@
 // no story of its own: it renders nothing, and it runs in all of these.
 
 import { type ClosedFixture, composeFixtures, scene } from "@construct/core";
+import { SignedOut, SignInOff } from "@/account/account.fixtures.ts";
 import { App } from "@/App.tsx";
 import { Verbose } from "@/i18n/i18n.fixtures.ts";
 import {
@@ -48,6 +49,7 @@ const app = (...parts: readonly ClosedFixture[]) =>
     Build,
     Undisturbed,
     Connected,
+    SignInOff,
     NoReleaseChannel,
     ...parts,
   ]);
@@ -76,6 +78,10 @@ export const Empty = meta.story({
 });
 export const Offline = meta.story({
   ...scene({ fixtureName: "offline-shelf", fixtures: app(OnShelf, OfflineLibrary, Outage) }),
+});
+/** An expired session: the shelf is the one on this device. */
+export const SignedOutShelf = meta.story({
+  ...scene({ fixtureName: "signed-out-shelf", fixtures: app(OnShelf, SignedOut) }),
 });
 export const OfflineBook = meta.story({
   ...scene({ fixtureName: "offline-book", fixtures: app(BookOffline, Outage) }),

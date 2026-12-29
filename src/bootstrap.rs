@@ -256,7 +256,7 @@ pub(crate) async fn run(
     // Reload the catalog + nudge clients when `liveview sync` issues NOTIFY.
     spawn_reload_listener(state.clone(), conf.database_url.clone());
 
-    let app = match build_app(state) {
+    let app = match build_app(state).await {
         Ok(app) => app,
         Err(error) => {
             eprintln!("http policy: {error}");
@@ -304,7 +304,7 @@ pub(crate) async fn run_preview(args: cli::PreviewArgs) -> Result<(), String> {
         apm: None,
     });
 
-    let app = build_app(state)?;
+    let app = build_app(state).await?;
     serve_app(app, host, args.port, args.open).await;
     Ok(())
 }

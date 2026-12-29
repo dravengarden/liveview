@@ -37,6 +37,9 @@ xcrun swiftc gen/apple/Sources/liveview-app/NativePlaybackQueue.swift \
 "$HOME/liveview/.native-playback-test"
 xcrun swiftc gen/apple/Sources/liveview-app/SnapshotHold.swift \
   tests/snapshot-hold.swift -o "$HOME/liveview/.snapshot-hold-test"
+xcrun swiftc gen/apple/Sources/liveview-app/SessionRoute.swift \
+  tests/session-route.swift -o "$HOME/liveview/.session-route-test"
+"$HOME/liveview/.session-route-test"
 "$HOME/liveview/.snapshot-hold-test"
 
 # Tauri embeds frontendDist in the Rust static library under Externals. Xcode's

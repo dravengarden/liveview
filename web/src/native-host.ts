@@ -3,6 +3,8 @@
 // Document origin `lvsync://localhost` is the persistence contract, so the
 // scheme stays.
 
+import { sessionToken } from "./session-token.ts";
+
 /** Persistence + host-route origin. */
 export const HOST_ORIGIN = "lvsync://localhost";
 
@@ -11,6 +13,9 @@ export const HOST_PROTOCOL = 1;
 
 export const HOST_AUDIO_HANDLER = "lvNativeAudio";
 export const HOST_NAV_HANDLER = "lvNativeNav";
+
+/** Sign-in and its Keychain entry. Additive: only apps built since then have it. */
+export const HOST_SESSION_HANDLER = "lvNativeSession";
 
 export * from "./native-commands.ts";
 
@@ -149,6 +154,35 @@ export function postHostNav(message: unknown): boolean {
   return postWebKit(HOST_NAV_HANDLER, message);
 }
 
+/** True when the Swift `lvNativeSession` handler is registered. */
+export function hostSessionAvailable(): boolean {
+  return webKitHandler(HOST_SESSION_HANDLER) !== null;
+}
+
+/** Ask the session handler. Null when it is absent, silent or unintelligible. */
+export async function askHostSession(
+  kind: "read" | "store" | "clear" | "signIn",
+  data: Readonly<Record<string, string>>,
+  timeoutMs: number,
+): Promise<Record<string, unknown> | null> {
+  if (!hostSessionAvailable()) return null;
+  ensureHostResolver();
+  const id = `s${++hostSeq}`;
+  const pending = hostReply(id, timeoutMs);
+  if (!postWebKit(HOST_SESSION_HANDLER, { kind, data: { ...data, id } })) {
+    abandonHostReply(id);
+    return null;
+  }
+  try {
+    const answer: unknown = JSON.parse(await pending);
+    return answer !== null && typeof answer === "object"
+      ? answer as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Raw `/origins` JSON, or null when the scheme is absent / the request fails. */
 export async function fetchHostOrigins(): Promise<unknown> {
   const response = await hostFetch("/origins");
@@ -211,8 +245,11 @@ export async function putFromUrl(
   if (path.includes("..")) return null;
   const qs = new URLSearchParams({ p: path });
   if (version !== undefined) qs.set("v", version);
+  // The host downloads with this session, and only over routes that may carry it.
+  const session = sessionToken();
   const response = await hostFetch(`/appshell/putFromUrl?${qs}`, {
     method: "POST",
+    ...(session ? { headers: { Authorization: `Bearer ${session.token}` } } : {}),
   });
   if (response == null || !response.ok) return null;
   try {

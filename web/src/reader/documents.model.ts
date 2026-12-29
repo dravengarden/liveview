@@ -28,7 +28,19 @@ const dark = Atom.make((get) =>
 );
 
 /** Where the browser loads the open file from, for viewers that embed it. */
-export const openFileUrl = Atom.make((get) => get(documentRenderers).fileUrl(get(location).path ?? ""));
+const openPath = Atom.make((get) => get(location).path ?? "");
+const openedFile = AppRuntime.atom((get) => {
+  const path = get(openPath);
+  return tracked("open file", Effect.flatMap(DocumentRenderers, (s) => s.openFile(path)));
+});
+export const openFile = Atom.make((get) => {
+  const file = get(openedFile);
+  if (file.waiting) return { state: "loading" } as const;
+  if (AsyncResult.isSuccess(file)) return { state: "ready", ...file.value } as const;
+  return AsyncResult.isFailure(file)
+    ? { state: "failed" } as const
+    : { state: "loading" } as const;
+});
 
 export const csvDocument = Atom.make((get) => csvTable(get(content)));
 export const jsonDocument = Atom.make((get) => formatJson(get(content)));

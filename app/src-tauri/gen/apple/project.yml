@@ -54,6 +54,10 @@ targets:
         CFBundleVersion: "0.1.0"
     entitlements:
       path: liveview-app_iOS/liveview-app_iOS.entitlements
+      properties: &session-entitlements
+        # The Keychain group of the session token, shared with the widget.
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)xyz.stormbird.liveview.session
     scheme:
       environmentVariables:
         RUST_BACKTRACE: full
@@ -100,6 +104,7 @@ targets:
       # #import, so listed explicitly. NOTE: `cargo tauri ios init` regenerates
       # project.yml from a template and DROPS these lines — re-add them (then
       # `xcodegen generate`) if you ever re-init. See src-tauri/README.md.
+      - sdk: AuthenticationServices.framework
       - sdk: AVFoundation.framework
       - sdk: MediaPlayer.framework
       - sdk: WidgetKit.framework
@@ -116,6 +121,9 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Widgets
+      # The app's session, for the widget's own requests.
+      - path: Sources/liveview-app/SessionRoute.swift
+      - path: Sources/liveview-app/SessionKeychain.swift
     info:
       path: Widgets/Info.plist
       properties:
@@ -128,6 +136,9 @@ targets:
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
           NSAllowsArbitraryLoads: true
+    entitlements:
+      path: Widgets/LiveViewWidgets.entitlements
+      properties: *session-entitlements
     settings:
       base:
         PRODUCT_NAME: LiveViewWidgets

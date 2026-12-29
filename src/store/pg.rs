@@ -447,7 +447,7 @@ impl PgStore {
         }
         // A recorded bake changes what /api/dag serves without moving the
         // Merkle root, so it bumps the content epoch in the same statement.
-        let count = sqlx::query_scalar::<_, i64>(&format!(
+        let count = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
             "WITH baked AS (
                  UPDATE chapters SET audio_hash = $7, marks_hash = $8, audio_voice = $6
                  WHERE book_slug = $1 AND rendition = $2 AND lang = $3 AND rel_path = $4
@@ -458,7 +458,7 @@ impl PgStore {
              ),
              bump AS ({BUMP_EPOCH} AND EXISTS (SELECT 1 FROM baked))
              SELECT count(*) FROM baked"
-        ))
+        )))
         .bind(bake.book_slug)
         .bind(bake.rendition)
         .bind(bake.lang)
@@ -511,14 +511,14 @@ impl PgStore {
         lang: &str,
         rel_path: &str,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "WITH cleared AS (
                  UPDATE chapters SET audio_hash = NULL, marks_hash = NULL, audio_voice = NULL
                  WHERE book_slug = $1 AND rendition = $2 AND lang = $3 AND rel_path = $4
                  RETURNING 1
              )
              {BUMP_EPOCH} AND EXISTS (SELECT 1 FROM cleared)"
-        ))
+        )))
         .bind(book_slug)
         .bind(rendition)
         .bind(lang)
@@ -668,13 +668,13 @@ impl PgStore {
         old_hash: &str,
         new_hash: &str,
     ) -> Result<u64, sqlx::Error> {
-        sqlx::query_scalar::<_, i64>(&format!(
+        sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
             "WITH replaced AS (
                  UPDATE chapters SET audio_hash = $2 WHERE audio_hash = $1 RETURNING 1
              ),
              bump AS ({BUMP_EPOCH} AND EXISTS (SELECT 1 FROM replaced))
              SELECT count(*) FROM replaced"
-        ))
+        )))
         .bind(old_hash)
         .bind(new_hash)
         .fetch_one(&self.pool)
@@ -759,9 +759,9 @@ impl PgStore {
         &self,
         touched_before: i64,
     ) -> Result<Vec<String>, sqlx::Error> {
-        sqlx::query_scalar::<_, String>(&format!(
+        sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
             "SELECT content_hash FROM assets a WHERE {ORPHAN_ASSET} ORDER BY content_hash"
-        ))
+        )))
         .bind(touched_before)
         .fetch_all(&self.pool)
         .await
@@ -783,11 +783,11 @@ impl PgStore {
         Fut: std::future::Future<Output = Result<(), String>>,
     {
         let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
-        let locked = sqlx::query_scalar::<_, String>(&format!(
+        let locked = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
             "SELECT content_hash FROM assets a
              WHERE a.content_hash = $2 AND {ORPHAN_ASSET}
              FOR UPDATE"
-        ))
+        )))
         .bind(touched_before)
         .bind(content_hash)
         .fetch_optional(&mut *tx)

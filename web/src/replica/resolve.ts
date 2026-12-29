@@ -29,7 +29,7 @@ import {
 } from "./schema.domain.ts";
 import { replicaRemoteBase } from "./sync.ts";
 import {
-  noteServerStatus,
+  noteServerResponse,
   noteServerUnreachable,
   noteStaleRead,
   serverReachability,
@@ -155,7 +155,7 @@ async function fetchAbsoluteWith(
       signal: controller.signal,
       ...(headers ? { headers } : {}),
     });
-    noteServerStatus(response.status);
+    noteServerResponse(response);
     return response;
   } catch (error) {
     noteServerUnreachable();

@@ -332,6 +332,7 @@ liveview --config liveview.toml --host 0.0.0.0 --port 4160
 | `LIVEVIEW_APM_ALLOW_UNAUTHENTICATED` | Explicitly permit a configured APM sink without a token; defaults to false |
 | `LIVEVIEW_ALLOWED_ORIGINS` | Extra comma-separated exact CORS origins. `lvsync://localhost` and `tauri://localhost` are always allowed so the native WKWebView can `fetch` `/api`. Wildcard `*` is rejected |
 | `LIVEVIEW_ACCESS_TOKEN[_FILE]` | Optional bearer token expected on every API and WebSocket request |
+| `LIVEVIEW_AUTH_CONFIG_FILE` | Optional [sign-in with Cardea](docs/sign-in.md); unset means no sign-in |
 
 The default Nix package has no speech provider. `.#liveview-with-edge-tts`
 adds the reference adapter; synthesis still remains disabled until
@@ -389,13 +390,15 @@ building the web application to enable one; otherwise no release channel or
 endpoint appears in the reader.
 
 > [!IMPORTANT]
-> LiveView does not provide user accounts or multi-user authorization. For an
-> internet-facing deployment, place it behind a trusted reverse proxy or
-> identity-aware access layer, terminate TLS there, and restrict access to the
-> storage services. As defense in depth, the proxy can inject
+> By default LiveView has no sign-in. For an internet-facing deployment, either
+> switch on [sign-in with Cardea](docs/sign-in.md) behind a TLS proxy, or place
+> LiveView behind an identity-aware access layer. Sign-in protects one owner's
+> library; there is no multi-user authorization. Restrict access to the storage
+> services in both cases. With an access layer, the proxy can inject
 > `Authorization: Bearer …` upstream while LiveView verifies the matching
 > `LIVEVIEW_ACCESS_TOKEN`. This proxy-injected mode also covers media and
-> WebSocket requests that browser APIs cannot decorate directly.
+> WebSocket requests that browser APIs cannot decorate directly. Do not combine
+> the injected token with sign-in: it would let everyone in.
 
 The native WKWebView origin (`lvsync://localhost`, plus `tauri://localhost` for
 older shells) is always on the CORS allow-list. A separately hosted reader

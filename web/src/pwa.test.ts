@@ -35,6 +35,8 @@ function harness(failPath?: string, htmlPath?: string) {
   const stores = new Map<string, Map<string, Response>>();
   const listeners = new Map<string, (event: Record<string, unknown>) => void>();
   const fetched: string[] = [];
+  /** Addresses that answer 200 after a redirect. */
+  const redirected = new Set<string>();
   let skipped = 0;
   let activeAdds = 0;
   let maxAdds = 0;
@@ -93,6 +95,9 @@ function harness(failPath?: string, htmlPath?: string) {
     },
     fetch: async (request: Request) => {
       fetched.push(request.url);
+      if (redirected.has(request.url)) {
+        return Object.defineProperty(new Response("page"), "redirected", { value: true });
+      }
       throw new Error("offline");
     },
     URL,
@@ -108,6 +113,7 @@ function harness(failPath?: string, htmlPath?: string) {
     cache,
     listeners,
     fetched,
+    redirected,
     skipped: () => skipped,
     maxAdds: () => maxAdds,
   };
@@ -282,6 +288,36 @@ test("foreign origins and writes bypass LiveView's service worker", () => {
     });
     assert.equal(intercepted, false);
   }
+});
+
+test("sign-in is never answered from, or kept in, a cache", () => {
+  const h = harness();
+  for (const path of ["/auth/start?return=%2F", "/auth/callback?code=a&state=b", "/auth/session"]) {
+    // What a navigation looks like to the worker; `Request` cannot be built as one.
+    const request = { method: "GET", mode: "navigate", url: `https://reader.test${path}` };
+    h.listeners.get("fetch")?.({
+      request,
+      respondWith: () => assert.fail(`${path} was intercepted`),
+      waitUntil: () => assert.fail(`${path} was kept`),
+    });
+  }
+  assert.deepEqual(h.fetched, []);
+});
+
+test("a redirected answer is shown but not kept as app content", async () => {
+  const h = harness();
+  h.redirected.add("https://reader.test/katex/katex.min.js");
+  let kept: Promise<unknown> | undefined;
+  h.listeners.get("fetch")?.({
+    request: new Request("https://reader.test/katex/katex.min.js"),
+    respondWith: () => undefined,
+    waitUntil: (value: Promise<unknown>) => {
+      kept = value;
+    },
+  });
+  await kept;
+  assert.equal(h.fetched.length, 1);
+  for (const store of h.stores.values()) assert.equal(store.size, 0);
 });
 
 test("audio payload integrity uses the server's BLAKE3 identity", () => {

@@ -144,7 +144,10 @@ private enum WidgetSource {
 
   private static func data(base: URL, path: String) async throws -> Data {
     guard let url = URL(string: path, relativeTo: base) else { throw URLError(.badURL) }
-    var request = URLRequest(url: url)
+    // The server is this build's own or the one the app named.
+    var token: String?
+    if SessionRoute.isPrivate(url), case .token(let kept) = SessionKeychain.read() { token = kept }
+    var request = SessionRoute.request(url.absoluteURL, token: token)
     request.timeoutInterval = 8
     let (data, response) = try await URLSession.shared.data(for: request)
     guard (response as? HTTPURLResponse)?.statusCode == 200 else {

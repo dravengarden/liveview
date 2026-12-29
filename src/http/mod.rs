@@ -1,6 +1,9 @@
 //! The reader's HTTP surface: the router, request policy, embedded SPA and
 //! OTA bundle delivery, and every `/api` handler (one module per area).
 
+pub(crate) mod access;
+#[cfg(test)]
+mod access_tests;
 pub(crate) mod apm;
 pub(crate) mod audio;
 pub(crate) mod chapter;
@@ -11,6 +14,7 @@ pub(crate) mod manifest;
 #[cfg(test)]
 mod policy_tests;
 pub(crate) mod reading;
+pub(crate) mod sign_in;
 pub(crate) mod speech_api;
 #[cfg(test)]
 mod tests;
@@ -28,6 +32,7 @@ use crate::server::state::{AppState, CachedJson, SharedState};
 use crate::shared::{FileContent, FileType, WsMessage};
 use crate::store::model::{AudioBake, ChapterRecord, ProgressEntry};
 use crate::{artwork, content, library, server, speech};
+use access::{Access, Gate, Routes};
 use audio::{api_audio, api_marks};
 use axum::{
     Extension, Router,
@@ -39,6 +44,7 @@ use axum::{
 };
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 #[cfg(feature = "embedded")]
 pub(crate) mod embedded_assets {
@@ -271,10 +277,13 @@ pub(crate) fn store_unavailable(operation: &'static str, error: String) -> Respo
         .into_response()
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct HttpPolicy {
     allowed_origins: Vec<HeaderValue>,
     access_token: Option<String>,
+    /// Sign-in, when configured. It then decides about every route, and the access
+    /// token is one of the credentials it can accept.
+    gate: Option<Arc<Gate>>,
 }
 
 impl HttpPolicy {
@@ -326,10 +335,45 @@ impl HttpPolicy {
         Ok(Self {
             allowed_origins,
             access_token,
+            gate: None,
         })
     }
 
-    fn from_env() -> Result<Self, String> {
+    /// Require sign-in. A proxy that adds the access token to every request would
+    /// let everyone in, so keeping the token valid takes a decision.
+    fn with_sign_in(
+        mut self,
+        auth: crate::auth::Auth,
+        accept_access_token: bool,
+    ) -> Result<Self, String> {
+        let access_token = match self.access_token.take() {
+            Some(_) if !accept_access_token => {
+                return Err(
+                    "LIVEVIEW_ACCESS_TOKEN is set together with sign-in: remove it, or set \
+                     accept_access_token = true after checking that no proxy adds it to requests"
+                        .into(),
+                );
+            }
+            token => token.map(|token| bearer_header(&token)),
+        };
+        self.gate = Some(Arc::new(Gate {
+            auth: Arc::new(auth),
+            access_token,
+        }));
+        Ok(self)
+    }
+
+    async fn from_env() -> Result<Self, String> {
+        let policy = Self::without_sign_in()?;
+        let Some(path) = crate::auth::config::configured()? else {
+            return Ok(policy);
+        };
+        let config = crate::auth::Config::load(&path)?;
+        let accept_access_token = config.accept_access_token;
+        policy.with_sign_in(crate::auth::Auth::open(config).await?, accept_access_token)
+    }
+
+    fn without_sign_in() -> Result<Self, String> {
         let env = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
         let token =
             match env("LIVEVIEW_ACCESS_TOKEN_FILE") {
@@ -340,6 +384,13 @@ impl HttpPolicy {
             };
         Self::parse(env("LIVEVIEW_ALLOWED_ORIGINS").as_deref(), token)
     }
+}
+
+/// [`HttpPolicy::parse`] has checked that the token fits in a header.
+fn bearer_header(token: &str) -> HeaderValue {
+    format!("Bearer {token}")
+        .parse()
+        .expect("HttpPolicy validates the authorization header")
 }
 
 pub(crate) type CompressPredicateFn =
@@ -380,74 +431,142 @@ pub(crate) fn api_response_is_compressible(
 /// Build the reader's axum app (API routes + SPA assets) over any backend.
 /// Shared by the deployed server (`run`) and the filesystem preview
 /// (`run_preview`): one router, two content backends.
-pub(crate) fn build_app(state: SharedState) -> Result<Router, String> {
-    Ok(build_app_with_policy(state, HttpPolicy::from_env()?))
+pub(crate) async fn build_app(state: SharedState) -> Result<Router, String> {
+    Ok(build_app_with_policy(state, HttpPolicy::from_env().await?))
 }
 
-pub(crate) fn build_app_with_policy(state: SharedState, policy: HttpPolicy) -> Router {
-    use tower_http::compression::Predicate as _;
-    let mut api_router = Router::new()
-        .route("/api/books", get(api_books))
-        .route(
+/// Every API route with who may call it.
+fn api_routes(state: &SharedState, gate: Option<Arc<Gate>>) -> Routes {
+    let routes = Routes::new(gate.clone(), state)
+        .add("/api/books", Access::Session, get(api_books))
+        .add(
             "/api/library",
+            Access::Session,
             get(api_library_get).post(api_library_change),
         )
-        .route("/api/cover", get(api_cover))
-        .route("/api/backdrop", get(api_backdrop))
-        .route("/api/card-backdrop", get(api_card_backdrop))
-        .route("/api/artwork", get(api_artwork))
-        .route("/api/tree", get(api_tree))
-        .route("/api/contents/{slug}", get(contents::api_contents))
-        .route("/api/file", get(api_file))
-        .route("/api/raw", get(api_raw))
-        .route("/api/spoken", get(api_spoken))
-        .route("/api/units", get(api_units))
-        .route("/api/audio", get(api_audio))
-        .route("/api/marks", get(api_marks))
-        .route(
+        .add("/api/cover", Access::Session, get(api_cover))
+        .add("/api/backdrop", Access::Session, get(api_backdrop))
+        .add(
+            "/api/card-backdrop",
+            Access::Session,
+            get(api_card_backdrop),
+        )
+        .add("/api/artwork", Access::Session, get(api_artwork))
+        .add("/api/tree", Access::Session, get(api_tree))
+        .add(
+            "/api/contents/{slug}",
+            Access::Session,
+            get(contents::api_contents),
+        )
+        .add("/api/file", Access::Session, get(api_file))
+        .add("/api/raw", Access::Session, get(api_raw))
+        .add("/api/spoken", Access::Session, get(api_spoken))
+        .add("/api/units", Access::Session, get(api_units))
+        .add("/api/audio", Access::Session, get(api_audio))
+        .add("/api/marks", Access::Session, get(api_marks))
+        .add(
             "/api/speech/{slug}",
+            Access::Session,
             get(speech_api::api_speech_book).put(speech_api::api_set_speech),
         )
-        .route("/api/speech", post(speech_api::api_request_speech))
-        .route(
+        .add(
+            "/api/speech",
+            Access::Session,
+            post(speech_api::api_request_speech),
+        )
+        .add(
             "/api/speech-defaults",
+            Access::Session,
             get(speech_api::api_speech_defaults).put(speech_api::api_set_speech_defaults),
         )
-        .route("/api/progress", get(api_progress_get).put(api_progress_put))
-        .route("/api/progress/recent", get(api_progress_recent))
-        .route("/api/settings", get(api_settings_get).put(api_settings_put))
+        .add(
+            "/api/progress",
+            Access::QueuedWrite,
+            get(api_progress_get).put(api_progress_put),
+        )
+        .add(
+            "/api/progress/recent",
+            Access::Session,
+            get(api_progress_recent),
+        )
+        .add(
+            "/api/settings",
+            Access::QueuedWrite,
+            get(api_settings_get).put(api_settings_put),
+        )
         // Audio-generation status (per-book + global) for the Sync sheet.
-        .route("/api/tasks", get(api_tasks))
-        .route(
+        .add("/api/tasks", Access::Session, get(api_tasks))
+        .add(
             "/api/speech-preparation",
+            Access::Session,
             get(speech_api::api_preparation).put(speech_api::api_set_preparation),
         )
         // Content-addressed immutable blob (audio / marks / images) for the SW's
         // offline cache (Lane B), + the Merkle manifest the SW diffs.
-        .route("/api/blob/{hash}", get(api_blob))
-        .route("/api/manifest/{slug}", get(api_manifest_book))
-        .route("/api/root", get(api_root))
-        .route("/api/dag", get(api_dag))
-        .route("/api/sizes", get(api_sizes))
+        .add("/api/blob/{hash}", Access::Session, get(api_blob))
+        .add(
+            "/api/manifest/{slug}",
+            Access::Session,
+            get(api_manifest_book),
+        )
+        .add("/api/root", Access::Session, get(api_root))
+        .add("/api/dag", Access::Session, get(api_dag))
+        .add("/api/sizes", Access::Session, get(api_sizes))
         // Under /api/ so the service worker treats it network-first (sw.js):
         // a top-level /version would fall into the cache-first bucket and serve
         // a stale build id right after a deploy, defeating the whole check.
-        .route("/api/version", get(version))
+        .add("/api/version", Access::Public, get(version))
         // Batched client APM events (see api_ingest).
-        .route(
+        .add(
             "/api/ingest",
+            Access::Ingest,
             post(api_ingest).layer(DefaultBodyLimit::max(APM_MAX_BODY_BYTES)),
         )
-        .route("/ws", get(server::ws::ws_handler))
-        .with_state(state.clone());
+        .add("/ws", Access::Socket, get(server::ws::ws_handler));
+    match &gate {
+        Some(gate) => sign_in::add(routes, gate),
+        None => routes,
+    }
+}
+
+/// Everything outside the API in a release build: the web page and the update
+/// bundle for the native shell (more specific than `/{*path}`).
+#[cfg(feature = "embedded")]
+fn page_routes(routes: Routes) -> Routes {
+    routes
+        .add(
+            "/app-dist/manifest.json",
+            Access::Session,
+            get(embedded_assets::app_dist_manifest),
+        )
+        .add(
+            "/app-dist/{*path}",
+            Access::Session,
+            get(embedded_assets::serve_app_dist),
+        )
+        .add("/", Access::Shell, get(embedded_assets::serve_index))
+        .add(
+            "/assets/{*path}",
+            Access::Shell,
+            get(embedded_assets::serve_assets),
+        )
+        .add("/{*path}", Access::Shell, get(embedded_assets::serve_root))
+}
+
+pub(crate) fn build_app_with_policy(state: SharedState, policy: HttpPolicy) -> Router {
+    use tower_http::compression::Predicate as _;
+    let routes = api_routes(&state, policy.gate.clone());
+    #[cfg(feature = "embedded")]
+    let page = page_routes(Routes::new(policy.gate.clone(), &state));
+    #[cfg(not(feature = "embedded"))]
+    let page = Routes::new(policy.gate.clone(), &state);
+    let mut api_router = routes.router.with_state(state.clone());
 
     // Optional defense in depth for a trusted reverse proxy. The proxy injects
     // the bearer header on every upstream request, including media and WebSocket
     // requests that browser APIs cannot decorate themselves.
     if let Some(token) = &policy.access_token {
-        let expected: HeaderValue = format!("Bearer {token}")
-            .parse()
-            .expect("HttpPolicy validates the authorization header");
+        let expected = bearer_header(token);
         api_router = api_router.route_layer(axum::middleware::from_fn(
             move |request: axum::http::Request<Body>, next: axum::middleware::Next| {
                 let expected = expected.clone();
@@ -478,17 +597,10 @@ pub(crate) fn build_app_with_policy(state: SharedState, policy: HttpPolicy) -> R
 
     #[cfg(feature = "embedded")]
     let app = {
+        let fallback = page.guarded(Access::Shell, get(embedded_assets::serve_index));
         api_router
-            // OTA web bundle for the native shell (more specific than /{*path}).
-            .route(
-                "/app-dist/manifest.json",
-                get(embedded_assets::app_dist_manifest),
-            )
-            .route("/app-dist/{*path}", get(embedded_assets::serve_app_dist))
-            .route("/", get(embedded_assets::serve_index))
-            .route("/assets/{*path}", get(embedded_assets::serve_assets))
-            .route("/{*path}", get(embedded_assets::serve_root))
-            .fallback(get(embedded_assets::serve_index))
+            .merge(page.router.with_state(state.clone()))
+            .fallback(fallback)
             .layer(Extension(state))
     };
 
@@ -499,7 +611,7 @@ pub(crate) fn build_app_with_policy(state: SharedState, policy: HttpPolicy) -> R
             .append_index_html_on_directories(true)
             .fallback(ServeDir::new("web/dist").append_index_html_on_directories(true));
         api_router
-            .fallback_service(serve_dir)
+            .fallback_service(page.guarded(Access::Shell, axum::routing::any_service(serve_dir)))
             .layer(Extension(state))
     };
 
@@ -509,21 +621,23 @@ pub(crate) fn build_app_with_policy(state: SharedState, policy: HttpPolicy) -> R
     // If-None-Match, so WKWebView preflights /app-dist/manifest.json as well as
     // /api. Layering only the API router makes that preflight fall through to a
     // GET-only asset route and fail with 405 before the updater sees a manifest.
-    app.layer(
-        tower_http::cors::CorsLayer::new()
-            .allow_origin(policy.allowed_origins)
-            .allow_methods([Method::GET, Method::POST, Method::PUT])
-            .allow_headers([
-                header::AUTHORIZATION,
-                header::CONTENT_TYPE,
-                header::IF_NONE_MATCH,
-                HeaderName::from_static(APM_TOKEN_HEADER),
-            ])
-            // Cache preflights: every conditional DAG/manifest fetch from the
-            // native shell is otherwise preceded by an OPTIONS round trip.
-            // Browsers clamp this to their own maximum.
-            .max_age(std::time::Duration::from_secs(3600)),
-    )
+    let mut cors = tower_http::cors::CorsLayer::new()
+        .allow_origin(policy.allowed_origins)
+        .allow_methods([Method::GET, Method::POST, Method::PUT])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::IF_NONE_MATCH,
+            HeaderName::from_static(APM_TOKEN_HEADER),
+        ])
+        // Cache preflights: every conditional DAG/manifest fetch from the
+        // native shell is otherwise preceded by an OPTIONS round trip.
+        // Browsers clamp this to their own maximum.
+        .max_age(std::time::Duration::from_secs(3600));
+    if policy.gate.is_some() {
+        cors = cors.expose_headers([HeaderName::from_static(access::SIGN_IN_HEADER)]);
+    }
+    app.layer(cors)
 }
 
 /// Bind (auto-picking a free port from 4159 upward when unspecified) and serve.

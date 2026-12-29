@@ -1,4 +1,5 @@
 import type { RefObject } from "react";
+import { AccountPromptConnector, AccountSettingsConnector } from "@/account/account.connector.tsx";
 import { BackgroundConnector } from "@/app/background.connector.tsx";
 import { ConnectionConnector } from "@/app/connection.connector.tsx";
 import { FrameConnector, type FrameConnectorProps } from "@/app/frame.connector.tsx";
@@ -52,6 +53,15 @@ const compactBar: ContentConnectorProps["playbackBar"] = (bar) => (
   <PlaybackBarConnector compact {...bar} />
 );
 
+const settings = <SettingsConnector account={<AccountSettingsConnector />} />;
+
+const banner = (
+  <>
+    <ConnectionConnector />
+    <AccountPromptConnector />
+  </>
+);
+
 const librarySheets: ShelfConnectorProps["sheets"] = (navigate) => (
   <LibrarySheetsConnector navigate={navigate} />
 );
@@ -62,7 +72,7 @@ const shelf: FrameConnectorProps["shelf"] = (
   <ShelfConnector
     onOpen={onOpen}
     navbarAtBottom={navbarAtBottom}
-    settings={<SettingsConnector />}
+    settings={settings}
     sheets={librarySheets}
     scrollToTop={scrollToTop}
     syncIndicator={shown && <SyncStatusConnector bookSlug={null} />}
@@ -73,7 +83,7 @@ const shelf: FrameConnectorProps["shelf"] = (
 const reader: ReaderStageConnectorProps = {
   title: <ReaderTitleConnector />,
   actions: <ReaderActionsConnector />,
-  settings: <SettingsConnector />,
+  settings,
   contents: (pane) => <ContentsConnector {...pane} />,
   notice: <UntranslatedConnector />,
   textPage: (page) => (
@@ -96,7 +106,7 @@ export function App(): React.JSX.Element {
   return (
     <ThemeConnector>
       <FrameConnector
-        banner={<ConnectionConnector />}
+        banner={banner}
         shelf={shelf}
         reader={<ReaderStageConnector {...reader} />}
       />

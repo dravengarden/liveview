@@ -180,8 +180,8 @@ const CHAPTER = `<h1 data-sourcepos="1:1-1:19">Reading the tides</h1>
 
 const renderers = (typesetter: typeof DocumentRenderers.Service["typesetter"]) =>
   valueFixture(DocumentRenderers, {
-    fileUrl: (path) =>
-      path.endsWith(".html")
+    openFile: (path) =>
+      Effect.succeed({ blob: false, url: path.endsWith(".html")
         ? `data:text/html,${encodeURIComponent("<h1>Tide table</h1><p>An embedded page.</p>")}`
         : path.endsWith(".svg")
         ? `data:image/svg+xml,${
@@ -189,7 +189,7 @@ const renderers = (typesetter: typeof DocumentRenderers.Service["typesetter"]) =
             '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="#7aa5b8"/><circle cx="320" cy="200" r="90" fill="#f2e3b3"/></svg>',
           )
         }`
-        : "about:blank",
+        : "about:blank" }),
     typesetter,
     highlightCode: () => inert,
     // Stands for the library's output: one element that fills its host.

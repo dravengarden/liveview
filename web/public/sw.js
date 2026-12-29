@@ -57,6 +57,9 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== self.location.origin) return;
+  // Sign-in belongs to the server: its pages, redirects and cookies must reach the
+  // browser as they are, and none of them is app content.
+  if (url.pathname.startsWith("/auth/")) return;
   if (req.mode === "navigate") {
     event.respondWith((async () => {
       const cache = await caches.open(SHELL_CACHE);
@@ -98,7 +101,7 @@ self.addEventListener("fetch", (event) => {
   }
   const network = (async () => {
     const response = await fetch(req);
-    if (response.status === 200) await (await caches.open(RUNTIME_CACHE)).put(req, response.clone());
+    if (response.status === 200 && !response.redirected) await (await caches.open(RUNTIME_CACHE)).put(req, response.clone());
     return response;
   })();
   event.waitUntil(network.then(() => undefined).catch(() => undefined));

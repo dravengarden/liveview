@@ -1,0 +1,108 @@
+---
+type: reference
+description: Register LiveView with Cardea, switch sign-in on and off, and manage sessions.
+---
+
+# Sign-in with Cardea
+
+Sign-in is optional. When it is on, only the accounts you list can use the library, and LiveView can stand on a public address behind a TLS proxy. The rules are in the [Sign-in spec](../specs/architecture/sign-in.md).
+
+In the examples, `reader.example.org` is LiveView and `cardea.example.org` is Cardea.
+
+## Before you start
+
+- The reader must be served over HTTPS at one public origin. Session cookies do not work without it.
+- Cardea's v4 (enhanced) sign-in must be active for the owner's account.
+- The app's `LIVEVIEW_REMOTE_ORIGINS` must be HTTPS origins. The app never sends its session over plain HTTP, so a plain LAN or overlay address stops working for it.
+
+## 1. Register
+
+Run this where the key may live, with a private state directory:
+
+```bash
+cardea --state-dir PRIVATE_DIR vnext principal register \
+  --kind app --label LiveView \
+  --launch-url https://reader.example.org/ \
+  --callback https://reader.example.org/auth/callback \
+  --capability oidc.login@https://reader.example.org \
+  --capability token.mint@https://reader.example.org:openid \
+  --export-secret-file /run/secrets/liveview-cardea.json
+```
+
+The first line of output has the review link and `account_epoch`. The owner approves the request there. Repeat the command to continue waiting. The last line has `principal_id`, `generation` and `key_id`.
+
+The exported file is the signing key. Keep it at mode 0600, owned by the user that runs LiveView, and out of any repository. Cardea keeps no copy. To replace the key, register again and change the configuration.
+
+There is one callback. The app uses it too: it signs in through the system's browser and needs no registration of its own.
+
+## 2. Configure
+
+Create a file such as `/etc/liveview/auth.toml`:
+
+```toml
+issuer = "https://cardea.example.org/oauth2/v4"
+public_origin = "https://reader.example.org"
+key_file = "/run/secrets/liveview-cardea.json"
+key_generation = 1
+capability_generation = 1
+account_epoch = 1
+# Key ids (kid) of the issuer's ID-token keys, from <issuer>/jwks. Compare them
+# with a source other than the network. List old and new while they rotate.
+id_token_key_ids = ["KID"]
+# The owner's subject at Cardea.
+allowed_subjects = ["SUBJECT"]
+# Sessions only. Mode 0600; created when missing.
+database = "/var/lib/liveview/auth.sqlite"
+
+# Optional, with their defaults:
+# session_idle_days = 30
+# session_max_days = 90
+# accept_access_token = false
+```
+
+- `key_generation` is `generation` from the registration. `capability_generation` starts at 1 and rises with each approved `principal propose-update`. `account_epoch` changes when the owner resets the account. Cardea refuses a wrong value, and the reader then shows that sign-in is not available.
+- `accept_access_token` keeps `LIVEVIEW_ACCESS_TOKEN` as a machine credential beside sign-in, for example for the [library CLI](library-cli.md). Set it only after you removed the token from every proxy. A proxy that adds it would let everyone in, so the server refuses to start with the token present and this setting off.
+
+The server reads the file named by `LIVEVIEW_AUTH_CONFIG_FILE`. Any mistake in it stops the server at startup.
+
+## 3. Switch on
+
+The order matters. Once sign-in is on, an app without a session cannot download updates.
+
+1. Deploy the new server **without** `LIVEVIEW_AUTH_CONFIG_FILE`. Nothing changes for readers.
+2. Open the reader once on every device, and install the offered update in browsers. The web update brings the sign-in screens and the queue that keeps writes while signed out.
+3. Install the new native app on every device. It adds the system browser session, the Keychain, and credentials for audio, downloads and the widget.
+4. Set `LIVEVIEW_AUTH_CONFIG_FILE` and restart. Check that `/api/version` answers 200, that `/api/books` answers 401 without a session, and that you can sign in.
+5. Sign in on each device. Then expose the server.
+
+A device that missed step 2 or 3 keeps its downloaded library. A browser offers the update on its next visit. An old app shows "Update the app to sign in" if it has the web update; otherwise it reads offline until the new app is installed.
+
+At the edge, limit requests to `/auth/start`. LiveView allows 4 sign-ins in 5 minutes for everyone together, to stay inside Cardea's limits, so a stranger can make sign-in busy. Existing sessions are not affected.
+
+## Sessions
+
+```bash
+liveview sessions list
+liveview sessions revoke SESSION_ID
+liveview sessions revoke --all
+```
+
+The commands use the same variable and file as the server, and work while it runs. Readers can sign out in the settings, on one device or on all.
+
+Signing out keeps downloaded books and progress on the device. To clear a device, remove the app or the site's data.
+
+If Cardea is down, nobody can sign in, but existing sessions go on.
+
+## Roll back
+
+Remove `LIVEVIEW_AUTH_CONFIG_FILE` and restart. **The library is then open to everyone who can reach the server**, so take it off the public address first. Readers notice by themselves and hide the account section. The session file can stay; sessions work again when sign-in returns.
+
+To withdraw the registration, the owner revokes the application in Cardea. LiveView sessions go on until they end, so also run `liveview sessions revoke --all`.
+
+## Try it locally
+
+This serves the embedded reader with a stand-in issuer and throwaway keys at `http://localhost:4170`, after `just build`:
+
+```bash
+cargo test --features embedded serve_local_sign_in -- --ignored --nocapture
+```

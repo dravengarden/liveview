@@ -37,6 +37,8 @@ Preserve v1 media messages load, play, pause, stop, state, seek, rate and widget
 
 New calls MUST feature-detect optional native capabilities and degrade safely when absent. Queue commands require the additive snapshot capability; cache accounting distinguishes absent files from unavailable replies.
 
+Sign-in uses its own additive handler, `lvNativeSession` with read, store, clear and signIn, and an `Authorization` header on `/appshell/putFromUrl`; see [Sign-in](sign-in.md).
+
 - Verified-by: `test:web/src/native-host.test.ts::future wrappers exist and no-op when native APIs are absent`
 - Verified-by: `test:web/src/native-host.test.ts::cache accounting distinguishes an absent payload from a missing or invalid host reply`
 - Verified-by: `test:web/src/native-audio.test.ts::queue commands require the additive snapshot capability; legacy state probes stay compatible`

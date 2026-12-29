@@ -1,5 +1,6 @@
 mod artwork;
 mod audio_optimize;
+mod auth;
 mod bootstrap;
 mod check;
 mod cli;
@@ -138,6 +139,13 @@ fn main() {
             if let Err(e) = rt.block_on(run_preview(args)) {
                 eprintln!("preview error: {e}");
                 std::process::exit(2);
+            }
+        }
+        // `liveview sessions` — list or revoke sign-in sessions.
+        Some(Command::Sessions(args)) => {
+            if let Err(e) = rt.block_on(auth::run_sessions(&args)) {
+                eprintln!("sessions error: {e}");
+                std::process::exit(1);
             }
         }
         // `liveview tasks` — inspect / retry the async audio queue.

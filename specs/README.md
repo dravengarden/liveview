@@ -16,6 +16,7 @@ Run `nix develop -c just spec-check` to validate the specification and documenta
 - [Content replica](architecture/content-replica.md) — Content identity, manifest ingestion and offline resolution for browser and native readers.
 - [Native host](architecture/native-host.md) — Stable local document origin, thin native v1 interface and backward-compatible deployment integration.
 - [Server and storage](architecture/server-storage.md) — Server delivery, persistence, preview, and HTTP request policy.
+- [Sign-in](architecture/sign-in.md) — Optional sign-in with a Cardea v4 issuer, sessions, route access, and the credentials of each client.
 - [Web modules](architecture/web-modules.md) — Dependency direction, shared domain modules and acyclic imports across the web reader sources.
 
 ## specs/decisions
@@ -31,6 +32,7 @@ Run `nix develop -c just spec-check` to validate the specification and documenta
 - [ADR 0009: Stationary now-playing row](decisions/adr-0009-stationary-now-playing-row.md) — Replace the floating now-playing puck with a dock accessory row.
 - [ADR 0010: Directory-first global discovery](decisions/adr-0010-directory-first-global-discovery.md) — Pair directory-first browsing with global search and author-owned facets.
 - [ADR 0011: Scroll-safe static materials](decisions/adr-0011-scroll-safe-static-materials.md) — Keep scrolling shelf content and overlapping chrome free of live filters and blend modes.
+- [ADR 0012: Optional sign-in with Cardea](decisions/adr-0012-optional-cardea-sign-in.md) — Sign in with Cardea v4 inside LiveView, with server-side sessions in a separate SQLite file.
 
 ## specs/domains
 

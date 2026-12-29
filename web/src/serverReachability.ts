@@ -42,6 +42,16 @@ export function noteServerStatus(status: number): void {
   else noteServerReachable();
 }
 
+/** Marks an answer about sign-in rather than about the resource, such as the 503
+ *  that makes a reader keep a queued write (specs/architecture/sign-in.md). */
+export const SIGN_IN_HEADER = "x-liveview-auth";
+
+/** Record a completed fetch to the server by its response. */
+export function noteServerResponse(response: Response): void {
+  if (response.headers.get(SIGN_IN_HEADER) === "required") noteServerReachable();
+  else noteServerStatus(response.status);
+}
+
 export function onServerReachability(
   listener: (state: ServerReachability) => void,
 ): () => void {

@@ -82,6 +82,7 @@ WEB_PATHS = ("web", "tools")
 MODELS = {  # in the app's sources: their test
     "NativePlaybackQueue.swift": "native-playback.swift",
     "SnapshotHold.swift": "snapshot-hold.swift",
+    "SessionRoute.swift": "session-route.swift",
 }
 SERVER_PATHS = ("src", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
 GENERATED = {

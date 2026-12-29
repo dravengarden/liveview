@@ -170,6 +170,12 @@ static id lv_wk_init(id self, SEL _cmd, CGRect frame, id configuration) {
         if (navCls && [navCls respondsToSelector:installSel]) {
             ((void (*)(id, SEL, id))objc_msgSend)(navCls, installSel, wv);
         }
+        // Sign-in and the session of native requests (NativeSessionController.swift).
+        // Before the audio engine, which can load a track at once.
+        Class sessionCls = NSClassFromString(@"NativeSessionController");
+        if (sessionCls && [sessionCls respondsToSelector:installSel]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(sessionCls, installSel, wv);
+        }
         // Native AUDIO engine (LiveView media bridge → NativeAudioController):
         // decodes the audiobook in a native AVPlayer + owns the AVAudioSession +
         // MPRemoteCommandCenter + MPNowPlayingInfoCenter, with the web as a thin

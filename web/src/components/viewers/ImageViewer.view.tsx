@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Box } from "@mui/material";
 
-export function ImageView({ url, path }: { readonly url: string; readonly path: string }): ReactNode {
+export function ImageView({ url, path }: { readonly url: string; readonly path: string; readonly isolated?: boolean }): ReactNode {
   return (
     <Box
       sx={{

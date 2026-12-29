@@ -30,6 +30,7 @@ import {
   putFromUrl,
   setAllowsCellular,
 } from "./native-host.ts";
+import { setSessionToken } from "./session-token.ts";
 
 /** LiveView-store kinds protocol v1 must not grow. */
 const REJECTED_KINDS = [
@@ -290,4 +291,26 @@ test("existing native call sites keep protocol v1 wire shapes", async () => {
   assert.ok(haptics.includes("HOST_CMD_HAPTIC_SELECTION"));
   assert.ok(apiBase.includes("${HOST_ORIGIN}/origins"));
   assert.equal(apiBase.includes("lvsync://localhost/origins"), false);
+});
+
+test("the overlay download carries the session in a header, never in the URL", async () => {
+  const real = globalThis.fetch;
+  const calls: { url: string; authorization: string | null }[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({
+      url: String(input),
+      authorization: new Headers(init?.headers).get("Authorization"),
+    });
+    return new Response("ok");
+  }) as unknown as typeof fetch;
+  try {
+    await putFromUrl("assets/index-abc.js");
+    setSessionToken("secret", "https://reader.example");
+    await putFromUrl("assets/index-abc.js");
+  } finally {
+    setSessionToken(null, null);
+    globalThis.fetch = real;
+  }
+  assert.deepEqual(calls.map((call) => call.authorization), [null, "Bearer secret"]);
+  for (const call of calls) assert.doesNotMatch(call.url, /secret/);
 });
