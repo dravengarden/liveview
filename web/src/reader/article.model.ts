@@ -29,6 +29,7 @@ export const articleMount = Atom.make((get) => {
     fences,
     path: open ?? "",
     edition: { lang: shownIn.lang, rendition: shownIn.rendition },
+    section: shownIn.section,
     // As of this chapter: starting or stopping playback must not mount it again.
     narrated: narrates(get.once(transport).nowPlaying, open),
   });

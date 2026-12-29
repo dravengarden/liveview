@@ -70,8 +70,9 @@ export class ReaderNavigation extends Context.Service<ReaderNavigation, {
   readonly chapter: ReadableStore<ChapterState>;
   /** Open a file in a given edition and rendition. */
   readonly openFile: (path: string, lang: string, rendition: string, source: NavSource) => void;
-  /** Open a chapter of the current edition and rendition. */
-  readonly openChapter: (path: string, source: NavSource) => void;
+  /** Open a chapter of the current edition and rendition, at the section with
+   *  the id `section` if it has one, else where it was left. */
+  readonly openChapter: (path: string, source: NavSource, section?: string) => void;
   /** Load the shown chapter again after a failure. */
   readonly retry: () => void;
   /** Open a book, in the rendition last used for it unless one is given. */

@@ -69,16 +69,33 @@ export function chapterImage(currentPath: string | null, src: string): ChapterIm
 export type LinkTarget =
   /** Leave it to the browser. */
   | { readonly kind: "external" }
+  /** A place in the chapter on the page. */
   | { readonly kind: "anchor"; readonly id: string }
-  | { readonly kind: "chapter"; readonly path: string }
+  /** Another chapter, at one of its sections if the link names one. */
+  | { readonly kind: "chapter"; readonly path: string; readonly section?: string }
   /** A local reference the reader cannot open. */
   | { readonly kind: "none" };
 
+/** The id a `#…` names. The renderer percent-encodes the letters outside ASCII
+ *  in a link, but not in the id of the heading. */
+function fragmentId(fragment: string): string {
+  try {
+    return decodeURIComponent(fragment);
+  } catch {
+    return fragment; // A lone "%": the author wrote the id as it is.
+  }
+}
+
 export function linkTarget(currentPath: string | null, href: string): LinkTarget {
   if (href.startsWith("http://") || href.startsWith("https://")) return { kind: "external" };
-  if (href.startsWith("#")) return { kind: "anchor", id: href.slice(1) };
-  if (href.endsWith(".md") || href.endsWith(".markdown")) {
-    return { kind: "chapter", path: resolveDocPath(currentPath, href) };
+  const hash = href.indexOf("#");
+  const file = hash >= 0 ? href.slice(0, hash) : href;
+  const id = hash >= 0 ? fragmentId(href.slice(hash + 1)) : "";
+  if (hash === 0) return { kind: "anchor", id };
+  if (file.endsWith(".md") || file.endsWith(".markdown")) {
+    const path = resolveDocPath(currentPath, file);
+    if (id === "") return { kind: "chapter", path };
+    return path === currentPath ? { kind: "anchor", id } : { kind: "chapter", path, section: id };
   }
   return { kind: "none" };
 }
@@ -119,6 +136,8 @@ export interface ArticleInput extends ArticleHtml {
   readonly path: string;
   /** Which edition's images belong to the chapter. */
   readonly edition: Edition;
+  /** The id of the section that the link to this chapter named. */
+  readonly section?: string | undefined;
   /** Read-aloud was on this chapter when the input was made. */
   readonly narrated: boolean;
 }

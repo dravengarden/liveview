@@ -114,3 +114,14 @@ Navigation selection marks the viewed chapter only, independently of the
 playing chapter's marker. Reveal the playing chapter when present, otherwise
 the viewed chapter, expanding its ancestors when focus changes. Offline
 unavailable rows are dimmed, not removed.
+
+### req-rn0011: Links to a section
+
+A link to another chapter that names a section, `other.md#section`, opens the chapter at that section, also when its name is percent-encoded, and without a network when the chapter is downloaded. A link to a section of the chapter on the page only scrolls. While the chapter settles, the page stays at the section; neither the saved position nor one that arrives from the server takes the reader away until they have moved. The section is a place the page was put, not a position (req-rn0009), and belongs to that one move: the URL does not carry it, and Back, Forward and a relaunch restore the saved position. A section that the chapter does not have opens it as a link without one does. Read-along that is following keeps the scroll.
+
+- Verified-by: `test:web/src/reader/reader.test.tsx::document links resolve against the chapter that contains them`
+- Verified-by: `test:web/src/reader/section-links.test.ts::a link to a section opens a downloaded chapter there without a network`
+- Verified-by: `test:web/src/reader/section-links.test.ts::a link to a section with a Chinese name opens the chapter there`
+- Verified-by: `test:web/src/reader/section-links.test.ts::a link without a section, or to one that is gone, opens where the reader left off`
+- Verified-by: `test:web/src/reader/section-links.test.ts::a link to a section of its own chapter only scrolls`
+- Verified-by: `test:web/src/reader/section-links.test.ts::the page stays at the section while the chapter settles, until the reader moves on`

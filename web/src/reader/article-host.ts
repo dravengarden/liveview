@@ -19,7 +19,8 @@ export interface ArticleDeps {
   /** Told when a newer position from another device arrives for a chapter. */
   readonly watchPosition: (path: string, onArrive: () => void) => () => void;
   readonly saveScroll: (path: string, ratio: number) => void;
-  readonly openChapter: (path: string) => void;
+  /** `section` is the id of the heading that the link names. */
+  readonly openChapter: (path: string, section?: string) => void;
   readonly readAlong: Pick<ReadAlong, "attach" | "following">;
 }
 
@@ -63,7 +64,10 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
   const gestureUnderWay = (): boolean => Date.now() - gestureAt < GESTURE_LANDS_MS;
   let stopRestoring = (): void => undefined;
 
-  const update = (el: HTMLElement, { html, fences, path, edition, narrated }: ArticleInput): void => {
+  const update = (
+    el: HTMLElement,
+    { html, fences, path, edition, section, narrated }: ArticleInput,
+  ): void => {
     const redraw = (): void => {
       drawing += 1;
       if (scroller.current === el && input) update(el, input);
@@ -80,17 +84,34 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
       stopRestoring();
     };
 
-    // Put the page at the saved position. Content height settles asynchronously
-    // (syntax highlight, KaTeX, mermaid, images), so re-apply a few times.
+    // The section that the link to this chapter named, until the reader moves on
+    // from it. Null while the previous chapter's text is still on the page.
+    const namedSection = (): HTMLElement | null =>
+      section !== undefined && !moved && shown?.path === path
+        ? document.getElementById(section)
+        : null;
+    // Read-along owns the scroll while it is narrating this chapter and following.
+    const followsVoice = (): boolean => narrated && deps.readAlong.following.get();
+
+    // Put the page at that section, or at the saved position. Content height
+    // settles asynchronously (syntax highlight, KaTeX, mermaid, images), so
+    // re-apply a few times.
     const restore = (): void => {
       stopRestoring();
       restoring = true;
       restoredAt = Date.now();
       unsaved = false;
       const apply = (): void => {
+        const max = el.scrollHeight - el.clientHeight;
+        const heading = namedSection();
+        if (heading) {
+          heading.scrollIntoView({ behavior: "instant" });
+          placed = offset();
+          showProgress(max > 0 ? Math.min(1, placed / max) : 0);
+          return;
+        }
         // Read each time: the server's row may come just after the chapter.
         const ratio = deps.savedScroll(path) ?? 0;
-        const max = el.scrollHeight - el.clientHeight;
         el.scrollTop = max > 0 ? ratio * max : 0;
         placed = offset();
         showProgress(ratio);
@@ -245,6 +266,16 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
         },
       },
       {
+        // Diagrams drawn above the section have pushed it away. Before the next
+        // effect: a chapter that opens is placed there.
+        on: [drawing],
+        run: () => {
+          if (!namedSection() || followsVoice() || gestureUnderWay()) return;
+          noteScroll();
+          if (!moved) restore();
+        },
+      },
+      {
         // Restore the saved position when a document opens.
         on: [html, path],
         run: () => {
@@ -261,7 +292,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
           // the top instead of a stale saved position. A manual scroll flips
           // following off, after which a normal open restores again. Not an input
           // of this effect, so toggling follow never yanks a reader back.
-          if (!narrated || !deps.readAlong.following.get()) restore();
+          if (!followsVoice()) restore();
           return () => stopRestoring();
         },
       },
@@ -277,7 +308,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
             if (target.kind === "anchor") {
               document.getElementById(target.id)?.scrollIntoView({ behavior: "smooth" });
             } else if (target.kind === "chapter") {
-              deps.openChapter(target.path);
+              deps.openChapter(target.path, target.section);
             }
           };
           el.addEventListener("click", onClick);
