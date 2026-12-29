@@ -122,7 +122,7 @@ A group holds two to five named alternatives. Each panel has a block for its tit
 
 Fences and indented blocks keep their text. For a title and marked lines, write the opening fence followed by `ts title="Fold paper" {1,3-5}`. Numbers start at one and count blank lines. The caption, line numbers and controls are outside the code text. A shell or console listing can hold a curl command with a single-quoted JSON object or array after `-d`, `--data`, `--data-raw`, `--data-binary` or `--json`. The body gets JSON colours in place.
 
-The theme shows numbers for five lines or more, for a listing with marked lines, or when the fence asks for them with `ts line-numbers`. The `line:n` targets are always present. A host can show numbers on all listings with `.doc [data-number] { display: inline-block; }` or hide them all with `.doc [data-number] { display: none; }`.
+The theme shows numbers for five lines or more, for a listing with marked lines, or when the fence asks for them with `ts line-numbers`. The theme counts lines with CSS and gives each number an empty spoken alternative. The `line:n` targets are always present. A host can show numbers on all listings with `.doc [data-code] [data-target]::before { display: inline-block; }` or hide them all with `.doc [data-code] [data-target]::before { display: none; }`.
 
 `render` and `renderTree` take an optional `languages` array. It replaces the [defaults](src/languages/defaults.ts). Import `languages` and the `CodeLanguage` type from `liveview-renderer/languages` to extend them. Each entry supplies a name, aliases, display label, licence and a lazy TextMate grammar with the same name. Include notices for the grammar and its dependencies in `THIRD-PARTY-NOTICES`. An unknown name stays on plain code and gets one information report per occurrence. An unnamed block stays plain silently.
 
@@ -234,7 +234,7 @@ These attributes are a public contract, like the block ids. Everything else is p
 | Attribute | On | Meaning |
 |---|---|---|
 | `data-block`, `data-kind`, `data-line` | Every block | Its id, its kind (`prose`, `table`, `image`, `math`, `code`, `component`), and its line in the source |
-| `data-sourcepos` | Every top-level block | Its first line, as `12:1-12:1` |
+| `data-sourcepos` | Top-level containers without a block record | Their first line, as `12:1-12:1` |
 | `data-formula` | `span` or `code` | A formula or its fallback. Use the block record for its text instead of reading two copies from the visual and MathML trees |
 | `data-component` | Live root | Name and version, such as `note@1` |
 | `data-slot` | Slot wrapper | Slot name |
@@ -242,10 +242,9 @@ These attributes are a public contract, like the block ids. Everything else is p
 | `data-fallback` | `div` | Component fallback |
 | `data-code` | `figure` | The author’s language name, or empty |
 | `data-unnumbered` | `figure` | A short listing whose numbers the theme hides |
-| `data-number` | `span` | One-based line number displayed by the theme |
 | `data-target`, `data-marked` | `span` | Line key, with the second attribute on marked lines |
 | `data-token` | `span` | Code colour role in the theme |
-| `data-chrome` | Caption, copy button and number | Ignore for narration and copying |
+| `data-chrome` | Caption and copy button | Ignore for narration and copying |
 | `data-scroll` | `div` or `pre` | A box that may scroll sideways. The keyboard can reach it |
 | `data-table`, `data-drawing` | The same `div` | What is in it: one `table`, or one `svg` |
 | `data-align` | `th`, `td`, `div` | `left`, `center` or `right`, if the author chose it |
@@ -260,11 +259,11 @@ Speed is part of the contract. `just renderer-check` fails when one of these doe
 | Time for ordinary documents, as a multiple of a [reference loop](test/bench.ts) over 10,000 characters | English 1.3, Chinese 1.9, mixed 1.5 | 0.47, 0.89, 0.75 |
 | Time for four times the length, for ordinary documents and about 40 hostile ones. In step it is 4, with the square of the length 16 | 8 | 1 to 7.1 |
 | Core `base.css` after gzip | 700 bytes | 652 |
-| Core `theme.css` after gzip | 3,000 bytes | 2,755 |
+| Core `theme.css` after gzip | 3,000 bytes | 2,784 |
 | Diagram styles, font declaration and imports after gzip | 3,200 bytes | 2,785 |
 | Component styles after gzip | 2,700 bytes | 2,559 |
 | Inter WOFF2 | 50,000 bytes | 48,256 |
-| The package's own code, minified, after gzip | 54,000 bytes | 52,173 |
+| The package's own code, minified, after gzip | 54,000 bytes | 52,473 |
 | Language registry with grammars, minified and gzipped | 170,000 bytes | 159,807 |
 | Reader script, minified and gzipped | 15,000 bytes | 14,197 |
 | Contract with DOM lookup, minified and gzipped | 2,200 bytes | 1,229 |

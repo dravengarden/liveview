@@ -45,10 +45,7 @@ export function placeBlocks(blocks: readonly Block[], lang: string, components: 
   const ids = blockIds(found.map(({ record }) => record.hash));
   const anchorOf = createAnchors();
   const topLevel = new Set<Block | ListItem>(blocks.flatMap(withAligned));
-  const roots = new Map<Block | ListItem, RootAttributes>(
-    // Readers already installed look a top-level block up by its first line.
-    blocks.map((block) => [block, { "data-sourcepos": `${block.line}:1-${block.line}:1` }]),
-  );
+  const roots = new Map<Block | ListItem, RootAttributes>();
   const records: BlockRecord[] = [];
   const outline: OutlineEntry[] = [];
   for (const [index, { node, record }] of found.entries()) {
@@ -65,8 +62,12 @@ export function placeBlocks(blocks: readonly Block[], lang: string, components: 
       "data-block": block,
       "data-kind": record.kind,
       "data-line": record.line,
-      ...roots.get(node),
+
     });
+  }
+  // Containers without their own record still need a source anchor.
+  for (const block of blocks) {
+    if (!roots.has(block)) roots.set(block, { "data-sourcepos": `${block.line}:1-${block.line}:1` });
   }
   return {
     title: records.find((record) => record.tag === "h1")?.text ?? null,

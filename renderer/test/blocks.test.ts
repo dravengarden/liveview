@@ -101,7 +101,7 @@ test("a block keeps its id when it moves, and equal blocks are told apart", asyn
 test("every top-level block can be found by its first line", async () => {
   const page = pageOf(await render("# a\n\n- b\n- c\n\n> d\n\n---\n", { lang: "en" }));
   assert.deepEqual(
-    [...page.children].map((child) => child.getAttribute("data-sourcepos")),
-    ["1:1-1:1", "3:1-3:1", "6:1-6:1", "8:1-8:1"],
+    [...page.children].map((child) => child.getAttribute("data-line") ?? child.getAttribute("data-sourcepos")),
+    ["1", "3:1-3:1", "6:1-6:1", "8:1-8:1"],
   );
 });

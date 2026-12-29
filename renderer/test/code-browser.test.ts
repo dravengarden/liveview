@@ -73,10 +73,14 @@ test("short listings keep their targets and let the host control all gutters", a
       <main class="doc">${html}</main><output></output>
       <script>
         const listings = [...document.querySelectorAll("figure")];
-        const numbers = () => listings.map(fig => fig.querySelector("[data-number]").offsetWidth > 0);
+        const numbers = () => listings.map(fig => getComputedStyle(fig.querySelector("[data-target]"), "::before").display !== "none");
         const results = [numbers()];
         for (const fig of listings) {
           const button = fig.querySelector("button");
+          const selection = getSelection();
+          selection.selectAllChildren(fig.querySelector("code"));
+          if (selection.toString() !== fig.querySelector("code").textContent) throw Error("number in selection");
+          selection.removeAllRanges();
           button.hidden = false;
           const center = el => el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2;
           const header = fig.querySelector("figcaption");
@@ -87,7 +91,7 @@ test("short listings keep their targets and let the host control all gutters", a
         results.push(listings.map(fig => [...fig.querySelectorAll("[data-target]")].map(el => el.dataset.target)));
         const override = document.head.appendChild(document.createElement("style"));
         for (const display of ["inline-block", "none"]) {
-          override.textContent = ".doc [data-number] { display: " + display + "; }";
+          override.textContent = ".doc [data-code] [data-target]::before { display: " + display + "; }";
           results.push(numbers());
         }
         document.querySelector("output").textContent = JSON.stringify(results);

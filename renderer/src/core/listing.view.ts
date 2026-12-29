@@ -47,7 +47,7 @@ export function listingView(
     if (i) content.push("\n");
     content.push(element("span", {
       "data-target": `line:${i + 1}`, "data-marked": active > 0,
-    }, element("span", { "aria-hidden": "true", "data-chrome": "", "data-number": i + 1 }), tokens));
+    }, tokens));
     offset += line.length + 1;
   }
   return element("figure", { "data-code": block.language, "data-unnumbered": unnumbered },
