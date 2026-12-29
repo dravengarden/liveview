@@ -1,0 +1,280 @@
+/* The look of a document, on top of base.css. The host puts
+   `data-color-scheme="light"` or `"dark"` above the document. It changes the look
+   with the `--doc-*` tokens, or with rules of its own: see base.css for why they win. */
+
+:where(:root) {
+  /* Colours. `page` is the colour directly behind the content. */
+  --doc-page: #f6f3ee;
+  --doc-text: #242129;
+  --doc-muted: #6b666e;
+  --doc-line: #e2ddd5;
+  --doc-surface: #fffdf9;
+  --doc-accent: #754b86;
+  /* A marker stroke behind strong text. */
+  --doc-mark: transparent;
+  /* Behind images and drawings, which bring their own dark ink in every scheme. */
+  --doc-plate: #ffffff;
+  --doc-on-plate: #242129;
+
+  /* Letters */
+  --doc-font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", "PingFang SC",
+    "Noto Sans SC", "Noto Sans CJK SC", sans-serif;
+  --doc-font-title: var(--doc-font);
+  --doc-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --doc-size: 1rem;
+  --doc-leading: 1.8;
+  --doc-title-weight: 600;
+  --doc-title-leading: 1.35;
+  --doc-h1: 1.9em;
+  --doc-h2: 1.5em;
+  --doc-h3: 1.22em;
+  --doc-h4: 1.05em;
+  --doc-code-size: 0.86em;
+
+  /* Space: after a block, above and below a heading, between list items, before a
+     list or definition, in a table's cell. */
+  --doc-gap: 1em;
+  --doc-gap-title: 1.7em;
+  --doc-gap-under-title: 0.6em;
+  --doc-gap-item: 0.35em;
+  --doc-indent: 1.6em;
+  --doc-cell: 0.4em 0.8em;
+
+  /* Corners: cards; frames and callouts; code and small parts. */
+  --doc-corner: 20px;
+  --doc-corner-s: 14px;
+  --doc-corner-xs: 8px;
+  /* Height that the host's fixed header covers. */
+  --doc-top: 0px;
+
+  /* These have no value here, because they follow the colours of the element that
+     uses them. A theme may set them:
+     --doc-edge    the outline of anything framed      1px solid line
+     --doc-rule    lines inside a frame, and `<hr>`    1px solid line
+     --doc-quote   the line beside a quotation         3px solid, half accent
+     --doc-tint    behind code                         8% text
+     --doc-stripe  behind every second row             4% text */
+}
+
+:where([data-color-scheme="dark"]) {
+  --doc-page: #11131a;
+  --doc-text: #f2efe9;
+  --doc-muted: #a4a1aa;
+  --doc-line: #30343e;
+  --doc-surface: #1a1d26;
+  --doc-accent: #b99be6;
+  --doc-plate: #e6e6ea;
+}
+
+@media (max-width: 599px) {
+  :where(:root) {
+    --doc-h1: 1.6em;
+    --doc-h2: 1.32em;
+  }
+}
+
+:where(.doc) {
+  color: var(--doc-text);
+  font: 400 var(--doc-size) / var(--doc-leading) var(--doc-font);
+}
+
+:where(.doc) :is(p, ul, ol, dl, blockquote, figure, details, div:where([data-scroll])) {
+  margin: 0 0 var(--doc-gap);
+}
+
+:where(.doc) :is(p, li, dd, figcaption) {
+  text-wrap: pretty;
+}
+
+:where(.doc) :is(h1, h2, h3, h4, h5, h6) {
+  margin: var(--doc-gap-title) 0 var(--doc-gap-under-title);
+  color: var(--doc-text);
+  font: var(--doc-title-weight) 1em / var(--doc-title-leading) var(--doc-font-title);
+  text-wrap: balance;
+  scroll-margin-top: calc(var(--doc-top) + 1rem);
+}
+
+:where(.doc) h1 {
+  font-size: var(--doc-h1);
+  line-height: calc(var(--doc-title-leading) - 0.1);
+}
+
+:where(.doc) h2 {
+  font-size: var(--doc-h2);
+}
+
+:where(.doc) h3 {
+  font-size: var(--doc-h3);
+}
+
+:where(.doc) h4 {
+  font-size: var(--doc-h4);
+}
+
+:where(.doc) h6 {
+  color: var(--doc-muted);
+}
+
+:where(.doc) strong {
+  background: linear-gradient(transparent 64%, var(--doc-mark) 64% 92%, transparent 92%);
+  font-weight: 600;
+}
+
+:where(.doc) a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--doc-accent);
+  text-decoration-thickness: 0.1em;
+  text-underline-offset: 0.2em;
+}
+
+:where(.doc) :is(a, summary, div:where([data-scroll])):where(:focus-visible) {
+  outline: 2px solid var(--doc-accent);
+  outline-offset: 3px;
+}
+
+:where(.doc) code {
+  padding: 0.14em 0.36em;
+  border-radius: var(--doc-corner-xs);
+  background: var(--doc-tint, color-mix(in srgb, var(--doc-text) 8%, transparent));
+  font: var(--doc-code-size) var(--doc-font-mono);
+}
+
+:where(.doc) blockquote {
+  padding-left: 1.1em;
+  border-left: var(--doc-quote, 3px solid color-mix(in srgb, var(--doc-accent) 50%, var(--doc-line)));
+}
+
+:where(.doc) :is(ul, ol) {
+  padding-left: var(--doc-indent);
+}
+
+:where(.doc li) + li {
+  margin-top: var(--doc-gap-item);
+}
+
+:where(.doc) li::marker {
+  color: var(--doc-muted);
+}
+
+:where(.doc) li:where([data-task]) {
+  list-style: none;
+}
+
+:where(.doc li[data-task]) > input {
+  width: 1em;
+  height: 1em;
+  margin: 0 0.5em 0 -1.5em;
+  vertical-align: -0.1em;
+  accent-color: var(--doc-accent);
+}
+
+:where(.doc) :is(sub, sup) {
+  font-size: 0.75em;
+  line-height: 0;
+}
+
+:where(.doc) small {
+  font-size: 0.86em;
+}
+
+:where(.doc) mark {
+  background: color-mix(in srgb, var(--doc-accent) 24%, transparent);
+  color: inherit;
+}
+
+:where(.doc) kbd {
+  padding: 0.14em 0.4em;
+  border: var(--doc-rule, 1px solid var(--doc-line));
+  border-radius: var(--doc-corner-xs);
+  background: var(--doc-surface);
+  font: 0.82em var(--doc-font-mono);
+}
+
+:where(.doc) div:where([data-table]) {
+  width: fit-content;
+  border: var(--doc-edge, 1px solid var(--doc-line));
+  border-radius: var(--doc-corner-xs);
+}
+
+/* The box draws the frame, so it stays in place while the table scrolls. */
+:where(.doc) table {
+  border: hidden;
+  border-collapse: collapse;
+  line-height: 1.6;
+}
+
+:where(.doc) :is(th, td) {
+  padding: var(--doc-cell);
+  border: var(--doc-rule, 1px solid var(--doc-line));
+  vertical-align: top;
+}
+
+:where(.doc) th {
+  font-weight: 600;
+}
+
+:where(.doc) th:where(:not([data-align])) {
+  text-align: left;
+}
+
+:where(.doc tbody) tr:where(:nth-child(even)) {
+  background: var(--doc-stripe, color-mix(in srgb, var(--doc-text) 4%, transparent));
+}
+
+:where(.doc) :is(img, div:where([data-drawing])) {
+  border-radius: var(--doc-corner-xs);
+  background: var(--doc-plate);
+  color: var(--doc-on-plate);
+}
+
+:where(.doc) img {
+  vertical-align: middle;
+}
+
+:where(.doc) div:where([data-drawing]) {
+  padding: 0.5rem;
+}
+
+:where(.doc [data-drawing]) > svg {
+  margin: 0 auto;
+}
+
+:where(.doc) figcaption {
+  margin-top: 0.6em;
+  color: var(--doc-muted);
+  font-size: 0.9em;
+}
+
+:where(.doc) summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+:where(.doc details[open]) > summary {
+  margin-bottom: 0.6em;
+}
+
+:where(.doc) dt {
+  font-weight: 600;
+}
+
+:where(.doc) dd {
+  margin: 0 0 0.6em var(--doc-indent);
+}
+
+:where(.doc) hr {
+  margin: 2.2em 0;
+  border: 0;
+  border-top: var(--doc-rule, 1px solid var(--doc-line));
+}
+
+/* No space at the edges of the document, or of a block that holds blocks. */
+:where(.doc) > :is(h1, h2, h3, h4, h5, h6, hr):where(:first-child) {
+  margin-top: 0;
+}
+
+:where(.doc, .doc :is(blockquote, li, th, td, dd, figure, details, [data-align])) >
+  :is(h1, h2, h3, h4, h5, h6, p, ul, ol, dl, blockquote, figure, details, div, hr, summary, figcaption, dd):where(:last-child) {
+  margin-bottom: 0;
+}

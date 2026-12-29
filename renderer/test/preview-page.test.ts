@@ -4,7 +4,7 @@ import { render } from "../src/entry.ts";
 import { previewPage } from "../tools/preview-page.ts";
 
 test("the page shows the document and its problems, and loads nothing", async () => {
-  const page = await previewPage(await render("# a < b\n\n![c](d.png)\n\n[e](javascript:f)", { lang: 'e"n' }), new Map([["d.png", "data:,x"]]));
+  const page = await previewPage(await render("# a < b\n\n![c](d.png)\n\n[e](javascript:f)", { lang: 'e"n' }), { images: new Map([["d.png", "data:,x"]]) });
   assert.ok(page.includes("<title>a &lt; b</title>"));
   assert.ok(page.includes('<html lang="e&quot;n"'));
   assert.ok(page.includes("error, line 5, column 1"));

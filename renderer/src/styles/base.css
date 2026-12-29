@@ -1,0 +1,56 @@
+/* Keeps a document from breaking the page, and nothing else: no colour, no font, no
+   spacing. The host puts the rendered blocks in an element with the class `doc`.
+
+   Every selector here and in theme.css counts as one element, so any rule of a host
+   with a class wins, and so does a later rule for the element alone. It is not less
+   than that, because a reset such as `* { margin: 0 }` must not win. The element with
+   the class `doc` itself counts nothing. */
+
+:where(.doc) {
+  overflow-wrap: break-word;
+}
+
+:where(.doc) img {
+  max-width: 100%;
+  height: auto;
+}
+
+:where(.doc) code {
+  overflow-wrap: anywhere;
+}
+
+/* What may be wider than the column scrolls in a box of its own. */
+:where(.doc) div:where([data-scroll]) {
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+/* On a phone a drawing scrolls before its words get too small to read. */
+:where(.doc [data-drawing]) > svg {
+  display: block;
+  max-width: max(100%, 40rem);
+  height: auto;
+}
+
+/* A column of a table does not shrink to one letter. */
+:where(.doc) :is(th, td) {
+  min-width: 4.5em;
+}
+
+:where(.doc :is(th, td)) code {
+  overflow-wrap: break-word;
+}
+
+:where(.doc) :is(div, th, td):where([data-align="left"]) {
+  text-align: left;
+}
+
+:where(.doc) :is(div, th, td):where([data-align="center"]) {
+  text-align: center;
+}
+
+:where(.doc) :is(div, th, td):where([data-align="right"]) {
+  text-align: right;
+}
