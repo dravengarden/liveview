@@ -103,6 +103,7 @@ fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((pixels(w)?, pixels(h)?))
 }
 
+pub(crate) const INTERACTIVE: &str = "interactive.js";
 pub(crate) type Resources = BTreeMap<String, Resource>;
 
 pub(crate) fn runtime() -> Result<(Resources, BTreeMap<String, String>), String> {
@@ -111,7 +112,7 @@ pub(crate) fn runtime() -> Result<(Resources, BTreeMap<String, String>), String>
         serde_json::from_slice(&fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?)
             .map_err(|e| format!("{}: {e}", path.display()))?;
     let mut resources = Resources::new();
-    for name in ["client.js", "style.css", "math.css"] {
+    for name in ["client.js", INTERACTIVE, "style.css", "math.css"] {
         let bytes = bundle
             .get(name)
             .ok_or_else(|| format!("missing renderer resource {name}"))?
@@ -162,7 +163,25 @@ pub(crate) async fn encode(
     if let Some(p) = parsed.problems.iter().find(|p| p.level == "error") {
         return Err(format!("{}: {}", p.line, p.message));
     }
+    // The reader verifies and installs one client.js. Only the publisher
+    // knows its two variants. Look inside opening tags, never prose or code.
     let mut resources = runtime.clone();
+    let interactive = resources
+        .remove(INTERACTIVE)
+        .ok_or("missing interactive client")?;
+    if parsed.html.split("<section ").skip(1).any(|section| {
+        section
+            .split_once('>')
+            .is_some_and(|(attrs, _)| attrs.contains(r#"data-component="interactive-view@1""#))
+    }) {
+        resources.insert(
+            "client.js".into(),
+            Resource {
+                name: "client.js".into(),
+                ..interactive
+            },
+        );
+    }
     if !parsed.html.contains(" data-formula=") {
         resources.remove("math.css");
     }

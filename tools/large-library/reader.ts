@@ -18,7 +18,7 @@ await Bun.file(store).delete();
 const blob = (body: string) => ({
   hash: digest(body), body,
 });
-const files = Object.entries(assets).map(([name, data]) => ({ ...blob(data), name }));
+const files = Object.entries(assets).filter(([name]) => name !== "interactive.js").map(([name, data]) => ({ ...blob(data), name }));
 const chapter = (n: number) => `${slugOf(1)}/${chapterName(n)}`;
 const versions: { hash: string; body: string; path: string; dependencies: string[] }[] = [];
 // At least as much HTML as the largest published chapter, with math, text

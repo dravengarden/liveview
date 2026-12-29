@@ -1,5 +1,25 @@
 import { enhance as start, type Behaviours, type Behaviour, type ControlStore } from "liveview-renderer/client";
 
+// This constant comes only from the verified publication module. A book
+// supplies JSON for the controls and can never supply executable bytes.
+declare const VIEWER_GZIP: string;
+type Viewer = typeof import("./legacy.tsx");
+let pending: Promise<Viewer> | undefined;
+
+async function loadViewer(): Promise<Viewer> {
+  const binary = atob(VIEWER_GZIP);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const code = await new Response(stream).arrayBuffer();
+  const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+  try {
+    return await import(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 function install(host: HTMLElement, _root: ParentNode, store?: ControlStore) {
   let dispose: (() => void) | undefined;
   let stopped = false;
@@ -8,7 +28,7 @@ function install(host: HTMLElement, _root: ParentNode, store?: ControlStore) {
     if (stopped) return;
     observer?.disconnect();
     try {
-      const { mount } = await import("./legacy.tsx");
+      const { mount } = await (pending ??= loadViewer());
       if (!stopped) dispose = mount(host, store);
     } catch {
       // Keep the complete static table if the client cannot start.
