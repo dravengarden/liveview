@@ -22,6 +22,7 @@ import {
   setReplicaRemote,
 } from "../mod.ts";
 import { resetPathIndex } from "../path-index.ts";
+import { keptReads } from "../resolve.ts";
 import { forgetFullDevice } from "../storage.ts";
 import { resetFillState } from "../sync.ts";
 import { type LibraryServer, libraryServer, type PublishedFile } from "./library.ts";
@@ -90,6 +91,9 @@ export async function startDevice(): Promise<Device> {
       await initReplica("eager");
     },
     async close() {
+      // A body still being stored would hold up the next test that waits for one.
+      idb.factory.answerWithheld();
+      await keptReads();
       uninstall();
       resetFillState();
       setReplicaOfflineProbe(() => false);
