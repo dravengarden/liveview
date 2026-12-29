@@ -107,6 +107,16 @@ pub(crate) async fn speech_book(state: &AppState, slug: &str) -> Result<serde_js
                 options.bitrate_kbps.unwrap_or(96)
             };
             let mut chapter = serde_json::json!({"id":format!("{rendition}/{}/{}",source.lang,source.rel_path),"default_voice":default,"voices":choices,"effective":{"default_voice":default,"bitrate_kbps":bitrate,"speed_percent":options.speed_percent.unwrap_or(100),"sources":effective.sources},"encoding":{"container":"caf","codec":"mp3","sample_rate_hz":24000,"channels":1,"bitrate_kbps":bitrate,"speed_percent":options.speed_percent.unwrap_or(100)}});
+            // An imported timeline is independent of the synthesizer's
+            // available voices. Older readers retain the ordinary default.
+            if source.marks_mime.as_deref() == Some(crate::store::bodies::BUNDLE_MIME) {
+                chapter["recording"] = serde_json::json!({
+                    "id": default, "label": speech::label(&default), "status": "ready",
+                    "audio_hash": source.audio_hash, "marks_hash":source.marks_hash,
+                    "bytes":source.audio_size
+                });
+                chapter["encoding"]["container"] = "mp3".into();
+            }
             if source.silent {
                 chapter["silent"] = true.into();
             } else if recipes.is_empty() {

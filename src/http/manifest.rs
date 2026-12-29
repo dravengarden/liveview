@@ -145,9 +145,14 @@ pub(crate) async fn api_manifest_book(
             Ok(value) => value,
             Err(error) => return store_unavailable("documents", error),
         };
-        for entry in &mut arr {
+        for (entry, c) in arr.iter_mut().zip(&chapters) {
             if let Some(page) = pages.remove(&format!("{slug}/{}", entry["id"].as_str().unwrap())) {
                 entry["document"] = page;
+                if c.marks_mime.as_deref() == Some(bodies::BUNDLE_MIME) {
+                    entry["audio"]["bundle"] = serde_json::json!({
+                        "hash": c.marks_hash, "bytes": c.marks_size, "mime": bodies::BUNDLE_MIME,
+                    });
+                }
             }
         }
     }
@@ -395,19 +400,25 @@ pub(crate) async fn api_dag(
             }
         }
         if let Some(h) = &c.audio_hash {
-            // Canonical CAF makes the manifest hash, stored object, served bytes,
+            // Canonical audio makes the manifest hash, stored object, served bytes,
             // native cache key, and integrity identity the SAME value.
             resources.push(serde_json::json!({
                 "path": format!("{doc}#audio"), "hash": h, "kind": "audio",
                 "bytes": c.audio_size.unwrap_or(0),
                 "url": format!("/api/audio?{q}"),
             }));
+            if c.marks_mime.as_deref() == Some(bodies::BUNDLE_MIME) {
+                resources.last_mut().unwrap()["mime"] = "audio/mpeg".into();
+            }
         }
         if let Some(h) = &c.marks_hash {
             resources.push(serde_json::json!({
                 "path": format!("{doc}#marks"), "hash": h, "kind": "marks",
                 "bytes": c.marks_size.unwrap_or(0), "url": format!("/api/blob/{h}"),
             }));
+            if c.marks_mime.as_deref() == Some(bodies::BUNDLE_MIME) {
+                resources.last_mut().unwrap()["mime"] = bodies::BUNDLE_MIME.into();
+            }
         }
         if let Some(h) = &c.asset_hash {
             resources.push(serde_json::json!({

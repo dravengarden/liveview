@@ -9,6 +9,7 @@ use std::io::{Read, Write};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use serde::{Deserialize, Serialize};
 
+pub const BUNDLE_MIME: &str = "application/vnd.narrakit.bundle+json";
 pub const BODY_MIME: &str = "application/vnd.liveview.body+gzip";
 pub const DOCUMENT_MIME: &str = "application/vnd.liveview.body+gzip; version=2";
 pub const PACK_MIME: &str = "application/vnd.liveview.pack+gzip";
