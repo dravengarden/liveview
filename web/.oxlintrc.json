@@ -1,0 +1,28 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // The rules of specs/architecture/typescript.md that nothing in src/ breaks.
+  "rules": {
+    "typescript/no-explicit-any": "error",
+    "typescript/ban-ts-comment": "error",
+    // An empty `catch` needs the reason as a comment.
+    "eslint/no-empty": "error",
+    "eslint/no-restricted-imports": ["error", {
+      "paths": [{
+        "name": "effect",
+        "importNames": ["Brand"],
+        "message": "Brand with a plain TypeScript guard, which a domain module can use."
+      }]
+    }],
+    "eslint/no-restricted-properties": ["error", {
+      "object": "Schema",
+      "property": "TaggedError",
+      "message": "Use Data.TaggedError: the reader encodes no errors."
+    }],
+    // New barrels only; see the overrides.
+    "oxc/no-barrel-file": ["error", { "threshold": 0 }]
+  },
+  "overrides": [{
+    "files": ["src/**/mod.ts", "src/**/index.ts", "src/native-host.ts"],
+    "rules": { "oxc/no-barrel-file": "off" }
+  }]
+}
