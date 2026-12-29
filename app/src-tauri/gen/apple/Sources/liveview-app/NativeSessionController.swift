@@ -38,6 +38,26 @@ enum NativeSession {
     lock.unlock()
   }
 
+  /// Take up what the Keychain has.
+  static func set(_ kept: SessionEntry) {
+    lock.lock()
+    token = kept.token
+    servers.formUnion(kept.servers)
+    lock.unlock()
+  }
+
+  /// What the Keychain should have for `token`.
+  static func entry(_ token: String) -> SessionEntry {
+    lock.lock()
+    defer { lock.unlock() }
+    return SessionEntry(token: token, servers: servers)
+  }
+
+  /// For every native request that carries the token and needs no delegate of its own.
+  static let urlSession = URLSession(
+    configuration: .default, delegate: SameOriginRedirects.shared, delegateQueue: nil
+  )
+
   private static func credential(_ url: URL) -> String? {
     lock.lock()
     defer { lock.unlock() }
@@ -53,6 +73,16 @@ enum NativeSession {
       return AVPlayerItem(url: url)
     }
     return AVPlayerItem(asset: AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: [cookie]]))
+  }
+}
+
+extension WKScriptMessage {
+  /// The first thing that every message handler asks.
+  var isFromReader: Bool {
+    let origin = frameInfo.securityOrigin
+    return SessionRoute.isReader(
+      mainFrame: frameInfo.isMainFrame, scheme: origin.protocol, host: origin.host
+    )
   }
 }
 
@@ -76,12 +106,11 @@ enum NativeSession {
     self.webView = webView
     super.init()
     // Playback restored before the page is up still needs it.
-    if case .token(let token) = SessionKeychain.read() { NativeSession.set(token) }
+    if case .entry(let kept) = SessionKeychain.read() { NativeSession.set(kept) }
   }
 
   public func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-    // The handler is visible to every frame, and a chapter can embed a page.
-    guard m.frameInfo.isMainFrame, m.frameInfo.securityOrigin.protocol == "lvsync",
+    guard m.isFromReader,
           let body = m.body as? [String: Any], let kind = body["kind"] as? String,
           let data = body["data"] as? [String: Any], let id = data["id"] as? String
     else { return }
@@ -89,9 +118,12 @@ enum NativeSession {
     switch kind {
     case "read":
       switch SessionKeychain.read() {
-      case .token(let token):
-        NativeSession.set(token)
-        reply(id, ["token": token])
+      case .entry(let kept):
+        NativeSession.set(kept)
+        // The widget learns of a new route from the entry.
+        let current = NativeSession.entry(kept.token)
+        if current != kept { _ = SessionKeychain.store(current) }
+        reply(id, ["token": kept.token])
       case .none:
         NativeSession.set(nil)
         reply(id, [:])
@@ -100,7 +132,7 @@ enum NativeSession {
       }
     case "store":
       guard let token = data["token"] as? String, SessionRoute.isToken(token),
-            SessionKeychain.store(token) else { return reply(id, ["ok": false]) }
+            SessionKeychain.store(NativeSession.entry(token)) else { return reply(id, ["ok": false]) }
       NativeSession.set(token)
       reply(id, ["ok": true])
     case "clear":

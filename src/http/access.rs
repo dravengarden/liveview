@@ -117,7 +117,7 @@ impl SessionWatch {
     pub(crate) async fn ended(self) {
         loop {
             tokio::time::sleep(SOCKET_CHECK).await;
-            if let Ok(None) = self.auth.session(&self.token, now()).await {
+            if let Ok(None) = self.auth.check(&self.token, now()).await {
                 return;
             }
         }
@@ -194,7 +194,14 @@ impl Gate {
                 cookie
             }
         };
-        match self.auth.session(&token, now()).await {
+        // What a page left open does by itself is not use: its socket, which comes
+        // back after every interruption, and its telemetry.
+        let found = if matches!(access, Access::Socket | Access::Ingest) {
+            self.auth.check(&token, now()).await
+        } else {
+            self.auth.session(&token, now()).await
+        };
+        match found {
             Ok(Some(session)) => Ok((token, session)),
             Ok(None) => Err(Refusal::SignInRequired),
             Err(error) => {

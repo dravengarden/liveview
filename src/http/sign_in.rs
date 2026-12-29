@@ -85,7 +85,8 @@ fn failed(app: bool, failure: Failure, cookies: impl IntoIterator<Item = HeaderV
 }
 
 /// `GET /auth/session`: whether this client is signed in. Answers everyone, so that
-/// a reader can tell "signed out" from "no server".
+/// a reader can tell "signed out" from "no server". Not use of the session: a reader
+/// also asks whenever its socket is interrupted.
 async fn session(Extension(gate): Extension<Arc<Gate>>, headers: HeaderMap) -> Response {
     let token = headers
         .get(header::AUTHORIZATION)
@@ -94,7 +95,7 @@ async fn session(Extension(gate): Extension<Arc<Gate>>, headers: HeaderMap) -> R
         .map(str::to_owned)
         .or_else(|| cookie(&headers, SESSION_COOKIE));
     let session = match token {
-        Some(token) => match gate.auth.session(&token, now()).await {
+        Some(token) => match gate.auth.check(&token, now()).await {
             Ok(session) => session,
             Err(error) => return store_failed(&error),
         },

@@ -14,7 +14,11 @@ CREATE TABLE IF NOT EXISTS sign_ins (
   request_id TEXT UNIQUE,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
-  used_at INTEGER
+  used_at INTEGER,
+  -- Set by "revoke all" on every sign-in there is, taken or not. What an approval
+  -- creates asks for it, so a sign-in that was waiting for the issuer gives nothing.
+  -- A mark on the row, not a time to compare with: one second can hold both.
+  revoked_at INTEGER
 ) STRICT;
 CREATE INDEX IF NOT EXISTS sign_ins_created ON sign_ins (created_at);
 

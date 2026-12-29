@@ -81,7 +81,7 @@ import WebKit
   // MARK: Message handling (main thread)
 
   public func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-    guard let body = m.body as? [String: Any], let type = body["type"] as? String else { return }
+    guard m.isFromReader, let body = m.body as? [String: Any], let type = body["type"] as? String else { return }
     switch type {
     case "push": handlePush()
     case "pop": handlePop()

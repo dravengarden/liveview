@@ -63,8 +63,14 @@ The app MUST sign in through the system's browser session. It sends an S256 chal
 
 A session ends after its idle time, after its maximum time, on sign-out, or when revoked for one device or for all (`/auth/logout`, `liveview sessions revoke`). An open WebSocket MUST close with 4401 within a minute of that. Only hashes of tokens are stored.
 
+Idle time runs from the last use. Every request for content or state is use, including the regular checks of a page that is visible. A hidden page polls nothing. What a page left open does regardless is not use: opening and holding the WebSocket, telemetry, and `/auth/session`, which a reader also asks when its socket is interrupted.
+
+Revoking everything also ends each sign-in under way, up to one whose code the issuer is checking at that moment: the session or handoff is inserted only if its sign-in was not revoked, in the same statement.
+
 - Verified-by: `test:src/auth/sqlite.rs::sessions_end_by_idleness_age_and_revocation`
 - Verified-by: `test:src/http/access_tests.rs::a_socket_needs_a_session_and_closes_when_it_is_revoked`
+- Verified-by: `test:src/http/access_tests.rs::a_page_left_open_does_not_keep_an_idle_session`
+- Verified-by: `test:src/auth/sqlite.rs::revoking_everything_also_ends_a_sign_in_that_waits_for_the_issuer`
 
 ### req-sg0007: Storage that D1 can run
 
@@ -131,6 +137,13 @@ A browser sends its cookie with everything. The app's page and server have diffe
 | Audio downloads, lock-screen artwork, widget snapshot | `Authorization` (`NativeSession`) |
 | Widget process | `Authorization` from the shared Keychain group; without that entitlement, the snapshot it has |
 
+The Keychain entry holds the token together with the servers that the reader's page named. The widget MUST ask that entry whether its server may have the token; the address in the shared defaults decides nothing.
+
+Every script message handler of the app MUST ignore messages that do not come from the main frame at `lvsync://localhost`, because a chapter can embed a page of its own.
+
+The server never redirects these requests. The Rust host follows no redirect, and native `URLSession` requests follow none to another origin. `AVPlayer` offers no hook for this. Its cookie is bound to the server's host, so another host does not get it, but another port of that host would.
+
+- Verified-by: `test:app/src-tauri/src/host.rs::a_redirect_is_refused_and_never_followed`
 - Verified-by: `test:web/src/session.test.ts::only the chosen server, over a private route, sees the app's token`
 - Verified-by: `test:web/src/session.test.ts::requests carry the token beside their own headers`
 - Verified-by: `test:web/src/session-clients.test.ts::the app's images and files arrive with its session`

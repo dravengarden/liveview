@@ -59,7 +59,7 @@ import WebKit
   // MARK: web → native (now-playing + state)
 
   public func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-    guard let body = m.body as? [String: Any], let kind = body["kind"] as? String else { return }
+    guard m.isFromReader, let body = m.body as? [String: Any], let kind = body["kind"] as? String else { return }
     switch kind {
     case "nowplaying": setNowPlaying(body["data"] as? [String: Any])
     case "state": setState(body["data"] as? [String: Any])

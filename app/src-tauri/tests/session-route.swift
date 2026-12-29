@@ -60,6 +60,43 @@ struct SessionRouteTests {
     check(!SessionRoute.isSignIn(URL(string: "http://reader.example/auth/start")!), "without TLS")
     check(SessionRoute.isToken(token), "a token")
     check(!SessionRoute.isToken("short") && !SessionRoute.isToken(token + ";"), "not a token")
+
+    // Script messages: the reader's own page, not what a chapter embeds.
+    check(SessionRoute.isReader(mainFrame: true, scheme: "lvsync", host: "localhost"), "reader")
+    check(!SessionRoute.isReader(mainFrame: false, scheme: "lvsync", host: "localhost"), "frame")
+    check(!SessionRoute.isReader(mainFrame: true, scheme: "lvsync", host: "evil"), "other host")
+    check(!SessionRoute.isReader(mainFrame: true, scheme: "https", host: "localhost"), "website")
+    check(!SessionRoute.isReader(mainFrame: false, scheme: "", host: ""), "opaque origin")
+
+    // The widget: an address in the shared defaults is not a server the app accepted.
+    let entry = SessionEntry(token: token, servers: ["https://reader.example"])
+    check(entry.token(for: url) == token, "the widget asks the app's server")
+    check(entry.token(for: URL(string: "https://evil.example/api/books")!) == nil, "named only")
+    check(SessionEntry(token: token, servers: []).token(for: url) == nil, "no server, no token")
+    check(entry.data.flatMap(SessionEntry.init(data:)) == entry, "the entry survives the Keychain")
+    check(SessionEntry(data: Data(token.utf8)) == nil, "a token without its servers")
+    check(
+      SessionEntry(token: "short", servers: []).data.flatMap(SessionEntry.init(data:)) == nil,
+      "an entry without a token"
+    )
+
+    // Redirects.
+    func redirect(_ to: String) -> URLRequest? {
+      let answer = HTTPURLResponse(url: url, statusCode: 302, httpVersion: nil, headerFields: nil)!
+      var followed: URLRequest?
+      SameOriginRedirects.shared.urlSession(
+        URLSession.shared, task: URLSession.shared.dataTask(with: url),
+        willPerformHTTPRedirection: answer, newRequest: URLRequest(url: URL(string: to)!)
+      ) { followed = $0 }
+      return followed
+    }
+    check(redirect("https://reader.example/api/other") != nil, "the same server")
+    for address in [
+      "https://evil.example/api/audio", "http://reader.example/api/audio",
+      "https://reader.example:8443/api/audio", "https://a@reader.example/api/audio",
+    ] {
+      check(redirect(address) == nil, "no redirect to \(address)")
+    }
     print("session route: ok")
   }
 }

@@ -83,9 +83,14 @@ fn successful_response(
     let response = result.map_err(|error| FetchFailure {
         message: error.to_string(),
     })?;
-    response.error_for_status().map_err(|error| FetchFailure {
-        message: error.to_string(),
-    })
+    // A redirect is not followed, and its body is not the file.
+    if response.status().is_success() {
+        Ok(response)
+    } else {
+        Err(FetchFailure {
+            message: format!("HTTP {}", response.status()),
+        })
+    }
 }
 
 /// Whether the page's session may take this route: encrypted, or inside this
@@ -409,6 +414,8 @@ fn http_client(connect_ms: u64, timeout_s: u64) -> reqwest::Client {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_millis(connect_ms))
         .timeout(Duration::from_secs(timeout_s))
+        // The server never redirects these requests, and they carry the session.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap_or_default()
 }
@@ -824,6 +831,41 @@ pub fn handle<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_redirect_is_refused_and_never_followed() {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for answer in [
+                format!("302 Found\r\nLocation: http://{address}/elsewhere"),
+                "200 OK".to_string(),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0; 2048];
+                let read = stream.read(&mut request).unwrap();
+                let line = String::from_utf8_lossy(&request[..read]);
+                asked.push(line.split(' ').nth(1).unwrap_or_default().to_owned());
+                let head =
+                    format!("HTTP/1.1 {answer}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                stream.write_all(head.as_bytes()).unwrap();
+            }
+            asked
+        });
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let client = http_client(2_000, 5);
+            let get = |path: &str| client.get(format!("http://{address}{path}")).send();
+            assert!(successful_response(get("/moved").await).is_err());
+            assert!(successful_response(get("/file").await).is_ok());
+        });
+        assert_eq!(server.join().unwrap(), ["/moved", "/file"]);
+    }
 
     fn now_ms() -> u128 {
         std::time::SystemTime::now()

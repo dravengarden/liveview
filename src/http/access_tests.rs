@@ -562,6 +562,47 @@ mod socket {
     }
 
     #[tokio::test]
+    async fn a_page_left_open_does_not_keep_an_idle_session() {
+        let server = server().await;
+        let cookie = server.browser().await;
+        let file = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(server.dir.path().join("auth.sqlite"));
+        let database = sqlx::SqlitePool::connect_with(file).await.unwrap();
+        // Last used so long ago that any use is written down.
+        sqlx::query("UPDATE sessions SET seen_at = seen_at - 7200, idle_until = idle_until - 7200")
+            .execute(&database)
+            .await
+            .unwrap();
+        let used = || async {
+            sqlx::query_scalar::<_, i64>("SELECT seen_at FROM sessions")
+                .fetch_one(&database)
+                .await
+                .unwrap()
+        };
+        let before = used().await;
+
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = server.app.clone();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let own = format!("Cookie: {cookie}\r\nOrigin: {ORIGIN}\r\n");
+        let (head, _socket) = open(address, &own).await;
+        assert!(head.starts_with("http/1.1 101"));
+        assert_eq!(used().await, before, "connecting is not use");
+        // Long enough for several checks of the open socket.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(used().await, before, "nor is staying connected");
+        let state = server.get("/auth/session", &[("cookie", &cookie)]).await;
+        assert_eq!(json(state).await["signed_in"], true);
+        assert_eq!(used().await, before, "nor is asking about the session");
+
+        server.get("/api/books", &[("cookie", &cookie)]).await;
+        assert!(used().await > before, "reading is");
+    }
+
+    #[tokio::test]
     async fn a_socket_needs_a_session_and_closes_when_it_is_revoked() {
         let server = server().await;
         let cookie = server.browser().await;

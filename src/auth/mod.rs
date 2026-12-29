@@ -295,22 +295,30 @@ impl Auth {
         (token, session)
     }
 
-    /// The session a token opens now. A person removed from the configuration loses
-    /// their sessions with it.
-    pub(crate) async fn session(
-        &self,
-        token: &str,
-        now: i64,
-    ) -> Result<Option<Session>, StoreError> {
+    /// The session a token opens now, without counting as use of it. A person removed
+    /// from the configuration loses their sessions with it.
+    pub(crate) async fn check(&self, token: &str, now: i64) -> Result<Option<Session>, StoreError> {
         if decode_exact(token, 32).is_err() {
             return Ok(None);
         }
         let Some(session) = self.store.session(&sha256(token.as_bytes()), now).await? else {
             return Ok(None);
         };
-        if !self.allowed_subjects.contains(&session.subject) {
+        Ok(self
+            .allowed_subjects
+            .contains(&session.subject)
+            .then_some(session))
+    }
+
+    /// As [`Self::check`], and the session is in use: its idle time starts again.
+    pub(crate) async fn session(
+        &self,
+        token: &str,
+        now: i64,
+    ) -> Result<Option<Session>, StoreError> {
+        let Some(session) = self.check(token, now).await? else {
             return Ok(None);
-        }
+        };
         if now - session.seen_at >= TOUCH_INTERVAL
             && let Err(error) = self
                 .store

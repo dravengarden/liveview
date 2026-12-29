@@ -98,6 +98,12 @@ static id (*lv_orig_wk_init)(id, SEL, CGRect, id) = NULL;
 - (void)userContentController:(WKUserContentController *)controller
       didReceiveScriptMessage:(WKScriptMessage *)message {
     (void)controller;
+    // As `isFromReader` in NativeSessionController.swift: not from an embedded page.
+    WKSecurityOrigin *origin = message.frameInfo.securityOrigin;
+    if (!message.frameInfo.mainFrame || ![origin.protocol isEqualToString:@"lvsync"] ||
+        ![origin.host isEqualToString:@"localhost"]) {
+        return;
+    }
     if ([message.body isEqual:@"prepare-selection"]) {
         [_selectionGenerator prepare];
         return;

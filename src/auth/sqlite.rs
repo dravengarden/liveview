@@ -108,7 +108,8 @@ impl AuthStore for SqliteAuthStore {
     async fn bind_request(&self, id_hash: &str, request_id: &str) -> StoreResult<bool> {
         let done = sqlx::query(
             "UPDATE sign_ins SET request_id = ?2
-             WHERE id_hash = ?1 AND request_id IS NULL AND used_at IS NULL",
+             WHERE id_hash = ?1 AND request_id IS NULL AND used_at IS NULL
+               AND revoked_at IS NULL",
         )
         .bind(id_hash)
         .bind(request_id)
@@ -121,7 +122,7 @@ impl AuthStore for SqliteAuthStore {
         let row = sqlx::query(
             "UPDATE sign_ins SET used_at = ?3
              WHERE id_hash = ?1 AND state_hash = ?2 AND request_id IS NOT NULL
-               AND used_at IS NULL AND expires_at > ?3
+               AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?3
              RETURNING nonce, verifier, request_id, return_to, app_challenge, app_state,
                        created_at",
         )
@@ -149,7 +150,9 @@ impl AuthStore for SqliteAuthStore {
         let done = sqlx::query(
             "INSERT INTO sessions (id, token_hash, subject, kind, request_id, receipt_id,
                                    created_at, seen_at, idle_until, expires_at)
-             VALUES (?1, ?2, ?3, 'browser', ?4, ?5, ?6, ?6, ?7, ?8)
+             SELECT ?1, ?2, ?3, 'browser', ?4, ?5, ?6, ?6, ?7, ?8
+             WHERE EXISTS (SELECT 1 FROM sign_ins
+                           WHERE request_id = ?4 AND used_at IS NOT NULL AND revoked_at IS NULL)
              ON CONFLICT DO NOTHING",
         )
         .bind(session.id)
@@ -175,7 +178,9 @@ impl AuthStore for SqliteAuthStore {
         let done = sqlx::query(
             "INSERT INTO handoffs (code_hash, challenge, subject, request_id, receipt_id,
                                    expires_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6
+             WHERE EXISTS (SELECT 1 FROM sign_ins
+                           WHERE request_id = ?4 AND used_at IS NOT NULL AND revoked_at IS NULL)
              ON CONFLICT DO NOTHING",
         )
         .bind(code_hash)
@@ -268,7 +273,7 @@ impl AuthStore for SqliteAuthStore {
     async fn revoke_all(&self, now: i64) -> StoreResult<u64> {
         let mut batch = self.0.begin().await?;
         for pending in [
-            "UPDATE sign_ins SET used_at = ?1 WHERE used_at IS NULL",
+            "UPDATE sign_ins SET revoked_at = ?1 WHERE revoked_at IS NULL",
             "UPDATE handoffs SET used_at = ?1 WHERE used_at IS NULL",
         ] {
             sqlx::query(pending).bind(now).execute(&mut *batch).await?;
@@ -330,6 +335,15 @@ mod tests {
             receipt_id: format!("{id}-receipt"),
         }
     }
+    /// A sign-in that its callback has taken, and what its issuer then approves.
+    async fn approved(store: &SqliteAuthStore, id: &str) -> Approval {
+        let approval = approval(id);
+        assert!(store.begin(sign_in(id, 1000), 0, 99).await.unwrap());
+        assert!(store.bind_request(id, &approval.request_id).await.unwrap());
+        let taken = store.take(id, &format!("{id}-state"), 1000).await.unwrap();
+        assert_eq!(taken.unwrap().request_id, approval.request_id);
+        approval
+    }
     fn new_session(id: &str, now: i64) -> NewSession {
         NewSession {
             id: id.into(),
@@ -369,18 +383,9 @@ mod tests {
     #[tokio::test]
     async fn concurrent_use_of_one_handoff_gives_one_session() {
         let (_dir, store) = store().await;
-        assert!(
-            store
-                .offer("code", "challenge", &approval("a"), 1060)
-                .await
-                .unwrap()
-        );
-        assert!(
-            !store
-                .offer("code2", "challenge", &approval("a"), 1060)
-                .await
-                .unwrap()
-        );
+        let a = approved(&store, "a").await;
+        assert!(store.offer("code", "challenge", &a, 1060).await.unwrap());
+        assert!(!store.offer("code2", "challenge", &a, 1060).await.unwrap());
         assert!(
             !store
                 .redeem("code", "wrong", new_session("x", 1000))
@@ -421,15 +426,16 @@ mod tests {
     #[tokio::test]
     async fn sessions_end_by_idleness_age_and_revocation() {
         let (_dir, store) = store().await;
+        let a = approved(&store, "a").await;
         assert!(
             store
-                .open_session(&approval("a"), new_session("a", 1000))
+                .open_session(&a, new_session("a", 1000))
                 .await
                 .unwrap()
         );
         assert!(
             !store
-                .open_session(&approval("a"), new_session("b", 1000))
+                .open_session(&a, new_session("b", 1000))
                 .await
                 .unwrap()
         );
@@ -451,13 +457,13 @@ mod tests {
         assert!(store.bind_request("a", "request").await.unwrap());
         assert!(
             store
-                .offer("code", "challenge", &approval("b"), 1060)
+                .offer("code", "challenge", &approved(&store, "b").await, 1060)
                 .await
                 .unwrap()
         );
         assert!(
             store
-                .open_session(&approval("c"), new_session("c", 1000))
+                .open_session(&approved(&store, "c").await, new_session("c", 1000))
                 .await
                 .unwrap()
         );
@@ -473,12 +479,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn revoking_everything_also_ends_a_sign_in_that_waits_for_the_issuer() {
+        let (_dir, store) = store().await;
+        let browser = approved(&store, "a").await;
+        let app = approved(&store, "b").await;
+        // In the very second in which they started.
+        store.revoke_all(1000).await.unwrap();
+        assert!(
+            !store
+                .open_session(&browser, new_session("a", 1000))
+                .await
+                .unwrap()
+        );
+        assert!(!store.offer("code", "challenge", &app, 1060).await.unwrap());
+        // Signing in again works at once.
+        let next = approved(&store, "c").await;
+        assert!(
+            store
+                .open_session(&next, new_session("c", 1000))
+                .await
+                .unwrap()
+        );
+        // An approval of no known sign-in gives nothing either.
+        assert!(
+            !store
+                .open_session(&approval("x"), new_session("x", 1000))
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
     async fn the_file_is_private_and_keeps_revocations_across_a_restart() {
         let (dir, store) = store().await;
         let path = dir.path().join("auth.sqlite");
         assert!(
             store
-                .open_session(&approval("a"), new_session("a", 1000))
+                .open_session(&approved(&store, "a").await, new_session("a", 1000))
                 .await
                 .unwrap()
         );

@@ -245,7 +245,9 @@ import WidgetKit
     cfg.waitsForConnectivity = true
     cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
     cfg.urlCache = nil
-    return URLSession(configuration: cfg)
+    return URLSession(
+      configuration: cfg, delegate: SameOriginRedirects.shared, delegateQueue: nil
+    )
   }()
 
   private var timeObserver: Any?
@@ -398,7 +400,7 @@ import WidgetKit
   // MARK: web → native
 
   public func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-    guard let body = m.body as? [String: Any] else { return }
+    guard m.isFromReader, let body = m.body as? [String: Any] else { return }
     receive(body)
   }
 
@@ -494,7 +496,7 @@ import WidgetKit
   private static func fetchCover(_ url: URL) -> Data? {
     let done = DispatchSemaphore(value: 0)
     var body: Data?
-    URLSession.shared.dataTask(with: NativeSession.request(url)) { data, response, _ in
+    NativeSession.urlSession.dataTask(with: NativeSession.request(url)) { data, response, _ in
       if (response as? HTTPURLResponse)?.statusCode == 200 { body = data }
       done.signal()
     }.resume()
@@ -666,6 +668,16 @@ import WidgetKit
       self.noteCached(key)
       self.emitCacheProgress(key, true)
     }
+  }
+
+  public func urlSession(_ session: URLSession, task: URLSessionTask,
+                         willPerformHTTPRedirection response: HTTPURLResponse,
+                         newRequest request: URLRequest,
+                         completionHandler: @escaping (URLRequest?) -> Void) {
+    SameOriginRedirects.shared.urlSession(
+      session, task: task, willPerformHTTPRedirection: response, newRequest: request,
+      completionHandler: completionHandler
+    )
   }
 
   /// Terminal callback for every bulk task. Decrement in-flight, requeue a bounded
@@ -1202,7 +1214,7 @@ import WidgetKit
   private func loadArtwork(_ urlString: String?) {
     guard let urlString, urlString != artworkURL, let url = URL(string: urlString) else { return }
     artworkURL = urlString
-    URLSession.shared.dataTask(with: NativeSession.request(url)) { [weak self] data, _, _ in
+    NativeSession.urlSession.dataTask(with: NativeSession.request(url)) { [weak self] data, _, _ in
       guard let data, let image = UIImage(data: data) else { return }
       // Preserve the authored portrait cover. iOS owns compact versus expanded
       // Now Playing layout and derives the appropriate rendition itself.

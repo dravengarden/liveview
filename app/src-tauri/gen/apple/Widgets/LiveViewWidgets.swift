@@ -142,14 +142,18 @@ private enum WidgetSource {
     }
   }
 
+  private static let session = URLSession(
+    configuration: .default, delegate: SameOriginRedirects.shared, delegateQueue: nil
+  )
+
   private static func data(base: URL, path: String) async throws -> Data {
     guard let url = URL(string: path, relativeTo: base) else { throw URLError(.badURL) }
-    // The server is this build's own or the one the app named.
+    // The address comes from shared defaults; the app's own entry says who gets the token.
     var token: String?
-    if SessionRoute.isPrivate(url), case .token(let kept) = SessionKeychain.read() { token = kept }
+    if case .entry(let kept) = SessionKeychain.read() { token = kept.token(for: url.absoluteURL) }
     var request = SessionRoute.request(url.absoluteURL, token: token)
     request.timeoutInterval = 8
-    let (data, response) = try await URLSession.shared.data(for: request)
+    let (data, response) = try await session.data(for: request)
     guard (response as? HTTPURLResponse)?.statusCode == 200 else {
       throw URLError(.badServerResponse)
     }

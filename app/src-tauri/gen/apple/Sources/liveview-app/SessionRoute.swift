@@ -37,6 +37,19 @@ enum SessionRoute {
     return servers.contains(origin)
   }
 
+  /// Whether a script message comes from the reader itself. Message handlers are
+  /// visible to every frame, and a chapter can embed a page of its own.
+  static func isReader(mainFrame: Bool, scheme: String, host: String) -> Bool {
+    mainFrame && scheme.lowercased() == "lvsync" && host.lowercased() == "localhost"
+  }
+
+  /// Our server redirects no request that native code makes, and one to another
+  /// origin could take the token along.
+  static func mayFollow(from: URL?, to: URL?) -> Bool {
+    guard let from, let to, let origin = origin(from) else { return false }
+    return isPrivate(to) == isPrivate(from) && self.origin(to) == origin
+  }
+
   /// The one page that the system's browser session may be opened with.
   static func isSignIn(_ url: URL) -> Bool {
     isPrivate(url) && url.path == "/auth/start"
@@ -63,5 +76,46 @@ enum SessionRoute {
     // On loopback without TLS a Secure cookie would stay behind.
     if url.scheme?.lowercased() == "https" { properties[.secure] = "TRUE" }
     return HTTPCookie(properties: properties)
+  }
+}
+
+/// The token and the servers it is for, as the Keychain keeps them. Only the app writes
+/// the entry. The widget asks it, because the address the widget loads comes from
+/// defaults, which are no authority on where the token may go.
+struct SessionEntry: Codable, Equatable {
+  let token: String
+  /// Origins that the reader's page named as its server.
+  let servers: Set<String>
+
+  func token(for url: URL) -> String? {
+    SessionRoute.mayCarry(url, servers: servers) ? token : nil
+  }
+
+  var data: Data? { try? JSONEncoder().encode(self) }
+
+  init(token: String, servers: Set<String>) {
+    self.token = token
+    self.servers = servers
+  }
+
+  init?(data: Data) {
+    guard let entry = try? JSONDecoder().decode(SessionEntry.self, from: data),
+          SessionRoute.isToken(entry.token) else { return nil }
+    self = entry
+  }
+}
+
+/// The delegate of every URLSession whose requests carry the token.
+final class SameOriginRedirects: NSObject, URLSessionTaskDelegate {
+  static let shared = SameOriginRedirects()
+
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+    completionHandler: @escaping (URLRequest?) -> Void
+  ) {
+    // Refused, the redirect itself is the answer: nothing that a caller takes.
+    let follow = SessionRoute.mayFollow(from: response.url, to: request.url)
+    completionHandler(follow ? request : nil)
   }
 }
