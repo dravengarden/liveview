@@ -3,16 +3,11 @@ use super::*;
 use crate::server::encoding::{AUDIO_VARIANT, remux_recording};
 use crate::store::bodies::{BUNDLE_MIME, gunzip};
 
-pub(super) async fn import(
-    store: &SqliteStore,
-    dir: Option<&Path>,
-    corpus: &mut Corpus,
-) -> Result<(), String> {
-    if let Some(dir) = dir
-        && !dir.is_dir()
-    {
-        return Err(format!("{}: expected a narration directory", dir.display()));
-    }
+/// Optional media cannot veto the text publication. An explicit omission
+/// or stale input removes the reference. An import error can reuse a
+/// complete previous pair, subject to the same block checks.
+pub(super) async fn import(store: &SqliteStore, dir: Option<&Path>, corpus: &mut Corpus) {
+    let unavailable = dir.is_some_and(|d| !d.is_dir());
     for ((book, rendition, lang), files) in &corpus.files {
         if rendition != "text" {
             continue;
@@ -24,56 +19,94 @@ pub(super) async fn import(
                 continue;
             };
             let chapter = || format!("{book}/{rendition}/{lang}/{}", file.rel);
-            let current = index
-                .get("blocks")
-                .ok_or_else(|| format!("{}: missing block index", chapter()))?;
-            let pair = if let Some(root) = &root {
-                read_pair(store, root, &file.rel, lang, current).await
-            } else {
-                // A normal publish keeps the recording. A new block index
-                // requires checking even if no new recording was supplied.
-                if index.contains_key("recording:sound") {
-                    continue;
-                }
-                let Some(pair) = corpus.documents.previous_recording(&path) else {
-                    continue;
+            let mut warning = None;
+            let result = if let Some(blocks) = index.get("blocks") {
+                let previous = || {
+                    retain(
+                        store,
+                        corpus.documents.previous_recording(&path),
+                        lang,
+                        blocks,
+                        index.contains_key("recording:sound"),
+                    )
                 };
-                let data = store.files().get(&pair.bundle).await?;
-                let bundle = decode(&data, lang).map_err(|e| format!("{}: {e}", chapter()))?;
-                Ok(if matches_blocks(store, current, &bundle).await? {
-                    Import::Ready(pair)
+                if let Some(root) = &root {
+                    let incoming = if unavailable {
+                        Err("narration directory unavailable".to_owned())
+                    } else {
+                        read_pair(store, root, &file.rel, lang, blocks).await
+                    };
+                    match incoming {
+                        Ok(pair) => Ok(pair),
+                        Err(error) => {
+                            warning = Some(error);
+                            previous().await
+                        }
+                    }
                 } else {
-                    Import::Stale
-                })
+                    previous().await
+                }
+            } else {
+                Err("missing block index".into())
             };
+
             let index = corpus.documents.after.get_mut(&path).unwrap();
             index.retain(|name, _| !name.starts_with("recording:"));
-            match pair {
+            let outcome = match result {
                 Ok(Import::Ready(pair)) => {
                     index.insert("recording:sound".into(), pair.sound);
                     index.insert(
                         format!("recording:bundle:{}", pair.duration_ms),
                         pair.bundle,
                     );
+                    "kept previous recording"
                 }
                 Ok(Import::Stale) => {
-                    tracing::warn!(
-                        "{}: recording omitted because a block or its hash changed",
-                        chapter()
-                    );
-                    corpus.check_warnings += 1;
+                    warning.get_or_insert_with(|| "a block or its hash changed".into());
+                    "recording omitted"
                 }
-                Ok(Import::Absent) => {}
-                Err(error) => corpus
-                    .documents
-                    .failures
-                    .entry(book.clone())
-                    .or_default()
-                    .push(format!("{}: {error}", chapter())),
+                Ok(Import::Absent) => "recording omitted",
+                Err(error) => {
+                    warning = Some(match warning {
+                        Some(first) => format!("{first}; {error}"),
+                        None => error,
+                    });
+                    "recording omitted"
+                }
+            };
+            if let Some(reason) = warning {
+                tracing::warn!("{}: {outcome}: {reason}", chapter());
+                corpus.check_warnings += 1;
             }
         }
     }
-    Ok(())
+}
+
+async fn retain(
+    store: &SqliteStore,
+    previous: Result<Option<Pair>, String>,
+    lang: &str,
+    blocks: &str,
+    unchanged: bool,
+) -> Result<Import, String> {
+    let Some(pair) = previous? else {
+        return Ok(Import::Absent);
+    };
+    for hash in [&pair.sound, &pair.bundle] {
+        if store.files().size(hash).await?.unwrap_or_default() == 0 {
+            return Err(format!("missing recording object {hash}"));
+        }
+    }
+    // An unchanged document already validated the immutable
+    // bundle. A newly rendered page needs a fresh comparison.
+    if !unchanged {
+        let data = store.files().get(&pair.bundle).await?;
+        let bundle = decode(&data, lang)?;
+        if !matches_blocks(store, blocks, &bundle).await? {
+            return Ok(Import::Stale);
+        }
+    }
+    Ok(Import::Ready(pair))
 }
 
 pub(super) struct Pair {

@@ -35,7 +35,10 @@ SELECT 1 FROM chapters WHERE body_version = 2 LIMIT 1;
 SELECT book_slug, rendition, lang, rel_path, content_hash, resources,
     EXISTS(SELECT 1 FROM json_each(resources) r
         LEFT JOIN assets a ON a.content_hash = r.value AND a.condemned_at IS NULL
-        WHERE a.content_hash IS NULL) AS missing
+        WHERE r.key NOT LIKE 'recording:%' AND a.content_hash IS NULL) AS missing,
+    EXISTS(SELECT 1 FROM json_each(resources) r
+        LEFT JOIN assets a ON a.content_hash = r.value AND a.condemned_at IS NULL
+        WHERE r.key LIKE 'recording:%' AND a.content_hash IS NULL) AS recording_missing
 FROM chapters WHERE body_version = 2;
 
 -- name: document_hash  (?1 book, ?2 rendition, ?3 lang, ?4 path, ?5 fallback)

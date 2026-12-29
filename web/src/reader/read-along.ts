@@ -720,18 +720,21 @@ function readAlongSession(
       // on a real chapter CHANGE while already active — NOT on first activation of
       // read-aloud on the current page (that must start where you are, not jump up).
       {
-        on: [active, chapter],
+        on: [onChapter, chapter, nowPlaying?.rendition],
         run: () => {
-          if (!active || !nowPlaying) {
+          if (nowPlaying?.rendition !== "text") {
             prevChap = null;
             return;
           }
+          // The voice can advance before its page arrives. Keep the last
+          // narrated page across that gap, including a bundle handoff.
+          if (!onChapter) return;
           const prev = prevChap;
           prevChap = nowPlaying.chapterPath;
           if (prev === null || prev === nowPlaying.chapterPath) return;
           spokenRange = null;
           spokenRangeIdx = -1;
-          scroller.scrollTop = 0;
+          if (following.get()) scroller.scrollTop = 0;
           // Re-run locate/focus + follow once the NEW chapter's DOM has had a frame to
           // mount — otherwise, if units land before the new markdown renders, the focus
           // effect locates against stale/absent DOM and the new page shows NO highlight

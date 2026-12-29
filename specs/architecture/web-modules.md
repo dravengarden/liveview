@@ -181,6 +181,9 @@ until the replacement body commits. Save pending progress against the
 outgoing layout before removing either representation. Conversion
 and persistence of scroll shares MUST wait for final block heights. Back owns
 navigation until the restored page arrives, even if narration advances.
+Retries MUST keep the linked section. When following narration across
+a chapter change, the new page MUST start at the top until the spoken
+place is known. The previous offset is never progress on the new page.
 The reader MUST retain scroll share alongside local block positions and
 announce a navigation target before locating it inside a component. Changing
 controls persists their values by chapter revision and block. A recording

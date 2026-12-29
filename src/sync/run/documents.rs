@@ -19,6 +19,7 @@ struct Stored {
     #[sqlx(json)]
     resources: Index,
     missing: bool,
+    recording_missing: bool,
 }
 
 #[derive(Default)]
@@ -31,17 +32,30 @@ pub(super) struct Publication {
 }
 
 impl Publication {
-    pub(super) fn previous_recording(&self, path: &str) -> Option<recordings::Pair> {
-        let resources = &self.before.get(path)?.resources;
-        let sound = resources.get("recording:sound")?.clone();
-        let (duration, bundle) = resources
+    pub(super) fn previous_recording(
+        &self,
+        path: &str,
+    ) -> Result<Option<recordings::Pair>, String> {
+        let Some(old) = self.before.get(path) else {
+            return Ok(None);
+        };
+        if old.recording_missing {
+            return Err("missing recording registration".into());
+        }
+        let sound = old.resources.get("recording:sound");
+        let bundle = old
+            .resources
             .iter()
-            .find_map(|(name, hash)| Some((name.strip_prefix("recording:bundle:")?, hash)))?;
-        Some(recordings::Pair {
-            sound,
-            bundle: bundle.clone(),
-            duration_ms: duration.parse().ok()?,
-        })
+            .find_map(|(name, hash)| Some((name.strip_prefix("recording:bundle:")?, hash)));
+        match (sound, bundle) {
+            (None, None) => Ok(None),
+            (Some(sound), Some((duration, bundle))) => Ok(Some(recordings::Pair {
+                sound: sound.clone(),
+                bundle: bundle.clone(),
+                duration_ms: duration.parse().map_err(|_| "invalid recording duration")?,
+            })),
+            _ => Err("incomplete recording reference".into()),
+        }
     }
 
     pub(super) fn apply(&self, leaves: &BTreeMap<String, Leaf<'_>>, changes: &mut Changes) {
@@ -130,7 +144,11 @@ impl Task<'_> {
             return Ok(false);
         }
         for (name, hash) in &old.resources {
-            if name != "body" && name != "blocks" && !name.starts_with("recording:") {
+            // Optional audio is checked independently, even during repair.
+            if name.starts_with("recording:") {
+                continue;
+            }
+            if name != "body" && name != "blocks" {
                 let resource = match name.strip_prefix("image:") {
                     Some(path) => self.picture(path).map(|p| &p.file.content_hash),
                     None if name == "client.js" && runtime[body::INTERACTIVE].hash == *hash => {

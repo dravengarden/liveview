@@ -378,8 +378,13 @@ test("the root renders neither for the clock, nor for generation progress, nor f
   }));
 
 for (const from of [1, 2]) for (const to of [1, 2]) {
-  for (const stored of [false, true]) for (const pathFirst of [false, true]) {
-    test(`position v${from} to v${to}, stored=${stored}, path first=${pathFirst}`, () =>
+  for (const { stored, pathFirst, incoming, staged } of [
+    ...[false, true].flatMap(stored => [false, true].map(pathFirst =>
+      ({ stored, pathFirst, incoming: false, staged: true }))),
+    ...(to === 2 ? [false, true] : [false]).map(staged =>
+      ({ stored: true, pathFirst: true, incoming: true, staged })),
+  ]) {
+    test(`position v${from} to v${to}, stored=${stored}, path first=${pathFirst}, incoming=${incoming}, staged=${staged}`, () =>
       withDocument(async () => {
         const { ContentConnector } = await import("./content.connector.tsx");
         const { createArticleHost } = await import("./article-host.ts");
@@ -390,7 +395,7 @@ for (const from of [1, 2]) for (const to of [1, 2]) {
         const page = (path: string, version: number) => ({
           owner: owner(path), fileType: "markdown" as const, error: null, untranslated: null,
           content: `<p data-block="${path}">Wave</p>`,
-          published: version === 2 ? { hash: path, lang: "en", staged: true, outline: [] } : undefined,
+          published: version === 2 ? { hash: path, lang: "en", staged: path === CHAPTER_PATH || staged, outline: [] } : undefined,
         });
         const chapter = memoryStore(page(CHAPTER_PATH, from));
         const none = (): void => undefined;
@@ -413,7 +418,7 @@ for (const from of [1, 2]) for (const to of [1, 2]) {
         const service = Layer.succeed(Article, {
           ...article,
           mountDocument: (node) => {
-            if (node?.classList.contains("doc")) {
+            if (node?.classList.contains("doc") && !node.firstChild) {
               const template = document.createElement("template");
               template.innerHTML = '<p data-block="wave">Wave</p>'.repeat(80);
               stageBlocks(template.content);
@@ -422,9 +427,10 @@ for (const from of [1, 2]) for (const to of [1, 2]) {
             return article.mountDocument(node);
           },
         });
+        const player = aloud();
         await mounted(
           <ContentConnector playbackBar={() => null} scrollToTop={() => null} navbarAtBottom={false} />,
-          [OpenChapter, English, aloud().layer, Layer.succeed(ReadAlong, voice), service, navigation],
+          [OpenChapter, English, player.layer, Layer.succeed(ReadAlong, voice), service, navigation],
           async (host, act) => {
             const el = host.querySelector<HTMLElement>('[data-lv-scroller="reader"]')!;
             const first = el.querySelector(".doc,.markdown-body")!;
@@ -434,14 +440,22 @@ for (const from of [1, 2]) for (const to of [1, 2]) {
             el.scrollTop = 1000;
             el.dispatchEvent(new Event("scroll"));
             const move = () => act(async () => location.set(owner(next)));
+            if (incoming) await act(async () => player.transport.set(prev => ({
+              ...prev, nowPlaying: { ...prev.nowPlaying!, chapterPath: next },
+            })));
             if (pathFirst) await move();
             const interim = [watched.at(-1), frames.at(-1)?.path, el.scrollTop];
             await act(async () => chapter.set(page(next, to)));
             if (!pathFirst) await move();
+            if (incoming) {
+              el.dispatchEvent(new Event("scroll"));
+              el.dispatchEvent(new Event("scrollend"));
+              await act(async () => { await new Promise(done => setTimeout(done, 80)); });
+            }
             assert.deepEqual(saved, [[CHAPTER_PATH, 0.25]]);
             assert.deepEqual(interim, [CHAPTER_PATH, CHAPTER_PATH, 1000]);
             assert.equal(watched.at(-1), next);
-            assert.equal(el.scrollTop, stored ? 4000 : 0);
+            assert.equal(el.scrollTop, stored && !incoming ? 4000 : 0);
           },
         );
       }));

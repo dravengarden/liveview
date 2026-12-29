@@ -305,8 +305,8 @@ export function createReaderNavigation(
   };
 
   const retry = (): void => {
-    const { path, lang, rendition } = location.get();
-    if (path !== null) loadBody(path, lang, rendition);
+    const { path, lang, rendition, section } = location.get();
+    if (path !== null) loadBody(path, lang, rendition, undefined, section);
   };
 
   return {
