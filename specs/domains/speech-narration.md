@@ -100,8 +100,15 @@ work when possible. Workers claim queued/expired leased work, renew leases,
 and guard completion against superseded attempts. Automatic preparation
 scans chapters in bounded pages according to the effective generation
 policy, with pause control and interactive generation still available.
+A pass over an unchanged library writes no row and reads no chapter body:
+it compares each chapter's stored preparation and queue state with its target
+and reconciles only those that differ. That state is durable, so a restart
+neither loses nor repeats work.
 See `src/store/preparation.rs`, `src/store/speech.rs` and
 `src/server/speech_worker.rs`.
+
+- Verified-by: `test:src/store/preparation.rs::an_unchanged_library_is_neither_written_nor_read_in_full`
+- Verified-by: `test:src/store/preparation.rs::every_change_is_still_picked_up_and_finished_audio_is_kept`
 
 ### req-sp0009: Compatibility with on-demand audio
 
