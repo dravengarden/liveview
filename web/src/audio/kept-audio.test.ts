@@ -108,3 +108,17 @@ test("a recording that is playing is replaced after it", async () => {
   await adoptStoredUpdates();
   assert.equal(await getBlobRecord(audioOf(before)), undefined);
 });
+
+test("a manifest that arrives while a recording plays does not replace it either", async () => {
+  const before = library("root-1", "The first tide.", "tide one");
+  const after = library("root-2", "The first tide.", "tide one again");
+  await device.fill("root-1", before);
+  setAudioInUse(audioOf(before));
+  await device.fill("root-2", after);
+  await device.update("root-3", library("root-3", "The first tide, revised.", "tide one again"));
+  assert.equal((await getBlobRecord(audioOf(before)))?.present, 1);
+  setAudioInUse(undefined);
+  await adoptStoredUpdates();
+  assert.equal(await getBlobRecord(audioOf(before)), undefined);
+  assert.equal((await getBlobRecord(audioOf(after)))?.present, 1);
+});

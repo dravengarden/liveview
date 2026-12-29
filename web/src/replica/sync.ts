@@ -1,3 +1,5 @@
+import { needsSignIn } from "../session.domain.ts";
+import { sessionState } from "../session.ts";
 import { onSessionToken } from "../session-token.ts";
 import { readAgg } from "./agg.ts";
 import { pwaDownloadsEnabled, pwaNetworkAvailable, pwaOfflineAvailable } from "../pwa.ts";
@@ -68,7 +70,14 @@ export function setReplicaRemote(
 
 onSessionToken(() => {
   worker?.postMessage(replicaWorkerSessionMessage());
-  signInNeeded = false;
+  refusedAt = undefined;
+  schedulePull(0);
+});
+
+/** A browser signs in with a cookie, of which no token tells. */
+sessionState.subscribe(() => {
+  if (refusedAt === undefined || needsSignIn(sessionState.get())) return;
+  refusedAt = undefined;
   schedulePull(0);
 });
 
@@ -92,8 +101,16 @@ export const IN_FLIGHT_STALE_MS = 120_000;
 const replayPosted = new Set<string>();
 let pullRunning: Promise<void> | null = null;
 let pullTimer: ReturnType<typeof setTimeout> | undefined;
-/** The server refused the last batch for want of a session. */
-let signInNeeded = false;
+/** When the server last refused a batch for want of a session. */
+let refusedAt: number | undefined;
+/** A page that knows nothing of a missing session asks again after this long: a
+ *  sign-in in another tab changes the cookie without a word. */
+const SESSION_RETRY_MS = 60_000;
+
+function signInNeeded(now: number): boolean {
+  if (refusedAt === undefined) return false;
+  return needsSignIn(sessionState.get()) || now - refusedAt < SESSION_RETRY_MS;
+}
 
 /** Fill again later: a failed body's wait is over, the server may be back, or a
  *  batch left work behind. The earliest wish wins. */
@@ -133,7 +150,7 @@ export function resetFillState(): void {
   pullRunning = null;
   clearTimeout(pullTimer);
   pullDueAt = Infinity;
-  signInNeeded = false;
+  refusedAt = undefined;
   cancelAdoption();
 }
 
@@ -156,7 +173,7 @@ export function pauseReplicaFill(): void {
 }
 
 async function fillOne(item: ReplicaWorkerFillItem): Promise<void> {
-  if (browserDownloadsPaused() || signInNeeded) return;
+  if (browserDownloadsPaused() || signInNeeded(Date.now())) return;
   const url = joinRemoteUrl(remoteBase, item.url);
   if (isAudioKind(item.kind)) {
     if (await hasBlob(item.hash)) return;
@@ -185,7 +202,7 @@ async function fillOne(item: ReplicaWorkerFillItem): Promise<void> {
       downloadLimits.failed(item.hash, answer.kind, Date.now());
       return;
     case "sign-in":
-      signInNeeded = true;
+      refusedAt = Date.now();
       return;
     case "resting":
       return;
@@ -266,7 +283,7 @@ async function onWorkerMessage(msg: ReplicaWorkerOut): Promise<void> {
       }
       return;
     case "skipped":
-      if (msg.signIn) signInNeeded = true;
+      if (msg.signIn) refusedAt = Date.now();
       settle(msg.hash);
       return;
     case "fallback":
@@ -445,15 +462,19 @@ export function pullMissingTextArt(): Promise<void> {
 export function retryFill(): void {
   downloadLimits.clear();
   serverGate.expectAnswer(Date.now());
-  signInNeeded = false;
+  refusedAt = undefined;
   forgetFullDevice();
   schedulePull(0);
 }
 
 async function runPull(): Promise<void> {
-  if (!replicaUsable() || browserDownloadsPaused() || replicaIsOffline() || signInNeeded) return;
+  if (!replicaUsable() || browserDownloadsPaused() || replicaIsOffline()) return;
   if (pathRecords().size === 0) return;
   const now = Date.now();
+  if (signInNeeded(now)) {
+    if (!needsSignIn(sessionState.get())) schedulePull(SESSION_RETRY_MS);
+    return;
+  }
   pruneStaleInFlight(now);
   if (inFlight.size > 0) return;
   if (waitForRoomMs(now) > 0) {

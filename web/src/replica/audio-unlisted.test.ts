@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { getBlobRecord } from "./blobs.ts";
 import { evictUnpinnedAudioToFit, freeAudio, keptAudioBytes, removeKeptAudio } from "./gc.ts";
+import { idbRequest, withTxn } from "./idb.ts";
 import { setNativeAudioCacheProbe } from "./media-bridge.ts";
 import { pathRecord } from "./path-index.ts";
 import { assertOpens, type Device, download, startDevice } from "./testing/device.ts";
@@ -90,5 +91,31 @@ test("a file listed again is an ordinary download again", async () => {
   await device.fill("root-3", library("root-3", "The first tide.", "tide one"));
   assert.equal(pathRecord(AUDIO)?.unlisted, undefined);
   await download();
+  await assertOpens(mediaOf(before));
+});
+
+/** Another tab applied a manifest; this one has not read it. */
+async function otherTabChanges(path: string, unlisted: boolean): Promise<void> {
+  const { unlisted: _known, ...record } = pathRecord(path) ?? assert.fail(path);
+  await withTxn(["paths"], "readwrite", async (txn) => {
+    await idbRequest(txn.objectStore("paths").put(unlisted ? { ...record, unlisted: 1 } : record));
+  });
+}
+
+test("audio that another tab found unlisted is not freed", async () => {
+  const before = library("root-1", "The first tide.", "tide one");
+  await device.fill("root-1", before);
+  await otherTabChanges(AUDIO, true);
+  await freeAudio(1_000_000);
+  await assertOpens(mediaOf(before));
+  assert.equal(await keptAudioBytes(), "tide one".length);
+});
+
+test("audio that another tab found listed again is not removed", async () => {
+  const before = library("root-1", "The first tide.", "tide one");
+  await device.fill("root-1", before);
+  await device.fill("root-2", library("root-2", "The first tide."));
+  for (const { path } of mediaOf(before)) await otherTabChanges(path, false);
+  await removeKeptAudio();
   await assertOpens(mediaOf(before));
 });

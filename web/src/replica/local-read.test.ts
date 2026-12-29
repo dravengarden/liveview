@@ -2,9 +2,13 @@
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { replicaContentFetch } from "./mod.ts";
+import { adoptStoredUpdates } from "./adopt.ts";
+import { storedFile } from "./files.ts";
+import { gatedFetch, serverGate } from "../server-gate.ts";
+import { loadPolicy, refreshReplicaManifest, replicaContentFetch, resetReplica } from "./mod.ts";
+import { REPLICA_FRESH_GRACE_MS } from "./schema.domain.ts";
 import { assertOpens, type Device, startDevice } from "./testing/device.ts";
-import { bookFiles, withLists } from "./testing/library.ts";
+import { bookFiles, imageFile, withLists } from "./testing/library.ts";
 
 let device: Device;
 beforeEach(async () => {
@@ -38,4 +42,65 @@ test("a chapter whose update is listed but not here opens at once in its stored 
   const response = await replicaContentFetch(text.url);
   assert.equal(await response.text(), text.body);
   assert.deepEqual(device.server.calls, []);
+});
+
+test("a fresh read whose answer stalls gets the stored version after the grace", async () => {
+  await device.fill("root-early", FIRST);
+  const late = book("late");
+  for (const how of ["stall", "stall-body"] as const) {
+    device.server.bodies = "fail";
+    await device.update("root-late", late);
+    device.server.bodies = how;
+    const shelf = FIRST.find((file) => file.path === "/api/books");
+    assert.ok(shelf);
+    const started = performance.now();
+    const response = await replicaContentFetch(shelf.url, { fresh: true });
+    assert.equal(await response.text(), shelf.body, how);
+    assert.ok(performance.now() - started < REPLICA_FRESH_GRACE_MS + 500, how);
+  }
+});
+
+test("a chapter that is not here is given up when its body stalls", async () => {
+  await device.update("root-early", []);
+  device.server.publish("root-early", FIRST);
+  device.server.bodies = "stall-body";
+  const text = FIRST.find((file) => file.kind === "text");
+  assert.ok(text);
+  assert.equal((await replicaContentFetch(text.url, { connectMs: 20 })).status, 504);
+  assert.equal((await replicaContentFetch("/api/library", { connectMs: 20 })).status, 404);
+});
+
+test("a chapter that no manifest lists yet may find out that the server is back", async () => {
+  await resetReplica();
+  device.server.publish("root-early", FIRST);
+  // SAFETY: the replica only calls fetch; closing the device puts it back.
+  globalThis.fetch = gatedFetch(globalThis.fetch, serverGate, Date.now) as typeof fetch;
+  for (let i = 0; i < 5; i++) serverGate.failed(Date.now());
+  assert.equal(serverGate.resting(Date.now()), true);
+  const text = FIRST.find((file) => file.kind === "text");
+  assert.ok(text);
+  assert.equal(await (await replicaContentFetch(text.url)).text(), text.body);
+});
+
+test("a device that downloads nothing by itself gets an update with its images when it is read", async () => {
+  const drawn = (root: string, words: string, image: string) =>
+    withLists(root, [
+      ...bookFiles("harbour", { "01.md": { text: `${words} <img src="img/${image}">` } }),
+      imageFile("harbour", `img/${image}`, image),
+    ]);
+  const [before, after] = [drawn("root-1", "Early.", "old.png"), drawn("root-2", "Late.", "new.png")];
+  await device.fill("root-1", before);
+  loadPolicy("lazy");
+  device.server.publish("root-2", after);
+  await refreshReplicaManifest();
+  const [old, late] = [before, after].map((files) => files.find((file) => file.kind === "text"));
+  assert.ok(old && late);
+  assert.equal(await (await replicaContentFetch(old.url)).text(), old.body);
+  for (let i = 0; i < 100 && !await storedFile("harbour/img/new.png"); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  await adoptStoredUpdates();
+  device.server.cut = true;
+  assert.equal(await (await replicaContentFetch(old.url)).text(), late.body);
+  assert.equal(await (await storedFile("harbour/img/new.png"))?.text(), "new.png");
 });

@@ -9,6 +9,7 @@ import { onPathIndexAdopted, pathRecordByUrl } from "@/replica/manifest";
 import { scheduleAdoption } from "@/replica/adopt";
 import { getBlobRecord } from "@/replica/blobs";
 import { storeBody } from "@/replica/storage";
+import { isListAt } from "@/replica/body-check";
 import { listedVersion } from "@/replica/update.domain";
 import { contentsSnapshotScope } from "./contents.domain";
 
@@ -19,8 +20,10 @@ export async function loadContentsTree(book: string, rendition: string, fresh = 
     ? fetch(remoteUrl(path), { cache: "no-store", signal: AbortSignal.timeout(5000) })
     : contentFetch(path)).catch(() => null);
   if (response?.ok) {
-    const tree = await response.json() as TreeNode[];
-    if (!Array.isArray(tree)) throw new Error("Contents unavailable");
+    const answer: unknown = await response.json();
+    if (!isListAt(path, answer)) throw new Error("Contents unavailable");
+    // SAFETY: checked just now, as far as the shelf and the reader depend on it.
+    const tree = answer as TreeNode[];
     if (fresh) {
       // Contents is a synthetic DAG list identity. Persist in the same blob row
       // that a cold offline read resolves, not the URL-only metadata fallback.

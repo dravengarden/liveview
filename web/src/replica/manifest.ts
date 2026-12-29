@@ -1,4 +1,5 @@
 import { applyCachedDelta, rewriteTotals } from "./agg.ts";
+import { audioInUse } from "./audio-in-use.ts";
 import { forEachCursor, idbRequest, withTxn } from "./idb.ts";
 import { mutateWorklistInTxn, withWorklistLock } from "./worklist.ts";
 import { forgetKnownBodies } from "./known-bodies.ts";
@@ -26,7 +27,7 @@ import {
   STORE_PATHS,
   isAudioKind,
 } from "./schema.domain.ts";
-import { awaitsBodies, planUpdate } from "./update.domain.ts";
+import { awaitsBodies, neverServed, planUpdate } from "./update.domain.ts";
 import { postEvictions } from "./worklist-evictions.ts";
 
 export {
@@ -147,8 +148,9 @@ function namesNoContent(manifest: Manifest): boolean {
  */
 export async function applyDag(manifest: Manifest): Promise<void> {
   rejectNewerProtocol(manifest.protocol_version);
+  const resources = manifest.resources.filter((resource) => !neverServed(resource));
   const byHash = new Map<string, Resource>();
-  for (const resource of manifest.resources) {
+  for (const resource of resources) {
     if (!byHash.has(resource.hash)) byHash.set(resource.hash, resource);
   }
   const complete = currentReplicaPolicy().mode === "eager";
@@ -186,9 +188,10 @@ export async function applyDag(manifest: Manifest): Promise<void> {
 
         const records = planUpdate(
           previous,
-          manifest.resources,
+          resources,
           (hash) => rows.get(hash)?.present === 1,
-          { complete },
+          // Adoption reads what the chapters name, and takes over the rest.
+          { complete, images: () => undefined, givenUp: () => false, inUse: audioInUse() },
         );
 
         const named = new Set<string>();
@@ -228,7 +231,7 @@ export async function applyDag(manifest: Manifest): Promise<void> {
         }
         for (const path of previous.keys()) if (!records.has(path)) void paths.delete(path);
 
-        await rewriteTotals(txn, manifest.resources);
+        await rewriteTotals(txn, resources);
         await writeRoot(meta, manifest.root, awaitsBodies(records.values()));
         await idbRequest(
           meta.put({

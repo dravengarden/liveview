@@ -4,7 +4,8 @@ import { downloadLimits } from "../retry-limits.ts";
 import { serverGate } from "../server-gate.ts";
 import { scheduleAdoption } from "./adopt.ts";
 import { getBlob, getBlobRecord, noteBlobAccess } from "./blobs.ts";
-import { isBodyOf, isJsonBody, opensAsJson } from "./body-check.ts";
+import { isAnswerTo, isBodyOf, isJsonBody, opensAsJson } from "./body-check.ts";
+import { imageRecords, listedFiles, storedImages } from "./chapter-images.domain.ts";
 import { idbRequest, withTxn } from "./idb.ts";
 import { bodyKnownPresent } from "./known-bodies.ts";
 import { applyDag, parseManifest, parseRoot, readRoot } from "./manifest.ts";
@@ -17,8 +18,10 @@ import {
   pathRecord,
   pathRecordByUrl,
   pathRecordForHash,
+  pathRecords,
 } from "./path-index.ts";
 import { currentReplicaPolicy, persistBodyForKind, replicaUsable } from "./policy.ts";
+import { rereadRecord } from "./reread.ts";
 import { storeBody } from "./storage.ts";
 import { groupPaths, listedVersion } from "./update.domain.ts";
 import {
@@ -33,7 +36,6 @@ import {
   REPLICA_FRESH_GRACE_MS,
   REPLICA_UNREACHABLE_FETCH_MS,
   STORE_META,
-  STORE_PATHS,
 } from "./schema.domain.ts";
 import { replicaRemoteBase } from "./sync.ts";
 import {
@@ -135,39 +137,97 @@ export async function cacheReplicaMetadata(
   }
 }
 
+/** An answer with its whole body. */
+interface Answer {
+  readonly response: Response;
+  readonly data: ArrayBuffer;
+}
+
+/** The body, chunk by chunk. A slow connection may take its time; `arrived` is
+ *  told of each chunk, so that only a transfer that stands still is given up. */
+async function readBody(response: Response, arrived: () => void): Promise<ArrayBuffer> {
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  const reader = response.body?.getReader();
+  for (let part = await reader?.read(); part && !part.done; part = await reader?.read()) {
+    arrived();
+    chunks.push(part.value);
+    size += part.value.byteLength;
+  }
+  const body = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return body.buffer;
+}
+
+/** Ask the server. Rejects when it does not begin to answer within the budget, or
+ *  when its answer stands still for as long. */
 async function fetchAbsolute(
   url: string,
   budgetMs: number,
-): Promise<Response> {
-  return fetchAbsoluteWith(url, budgetMs);
-}
-
-async function fetchAbsoluteWith(
-  url: string,
-  budgetMs: number,
   headers?: Record<string, string>,
-): Promise<Response> {
+): Promise<Answer> {
   if (budgetMs <= 0) throw new Error("offline");
   const controller = new AbortController();
-  const timer = globalThis.setTimeout(
-    // Named, so that the server gate can tell it from a caller's change of mind.
-    () => controller.abort(new DOMException("no answer in time", "TimeoutError")),
-    budgetMs,
-  );
-  try {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let giveUp = (): void => undefined;
+  // Not every response stream listens to the signal of its request.
+  const late = new Promise<never>((_resolve, reject) => {
+    giveUp = () => {
+      // Named, so that the server gate can tell it from a caller's change of mind.
+      const reason = new DOMException("no answer in time", "TimeoutError");
+      controller.abort(reason);
+      reject(reason);
+    };
+  });
+  const wait = (): void => {
+    globalThis.clearTimeout(timer);
+    timer = globalThis.setTimeout(giveUp, budgetMs);
+  };
+  const ask = async (): Promise<Answer> => {
     const response = await fetch(url, {
       cache: "no-store",
       signal: controller.signal,
       ...(headers ? { headers } : {}),
     });
     noteServerResponse(response);
-    return response;
+    wait();
+    return { response, data: await readBody(response, wait) };
+  };
+  wait();
+  try {
+    return await Promise.race([ask(), late]);
   } catch (error) {
     noteServerUnreachable();
     throw error;
   } finally {
     globalThis.clearTimeout(timer);
   }
+}
+
+/** The answer, or null once the time a reader waits for a fresher one is over. */
+async function withinGrace<T>(network: Promise<T>): Promise<{ readonly answer: T } | null> {
+  const grace = serverReachability() === "unreachable" ? 0 : REPLICA_FRESH_GRACE_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waited = await Promise.race([
+    network.then((answer) => ({ answer })),
+    new Promise<null>((resolve) => {
+      timer = globalThis.setTimeout(() => resolve(null), grace);
+    }),
+  ]);
+  globalThis.clearTimeout(timer);
+  return waited;
+}
+
+/** Tell the caller what the server said after all. */
+function reportLate(network: Promise<Response | undefined>, onLate: ReplicaContentFetchOpts["onLate"]): void {
+  if (!onLate) return;
+  void network.then((response) => {
+    if (response?.ok) onLate(response);
+  });
 }
 
 function absoluteUrl(pathOrUrl: string): string {
@@ -328,18 +388,6 @@ async function storedBody(rec: PathRecord): Promise<ArrayBuffer | undefined> {
   return undefined;
 }
 
-/** The record as another tab may have left it since this one read the index. */
-async function rereadRecord(rec: PathRecord): Promise<PathRecord | undefined> {
-  try {
-    const stored = await withTxn([STORE_PATHS], "readonly", (txn) =>
-      idbRequest(txn.objectStore(STORE_PATHS).get(rec.path) as IDBRequest<PathRecord | undefined>));
-    return stored && stored.hash !== rec.hash ? stored : undefined;
-  } catch {
-    // As in localRecord: go on without the database.
-    return undefined;
-  }
-}
-
 /** Keep a body that came over the network, once it is known to be the right
  *  one. Runs after the reader has it. */
 async function keepBody(rec: PathRecord, data: ArrayBuffer): Promise<void> {
@@ -381,15 +429,19 @@ export async function keptReads(): Promise<void> {
 async function fetchVersion(rec: PathRecord, budget: number): Promise<Response | undefined> {
   if (budget <= 0) return undefined;
   try {
-    const response = await fetchAbsolute(absoluteUrl(rec.url), budget);
+    const { response, data } = await fetchAbsolute(absoluteUrl(rec.url), budget);
     // Preserve real client errors so the reader can distinguish a missing path
     // from a transient/offline miss.
     if (!response.ok) {
-      return response.status >= 400 && response.status < 500 ? response : undefined;
+      return response.status >= 400 && response.status < 500
+        ? new Response(data, { status: response.status, headers: response.headers })
+        : undefined;
     }
-    const data = await response.arrayBuffer();
-    // A sign-in page or a portal is not the chapter.
-    if (isJsonBody(rec.kind) && !opensAsJson(data)) return undefined;
+    // A sign-in page or a portal is not the chapter, and an error document is no
+    // list. Whether a chapter is whole is checked behind the reader's back.
+    if (rec.kind === "list" ? !isBodyOf(rec, data) : isJsonBody(rec.kind) && !opensAsJson(data)) {
+      return undefined;
+    }
     keepLater(rec, data);
     return new Response(data, { status: 200 });
   } catch {
@@ -401,17 +453,28 @@ async function fetchVersion(rec: PathRecord, budget: number): Promise<Response |
  *  downloads the library does so anyway. */
 async function fetchUpdate(rec: PathRecord): Promise<void> {
   if (currentReplicaPolicy().mode === "eager") return;
-  for (const path of groupPaths(rec)) {
-    const member = pathRecord(path);
-    if (!member || member.unlisted) continue;
-    const version = { path, ...listedVersion(member) };
-    const now = Date.now();
-    if (!downloadLimits.mayTry(version.hash, now) || replicaFetchBudgetMs() <= 0) continue;
-    if ((await localRecord(version.hash))?.data) continue;
-    const response = await fetchVersion(version, replicaFetchBudgetMs());
-    if (response?.ok) downloadLimits.succeeded(version.hash);
-    else if (response) downloadLimits.failed(version.hash, "refused", now);
+  for (const path of groupPaths(rec)) await fetchListed(path);
+  const text = pathRecord(rec.path);
+  if (text?.kind !== "text" || !text.next) return;
+  // The new text is taken over with the images it names.
+  const data = (await localRecord(text.next.hash))?.data;
+  if (!data) return;
+  const files = listedFiles(pathRecords());
+  for (const image of storedImages(text.path, data)) {
+    for (const { path } of imageRecords(files, text.path, image)) await fetchListed(path);
   }
+}
+
+async function fetchListed(path: string): Promise<void> {
+  const known = pathRecord(path);
+  if (!known || known.unlisted) return;
+  const version = { path, ...listedVersion(known) };
+  const now = Date.now();
+  if (!downloadLimits.mayTry(version.hash, now) || replicaFetchBudgetMs() <= 0) return;
+  if ((await localRecord(version.hash))?.data) return;
+  const response = await fetchVersion(version, replicaFetchBudgetMs());
+  if (response?.ok) downloadLimits.succeeded(version.hash);
+  else downloadLimits.failed(version.hash, response ? "refused" : "unanswered", now);
 }
 
 /** Read a listed resource. A stored version is the answer, without asking the
@@ -436,8 +499,11 @@ async function resolveManifest(
     if (opts?.fresh) {
       const next = await localRecord(rec.next.hash);
       if (next?.data) return new Response(next.data, { status: 200 });
-      const response = await fetchVersion(listed, replicaFetchBudgetMs(opts));
-      return response?.ok ? response : new Response(body, { status: 200 });
+      const network = fetchVersion(listed, replicaFetchBudgetMs(opts));
+      const waited = await withinGrace(network);
+      if (waited?.answer?.ok) return waited.answer;
+      if (waited === null) reportLate(network, opts.onLate);
+      return new Response(body, { status: 200 });
     }
     void fetchUpdate(rec);
     return new Response(body, { status: 200 });
@@ -455,17 +521,19 @@ async function fetchKeyed(
   budget: number,
 ): Promise<Response | undefined> {
   try {
-    const response = await fetchAbsolute(absoluteUrl(norm), budget);
+    const { response, data } = await fetchAbsolute(absoluteUrl(norm), budget);
     if (response.ok) {
-      const buffer = await response.arrayBuffer();
+      if (!isAnswerTo(norm, data)) return undefined;
       try {
-        await putUrlCache(norm, buffer);
+        await putUrlCache(norm, data);
       } catch {
         // Persist is best-effort; the caller still gets the fresh body.
       }
-      return new Response(buffer, { status: 200 });
+      return new Response(data, { status: 200 });
     }
-    if (response.status >= 400 && response.status < 500) return response;
+    if (response.status >= 400 && response.status < 500) {
+      return new Response(data, { status: response.status, headers: response.headers });
+    }
   } catch {
     // offline / timeout: the caller falls back to the local copy
   }
@@ -490,27 +558,16 @@ async function resolveKeyed(
     const local = await getUrlCache(norm);
     return local ? staleResponse(local) : offline504();
   }
+  // A chapter that no manifest lists yet: the reader waits for it all the same.
+  if (norm.startsWith("/api/file?")) serverGate.expectAnswer(Date.now());
   const network = fetchKeyed(norm, budget);
   const local = await getUrlCache(norm);
   if (!local) return (await network) ?? offline504();
-  const grace = serverReachability() === "unreachable" ? 0 : REPLICA_FRESH_GRACE_MS;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const waited = await Promise.race([
-    network.then((response) => ({ response })),
-    new Promise<null>((resolve) => {
-      timer = globalThis.setTimeout(() => resolve(null), grace);
-    }),
-  ]);
-  globalThis.clearTimeout(timer);
-  if (waited?.response?.ok) return waited.response;
+  const waited = await withinGrace(network);
+  if (waited?.answer?.ok) return waited.answer;
   // A 4xx with a local copy (e.g. a proxy rejecting during an outage) or no
   // timely answer: the last-known state is the better answer.
-  const onLate = opts?.onLate;
-  if (waited === null && onLate) {
-    void network.then((response) => {
-      if (response?.ok) onLate(response);
-    });
-  }
+  if (waited === null) reportLate(network, opts?.onLate);
   return staleResponse(local);
 }
 
@@ -603,9 +660,9 @@ export async function fetchServerRoot(): Promise<string | null> {
   const budget = replicaFetchBudgetMs();
   if (budget <= 0) return null;
   try {
-    const response = await fetchAbsolute(absoluteUrl("/api/root"), budget);
+    const { response, data } = await fetchAbsolute(absoluteUrl("/api/root"), budget);
     if (!response.ok) return null;
-    return parseRoot(await response.text()).root;
+    return parseRoot(new TextDecoder().decode(data)).root;
   } catch {
     return null;
   }
@@ -632,15 +689,17 @@ async function runManifestRefresh(): Promise<string> {
   if (serverRoot === null && current) return current;
   if (current && serverRoot === current) return current;
   try {
-    const dagResp = await fetchAbsoluteWith(
+    const { response, data } = await fetchAbsolute(
       absoluteUrl("/api/dag"),
       REPLICA_DAG_MS,
       // The server's DAG ETag is the quoted deploy root.
       current ? { "If-None-Match": `"${current}"` } : undefined,
     );
-    if (dagResp.status === 304 || !dagResp.ok) return current;
-    const manifest = parseManifest(await dagResp.text());
+    if (!response.ok) return current;
+    const manifest = parseManifest(new TextDecoder().decode(data));
     await applyDag(manifest);
+    // What an earlier update brought may be all that this one needs.
+    scheduleAdoption();
     ingestDag(manifest.resources);
     return manifest.root;
   } catch {

@@ -3,7 +3,10 @@
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
+import { downloadLimits, REFUSALS_PER_DAY } from "../retry-limits.ts";
+import { adoptStoredUpdates } from "./adopt.ts";
 import { getBlobRecord } from "./blobs.ts";
+import { storedFile } from "./files.ts";
 import { closeReplicaDb, idbRequest, withTxn } from "./idb.ts";
 import { applyDag, parseManifest } from "./manifest.ts";
 import { refreshReplicaManifest, replicaAppliedRoot } from "./mod.ts";
@@ -11,7 +14,9 @@ import type { BlobRecord, MetaRecord, PathRecord } from "./schema.domain.ts";
 import { assertOpens, type Device, download, read, startDevice } from "./testing/device.ts";
 import {
   bookFiles,
+  chapterFiles,
   type ChapterVersion,
+  imageFile,
   manifestOf,
   type PublishedFile,
   withLists,
@@ -171,6 +176,105 @@ test("a chapter that moved within its book opens at its old place until the new 
   assert.equal(await read(contents), fileAt(moved, contents).body);
   const old = await getBlobRecord(fileAt(FIRST, "harbour/text/en/02.md").hash);
   assert.equal(old, undefined, "the old place is given up with the old contents list");
+});
+
+const imageBody = async (name: string): Promise<string | undefined> =>
+  await (await storedFile(`harbour/${name}`))?.text();
+
+/** One chapter that names one image. */
+const illustrated = (root: string, words: string, image: string, rel = "01.md"): PublishedFile[] =>
+  withLists(root, [
+    ...harbour({ [rel]: { text: `${words} <p><img src="img/${image}" alt="&amp;"></p>` } }),
+    imageFile("harbour", `img/${image}`, `picture ${image}`),
+  ]);
+const DRAWN = illustrated("root-1", "The first tide.", "old.png");
+
+test("a chapter waits for the images it names, and keeps its old ones until then", async () => {
+  const redrawn = illustrated("root-2", "The first tide, redrawn.", "new.png");
+  await device.fill("root-1", DRAWN);
+  device.server.answer = (file) => file.path.includes("new.png") ? "fail" : "serve";
+  await device.update("root-2", redrawn);
+  device.server.cut = true;
+  await device.relaunch();
+  const chapter = fileAt(DRAWN, "harbour/text/en/01.md");
+  assert.equal(await read(chapter.url), chapter.body);
+  assert.equal(await imageBody("img/old.png"), "picture old.png");
+
+  device.server.cut = false;
+  device.server.answer = undefined;
+  await download();
+  assert.equal(await read(chapter.url), fileAt(redrawn, chapter.path).body);
+  assert.equal(await imageBody("img/new.png"), "picture new.png");
+  assert.equal(await imageBody("img/old.png"), undefined);
+});
+
+test("an image that the server keeps refusing holds its chapter back for three tries", async () => {
+  const redrawn = illustrated("root-2", "The first tide, redrawn.", "new.png");
+  await device.fill("root-1", DRAWN);
+  const refused = (file: PublishedFile): Response | undefined =>
+    file.path.includes("new.png") ? new Response(null, { status: 404 }) : undefined;
+  device.server.answer = refused;
+  await device.update("root-2", redrawn);
+  const image = fileAt(redrawn, "harbour/text/en/img/new.png#asset");
+  const { url, path } = fileAt(DRAWN, "harbour/text/en/01.md");
+  for (let tries = 1; tries < REFUSALS_PER_DAY; tries++) {
+    assert.equal(await read(url), fileAt(DRAWN, path).body, `${tries} tries`);
+    downloadLimits.failed(image.hash, "refused", Date.now());
+    // Without the server nothing tells whether the image is really gone.
+    device.server.cut = tries + 1 === REFUSALS_PER_DAY;
+    await adoptStoredUpdates();
+  }
+  assert.equal(await read(url), fileAt(DRAWN, path).body);
+  device.server.cut = false;
+  await adoptStoredUpdates();
+  assert.equal(await read(url), fileAt(redrawn, path).body);
+});
+
+test("a chapter that moved keeps its old place until its images are here too", async () => {
+  const moved = illustrated("root-2", "The first tide, moved.", "new.png", "02.md");
+  await device.fill("root-1", DRAWN);
+  device.server.answer = (file) => file.path.includes("new.png") ? "fail" : "serve";
+  await device.update("root-2", moved);
+  device.server.cut = true;
+  const chapter = fileAt(DRAWN, "harbour/text/en/01.md");
+  assert.equal(await read(chapter.url), chapter.body);
+  assert.equal(await imageBody("img/old.png"), "picture old.png");
+});
+
+test("an HTML chapter is updated although it has no transcript and no units", async () => {
+  // As servers list it that promise both and answer 400 for them.
+  const html = (root: string, text: string): PublishedFile[] =>
+    withLists(root, chapterFiles("harbour", "table.html", { text }));
+  device.server.answer = (file) =>
+    file.kind === "spoken" || file.kind === "units" ? new Response("not a markdown chapter", { status: 400 }) : undefined;
+  await device.fill("root-1", html("root-1", "<p>Early</p>"));
+  device.server.calls.length = 0;
+  const later = html("root-2", "<p>Late</p>");
+  await device.update("root-2", later);
+  const { url, path } = fileAt(later, "harbour/text/en/table.html");
+  assert.equal(await read(url), fileAt(later, path).body);
+  assert.equal(await storedRoot(), "root-2");
+  assert.deepEqual(device.server.calls.filter((asked) => /spoken|units/.test(asked)), []);
+});
+
+test("the only readable version of a chapter outlives the next update", async () => {
+  await device.fill("root-1", FIRST);
+  // The text and its update are not of one version here: the reader opened it.
+  const text = fileAt(FIRST, "harbour/text/en/01.md");
+  await withTxn(["blobs"], "readwrite", async (txn) => {
+    await idbRequest(txn.objectStore("blobs").delete(text.hash));
+  });
+  device.server.answer = (file) => file.path === text.path ? "serve" : "fail";
+  await device.update("root-2", SECOND);
+  device.server.answer = undefined;
+  device.server.bodies = "fail";
+  const third = withLists("root-3", harbour({
+    "01.md": { text: "The first tide, once more." },
+    "02.md": { text: "The second tide." },
+  }));
+  await device.update("root-3", third);
+  device.server.cut = true;
+  assert.equal(await read(text.url), fileAt(SECOND, text.path).body);
 });
 
 test("a book that left the library goes with the next sync", async () => {

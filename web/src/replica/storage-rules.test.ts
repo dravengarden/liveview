@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { getBlobRecord, putBlob } from "./blobs.ts";
+import { persistBodyForKind } from "./policy.ts";
 import { evictUnpinnedAudioToFit } from "./gc.ts";
 import { pullMissingTextArt } from "./mod.ts";
 import { forgetFullDevice, makeRoom, noteStored, storageFull, waitForRoomMs } from "./storage.ts";
@@ -85,4 +86,23 @@ test("a small body that still fits does not end the wait for room", async () => 
   assert.ok(waitForRoomMs(2_000) > 0);
   noteStored(1_000 + 10 * 60_000);
   assert.equal(storageFull.get(), false);
+});
+
+test("images are downloaded again on the reader's wish, on a later success and after the wait", async () => {
+  await makeRoom("asset", 1_000);
+  assert.equal(persistBodyForKind("asset"), false);
+  noteStored(2_000);
+  assert.equal(persistBodyForKind("asset"), false);
+  forgetFullDevice();
+  assert.equal(persistBodyForKind("asset"), true);
+
+  await makeRoom("cover", 1_000);
+  noteStored(1_000 + 10 * 60_000);
+  assert.equal(persistBodyForKind("cover"), true);
+
+  // With only images left to download, no success comes before them.
+  await makeRoom("asset", Date.now() - 10 * 60_000);
+  device.server.publish("root-1", FIRST);
+  await device.update("root-1", FIRST);
+  await assertOpens(FIRST.filter((file) => file.kind === "asset"));
 });

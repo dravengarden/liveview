@@ -3,8 +3,10 @@
 // device can; the stored copy is found through the path the manifest lists.
 
 import { getBlobRecord, noteBlobAccess } from "./blobs.ts";
+import { documentPath } from "./chapter-images.domain.ts";
 import { pathRecord, pathRecords } from "./path-index.ts";
 import { replicaUsable } from "./policy.ts";
+import { rereadRecord } from "./reread.ts";
 import type { PathRecord } from "./schema.domain.ts";
 
 /** Which edition's file is meant when several editions have one. */
@@ -30,12 +32,6 @@ const MIME: Readonly<Record<string, string>> = {
 export function fileType(path: string): string {
   const extension = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
   return MIME[extension] ?? "application/octet-stream";
-}
-
-/** `<slug>/<rendition>/<lang>/<file>#asset` as the `<slug>/<file>` of a chapter. */
-function documentPath(assetPath: string): string {
-  const [slug, , , ...file] = assetPath.replace(/#asset$/, "").split("/");
-  return [slug, ...file].join("/");
 }
 
 let index: { readonly of: ReadonlyMap<string, PathRecord>; readonly files: Map<string, string[]> } | undefined;
@@ -71,17 +67,29 @@ export function listsFile(path: string): boolean {
   return replicaUsable() && listed(path).length > 0;
 }
 
+async function fileOf(rec: PathRecord): Promise<Blob | undefined> {
+  for (const version of rec.next ? [rec, rec.next] : [rec]) {
+    const row = await getBlobRecord(version.hash);
+    if (!row?.data) continue;
+    noteBlobAccess(row);
+    return new Blob([row.data], { type: fileType(documentPath(rec.path)) });
+  }
+  return undefined;
+}
+
 /** The stored copy of a file; undefined when this device has none. */
 export async function storedFile(path: string, edition?: Edition): Promise<Blob | undefined> {
   if (!replicaUsable()) return undefined;
   try {
-    for (const rec of recordsFor(path, edition)) {
-      for (const version of rec.next ? [rec, rec.next] : [rec]) {
-        const row = await getBlobRecord(version.hash);
-        if (!row?.data) continue;
-        noteBlobAccess(row);
-        return new Blob([row.data], { type: fileType(path) });
-      }
+    const records = recordsFor(path, edition);
+    for (const rec of records) {
+      const file = await fileOf(rec);
+      if (file) return file;
+    }
+    for (const rec of records) {
+      const newer = await rereadRecord(rec);
+      const file = newer && await fileOf(newer);
+      if (file) return file;
     }
   } catch {
     // Without the database, the server has it.

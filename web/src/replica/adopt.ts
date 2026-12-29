@@ -2,11 +2,16 @@
 // stored, and delete what they replaced.
 
 import { applyCachedDelta } from "./agg.ts";
+import { downloadLimits } from "../retry-limits.ts";
+import { serverGate } from "../server-gate.ts";
+import { audioInUse, noteAudioInUse } from "./audio-in-use.ts";
 import { presentHashesIn } from "./blobs.ts";
+import { storedImages } from "./chapter-images.domain.ts";
 import { idbRequest, withTxn } from "./idb.ts";
 import { forgetKnownBodies } from "./known-bodies.ts";
 import { hydratePathIndex, readRootFrom, writeRoot } from "./manifest.ts";
 import { nativeAudioCacheAvailable } from "./media-bridge.ts";
+import { replicaIsOffline } from "./offline-probe.ts";
 import {
   indexedRoot,
   pathRecord,
@@ -22,7 +27,7 @@ import {
   STORE_META,
   STORE_PATHS,
 } from "./schema.domain.ts";
-import { awaitsBodies, groupPaths, type PathChange, settle } from "./update.domain.ts";
+import { applied, awaitsBodies, groupPaths, type PathChange, settle, textsInQuestion } from "./update.domain.ts";
 import { postEvictions } from "./worklist-evictions.ts";
 import { mutateWorklistInTxn, withWorklistLock } from "./worklist.ts";
 
@@ -34,19 +39,9 @@ function updatePending(): boolean {
   return false;
 }
 
-let audioInUse: string | undefined;
-
 /** The recording the player has open. Its file stays until another is played. */
 export function setAudioInUse(hash: string | undefined): void {
-  if (audioInUse === hash) return;
-  audioInUse = hash;
-  scheduleAdoption();
-}
-
-function replacesAudioInUse({ path, record }: PathChange): boolean {
-  if (audioInUse === undefined) return false;
-  return groupPaths({ path, kind: record?.kind ?? pathRecord(path)?.kind ?? "" })
-    .some((member) => pathRecord(member)?.hash === audioInUse);
+  if (noteAudioInUse(hash)) scheduleAdoption();
 }
 
 /** Whole groups from the front of `changes`, at least one. */
@@ -58,6 +53,37 @@ function firstBatch(changes: readonly PathChange[]): readonly PathChange[] {
     end += 1;
   }
   return changes.slice(0, end);
+}
+
+/** The images that stored chapter texts name, by the text's hash. */
+let imagesOf: ReadonlyMap<string, readonly string[]> = new Map();
+
+/** Read what the chapters of the update name. Not in the transaction that adopts:
+ *  that one would keep readers waiting for as long as all the texts take. */
+async function readImages(): Promise<void> {
+  const texts = textsInQuestion(pathRecords());
+  if (texts.length === 0) return;
+  const known = imagesOf;
+  const images = new Map<string, readonly string[]>();
+  await withTxn([STORE_BLOBS], "readonly", async (txn) => {
+    const blobs = txn.objectStore(STORE_BLOBS);
+    const present = await presentHashesIn(blobs);
+    for (const { path, hash } of texts) {
+      const before = known.get(hash);
+      if (before) images.set(hash, before);
+      if (before || !present.has(hash)) continue;
+      const row = await idbRequest(blobs.get(hash) as IDBRequest<BlobRecord | undefined>);
+      if (row?.data) images.set(hash, storedImages(path, row.data));
+    }
+  });
+  imagesOf = images;
+}
+
+/** A failure only counts against a body while the server is there: a device
+ *  without a network must keep the chapter that is complete. */
+function givenUp(hash: string): boolean {
+  const now = Date.now();
+  return !replicaIsOffline() && !serverGate.resting(now) && downloadLimits.hopeless(hash, now);
 }
 
 type Step = "stale" | "done" | "more";
@@ -76,8 +102,12 @@ async function adoptBatch(): Promise<Step> {
       // Another tab applied a newer manifest: its records are the truth.
       if (await readRootFrom(meta) !== root) return null;
       const present = await presentHashesIn(blobs);
-      const changes = settle(pathRecords(), (hash) => present.has(hash), { complete })
-        .changes.filter((change) => !replacesAudioInUse(change));
+      const changes = settle(pathRecords(), (hash) => present.has(hash), {
+        complete,
+        images: (hash) => imagesOf.get(hash),
+        givenUp,
+        inUse: audioInUse(),
+      }).changes;
       const batch = firstBatch(changes);
       const released = new Map<string, number>();
       for (const { path, record } of batch) {
@@ -86,11 +116,7 @@ async function adoptBatch(): Promise<Step> {
         else void paths.delete(path);
         if (old && old.hash !== record?.hash) released.set(old.hash, (released.get(old.hash) ?? 0) + 1);
       }
-      const after = new Map(pathRecords());
-      for (const { path, record } of batch) {
-        if (record) after.set(path, record);
-        else after.delete(path);
-      }
+      const after = applied(pathRecords(), batch);
       const stillNamed = new Set<string>();
       if (released.size > 0) {
         for (const rec of after.values()) {
@@ -132,6 +158,7 @@ export async function adoptStoredUpdates(): Promise<void> {
   if (!replicaUsable()) return;
   let rereads = 0;
   while (updatePending()) {
+    await readImages();
     const step = await withWorklistLock(adoptBatch);
     if (step === "done") return;
     if (step === "stale") {

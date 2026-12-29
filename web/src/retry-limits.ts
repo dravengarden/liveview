@@ -10,6 +10,9 @@ const DAY_MS = 24 * 60 * 60_000;
 /** Oldest failures go first: forgetting one costs one more request. */
 const REMEMBERED = 500;
 
+/** Ten failures in a row take more than eight hours of trying. */
+export const HOPELESS_FAILURES = 10;
+
 /** How a request failed: the server said no (4xx), or gave no usable answer. */
 export type FailureKind = "refused" | "unanswered";
 
@@ -26,6 +29,9 @@ export interface RetryLimits {
   retryAt(address: string): number | undefined;
   failed(address: string, kind: FailureKind, now: number): void;
   succeeded(address: string): void;
+  /** Whether nothing should wait for this address any more: a day's refusals are
+   *  used up, or it failed {@link HOPELESS_FAILURES} times in a row. */
+  hopeless(address: string, now: number): boolean;
   /** Whether any address waits for its next try. */
   waiting(now: number): boolean;
   /** The reader asked to try again. */
@@ -104,6 +110,11 @@ export function createRetryLimits(
     },
     succeeded(address) {
       if (load().delete(address)) save();
+    },
+    hopeless(address, now) {
+      const { count = 0, refusedAt = [] } = load().get(address) ?? {};
+      return count >= HOPELESS_FAILURES ||
+        refusedAt.filter((at) => now - at < DAY_MS).length >= REFUSALS_PER_DAY;
     },
     waiting: (now) => [...load().values()].some(({ retryAt }) => retryAt > now),
     clear() {

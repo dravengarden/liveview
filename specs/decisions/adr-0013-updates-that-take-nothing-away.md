@@ -17,6 +17,7 @@ Applying a manifest used to delete the bodies it no longer named and to point ev
 ## Decision
 
 - **Two versions of a path.** The path row keeps the served version where it always was (`hash`) and names the listed one in an optional `next`. The served version moves when its replacement is stored, chapter by chapter. The database version is unchanged.
+- **A chapter is ready with its images.** The device reads which images a stored text names, because the manifest does not say it. An image that the server keeps failing to give stops counting after three refusals or ten failures; a missing picture is then better than an old text for good.
 - **Content addresses for lists.** The server hashes what a list says.
 - **Audio outlives the manifest.** Unlisted audio stays until the reader deletes it, and plays in place of a recording that is not here yet.
 - **Only audio makes room.** A full device otherwise stops downloading and says so.
@@ -27,6 +28,6 @@ Rejected: keeping the new version in `hash` and the old one in a `prev` field. A
 
 ## Consequences
 
-During an update some chapters are of the older version, and the root counts as complete only once all bodies other than audio are stored. Stored audio can exceed the cap by what the library no longer has; the reader sees how much. The manifest costs the server a few small queries for each book when the root moves; it is built once for each root. A server without content addresses for lists still works: its lists are fetched again after each publication, and the old ones serve until then.
+During an update some chapters are of the older version, and the root counts as complete only once all bodies other than audio are stored. Stored audio can exceed the cap by what the library no longer has; the reader sees how much. The manifest costs the server a few small queries for each book when the root moves; it is built once for each root. A device that downloads nothing by itself takes the new contents at once, so a chapter that moved and changed is found at its new place only with a network: waiting there would hide the new contents until every chapter had been read. A server without content addresses for lists still works: its lists are fetched again after each publication, and the old ones serve until then.
 
 See [content replica](../architecture/content-replica.md), [cache retention](../domains/cache-retention.md) and [connectivity](../domains/connectivity.md).

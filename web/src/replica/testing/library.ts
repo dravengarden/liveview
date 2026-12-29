@@ -22,6 +22,10 @@ export interface ChapterVersion {
   readonly audio?: string;
 }
 
+/** An image as the chapters of its edition name it (`img/a.png`). */
+export const imageFile = (slug: string, name: string, body: string): PublishedFile =>
+  blob(`${slug}/text/en/${name}#asset`, "asset", body);
+
 /** One text chapter with its transcript, units, narration and marks. */
 export function chapterFiles(slug: string, rel: string, version: ChapterVersion): PublishedFile[] {
   const doc = `${slug}/text/en/${rel}`;
@@ -79,7 +83,12 @@ export function bookFiles(
 /** The published lists, addressed by the deploy root as older servers do. */
 export function withLists(root: string, files: readonly PublishedFile[]): PublishedFile[] {
   const slugs = [...new Set(files.map((file) => file.path.split("/")[0] ?? ""))];
-  const chapters = files.filter((file) => file.kind === "text").map((file) => file.path);
+  const chapters = files.filter((file) => file.kind === "text").map(({ path }) => ({
+    name: path.split("/").at(-1),
+    path,
+    is_dir: false,
+    children: [],
+  }));
   const list = (url: string, body: unknown): PublishedFile => ({
     path: url,
     url,
@@ -95,7 +104,7 @@ export function withLists(root: string, files: readonly PublishedFile[]): Publis
     list("/api/tree?rendition=text", chapters),
     list("/api/tree?rendition=audio", []),
     ...slugs.map((slug) =>
-      list(`/api/contents/${slug}?rendition=text`, chapters.filter((path) => path.startsWith(`${slug}/`)))
+      list(`/api/contents/${slug}?rendition=text`, chapters.filter(({ path }) => path.startsWith(`${slug}/`)))
     ),
   ];
 }
@@ -108,7 +117,7 @@ export const manifestOf = (root: string, files: readonly PublishedFile[]): Manif
 
 /** How the server treats a body request (`/api/root` and `/api/dag` stay up
  *  unless the network is cut). */
-export type BodyAnswer = "serve" | "fail" | "stall" | "html" | "garbage";
+export type BodyAnswer = "serve" | "fail" | "stall" | "stall-body" | "html" | "garbage" | "error";
 
 export interface LibraryServer {
   readonly calls: string[];
@@ -145,6 +154,20 @@ export function libraryServer(): LibraryServer {
         );
       case "garbage":
         return Promise.resolve(new Response("not the published bytes", { status: 200 }));
+      case "error":
+        return Promise.resolve(Response.json({ error: "busy" }));
+      case "stall-body":
+        // The headers and nothing after them.
+        return Promise.resolve(
+          new Response(
+            new ReadableStream({
+              start: (controller) => {
+                signal?.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")));
+              },
+            }),
+            { status: 200 },
+          ),
+        );
       case "stall":
         return new Promise((_resolve, reject) => {
           signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));

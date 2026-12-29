@@ -32,7 +32,9 @@ Refresh MUST be single-flight, probe /api/root, and fetch /api/dag when the appl
 
 A DAG application MUST update paths, blob metadata, totals, root and dropped-native-audio work in one transaction before adopting the in-memory path index. Preserve existing bodies and present/pinned flags for retained hashes; do not rewrite unchanged path or blob rows.
 
-A path whose new body is not stored MUST keep serving the stored one. The path row keeps the served version in `hash` and names the listed one in `next`; the served version moves, and the old body goes, only once the new one is stored. A chapter's text, transcript, units, narration and marks move together, so a chapter is always of one version. A chapter that moved keeps its old place until its new one is stored. Interrupting an update at any point, by a cut network, a closed app or a failed write, leaves every resource that opened before able to open offline.
+A path whose new body is not stored MUST keep serving the stored one. The path row keeps the served version in `hash` and names the listed one in `next`; the served version moves, and the old body goes, only once the new one is stored. A chapter's text, transcript, units, narration and marks move together, so a chapter is always of one version. A chapter also waits for the images it names and the manifest lists, of its own edition where there are several; the picture it had serves until then, and an older version of the same picture is enough. A chapter that moved keeps its old place until its new one is stored, on a device that downloads the library. A version that is stored completely is taken over before the next manifest is applied, and so is one whose predecessor is no longer stored. Interrupting an update at any point, by a cut network, a closed app or a failed write, leaves every resource that opened before able to open offline.
+
+An image, a transcript or units that the server keeps failing to give MUST NOT hold a chapter's text back for ever. The text is taken over without it once the server refused it (4xx) three times within a day, or once it failed ten times in a row, which takes more than eight hours; and only while the server answers, so a device without a network keeps the chapter that is complete. The missing body stays on the list of downloads. A full device is no such failure: it keeps the complete old chapter until there is room. A server lists a transcript and units for markdown only; the replica ignores those that an earlier server lists for HTML chapters.
 
 `root` stays the last complete one while bodies other than audio are outstanding, and `root:pending` records the manifest that is under way. An earlier reader bundle ignores both additions: it finds the served version in `hash`, applies the manifest again, and can be replaced by this one again without loss.
 
@@ -40,6 +42,14 @@ A path whose new body is not stored MUST keep serving the stored one. The path r
 - Verified-by: `test:web/src/replica/interrupted-update.test.ts::wherever an update stops, every resource opens and a chapter is of one version`
 - Verified-by: `test:web/src/replica/interrupted-update.test.ts::an update that finishes later replaces everything and leaves nothing behind`
 - Verified-by: `test:web/src/replica/interrupted-update.test.ts::a chapter that moved within its book opens at its old place until the new one is stored`
+- Verified-by: `test:web/src/replica/interrupted-update.test.ts::a chapter waits for the images it names, and keeps its old ones until then`
+- Verified-by: `test:web/src/replica/interrupted-update.test.ts::an image that the server keeps refusing holds its chapter back for three tries`
+- Verified-by: `test:web/src/replica/interrupted-update.test.ts::a chapter that moved keeps its old place until its images are here too`
+- Verified-by: `test:web/src/replica/interrupted-update.test.ts::an HTML chapter is updated although it has no transcript and no units`
+- Verified-by: `test:web/src/replica/interrupted-update.test.ts::the only readable version of a chapter outlives the next update`
+- Verified-by: `test:web/src/replica/local-read.test.ts::a device that downloads nothing by itself gets an update with its images when it is read`
+- Verified-by: `test:web/src/retry-limits.test.ts::nothing waits for an address after three refusals, or ten failures in a row`
+- Verified-by: `test:src/http/manifest_tests.rs::an_html_chapter_is_listed_without_a_transcript_or_units`
 - Verified-by: `test:web/src/replica/interrupted-update.test.ts::a write that fails half-way through an update changes nothing`
 - Verified-by: `test:web/src/replica/interrupted-update.test.ts::a library stored by the previous app opens offline, and then updates safely`
 - Verified-by: `test:web/src/replica/interrupted-update.test.ts::an update that the previous app left half-way keeps what is stored and completes`
@@ -58,11 +68,12 @@ Covers, backdrops and card backdrops MUST be content-addressed, represented in t
 
 ### req-rp0006: Local reads
 
-A stored manifest body MUST be served without a network request, also when the manifest lists a newer one, and whatever the server does: opening a downloaded chapter waits for no request. A read that asks for fresh content may ask for the listed version first, within the grace window of the connectivity contract. A miss resolves the resource URL against the server, returns a successful body even if persistence fails, and retains real remote 4xx responses. Offline misses return 504. After a start without a network, or while the server refuses the session, the shelf, the contents and every downloaded chapter open.
+A stored manifest body MUST be served without a network request, also when the manifest lists a newer one, and whatever the server does: opening a downloaded chapter waits for no request. A read that asks for fresh content may ask for the listed version first, and gets the stored one after the grace window of the connectivity contract, also when the answer stands still after its headers. A miss resolves the resource URL against the server, returns a successful body even if persistence fails, and retains real remote 4xx responses. Offline misses return 504. After a start without a network, or while the server refuses the session, the shelf, the contents and every downloaded chapter open.
 
 - Verified-by: `test:web/src/replica/replica.test.ts::replica resolve serves a cache hit without network`
 - Verified-by: `test:web/src/replica/local-read.test.ts::a server that accepts requests and never answers delays no downloaded chapter`
 - Verified-by: `test:web/src/replica/local-read.test.ts::a chapter whose update is listed but not here opens at once in its stored version`
+- Verified-by: `test:web/src/replica/local-read.test.ts::a fresh read whose answer stalls gets the stored version after the grace`
 - Verified-by: `test:web/src/replica/offline-start.test.ts::the shelf, the contents and every chapter open after a start without a network`
 - Verified-by: `test:web/src/replica/offline-start.test.ts::the updated library opens after a start without a network`
 - Verified-by: `test:web/src/replica/replica.test.ts::replica resolve miss fetches the absolute URL and puts`
@@ -101,10 +112,11 @@ Audio metadata MUST retain the DAG identity and byte count without placing audio
 
 ### req-rp0011: Background fill
 
-Every applied manifest, the first of a new device included, MUST start the text/art fill at once, in the order a reader needs the bodies: lists, card backdrops, chapter text, the rest. The fill deduplicates in-flight work, waits after failures as the connectivity contract says, and respects body persistence policy. Prefer worker execution with a time-budgeted main-thread fallback.
+Every applied manifest, the first of a new device included, MUST start the text/art fill at once, in the order a reader needs the bodies: lists, card backdrops, chapter text, the rest. The fill deduplicates in-flight work, waits after failures as the connectivity contract says, and respects body persistence policy. It stops when the server wants a sign-in and goes on with the session, also with one that only a browser cookie carries. Prefer worker execution with a time-budgeted main-thread fallback.
 
 - Verified-by: `test:web/src/replica/fill.test.ts::the first manifest of a new device starts the downloads at once`
 - Verified-by: `test:web/src/replica/fill.test.ts::a refused body is not asked for again until its wait is over`
+- Verified-by: `test:web/src/replica/fill.test.ts::downloads go on after a sign-in that only the browser's cookie knows of`
 - Verified-by: `test:web/src/replica/replica.test.ts::eager text fill is single-flight and backs off failing hashes`
 - Verified-by: `test:web/src/replica/replica.test.ts::missingTextArt omits kinds that must not persist bodies`
 - Verified-by: `test:web/src/replica/worker.test.ts::main-thread fallback honors a 16 ms time budget`
@@ -127,16 +139,19 @@ The server MUST derive the manifest hash of a list (`/api/books`, `/api/tree`, `
 
 ### req-rp0014: Only the body itself is stored
 
-A response MUST be stored under a manifest hash only when it can be that body. Where the hash is a digest of the bytes (marks, assets, artwork) the BLAKE3 digest is checked. Where it is derived (lists, rendered text, transcripts, units) the response must be JSON of the expected shape, which a sign-in page, a portal page or an error document is not.
+A response MUST be stored under a manifest hash only when it can be that body. Where the hash is a digest of the bytes (marks, assets, artwork) the BLAKE3 digest is checked. Where it is derived (lists, rendered text, transcripts, units) the response must be JSON of the expected shape, which a sign-in page, a portal page or an error document is not. A list is checked by its address: the shelf, the trees, the contents and the voices each have their own shape, also when they are read outside the manifest, and a list of an unknown address must not be an error document.
 
 - Verified-by: `test:web/src/replica/offline-start.test.ts::a page that is not the content is never stored`
+- Verified-by: `test:web/src/replica/offline-start.test.ts::an error document never replaces the shelf or the contents`
+- Verified-by: `test:web/src/replica/offline-start.test.ts::a list without an address of its own is checked as well`
 
 ### req-rp0015: Images of a chapter come from the device
 
-A chapter names its images by path. The reader MUST look the path up in the manifest and show the stored copy, of the shown edition where there are several, without a request. Only a file the device does not have is asked for at `/api/raw`.
+A chapter names its images by path. The reader MUST look the path up in the manifest and show the stored copy, of the shown edition where there are several, without a request, also when another tab stored it. Only a file the device does not have is asked for at `/api/raw`.
 
 - Verified-by: `test:web/src/replica/offline-start.test.ts::a chapter's images come from this device, with their type`
 - Verified-by: `test:web/src/replica/offline-start.test.ts::an image of the shown edition is preferred to another edition's`
+- Verified-by: `test:web/src/replica/offline-start.test.ts::an image that another tab updated is found`
 - Verified-by: `test:web/src/reader/figures.test.ts::an image of a downloaded chapter comes from this device, without a request`
 
 ## Known Implementation Deviations

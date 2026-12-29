@@ -18,7 +18,7 @@ const BODY_LIMIT_MS = 120_000;
 
 /** Get the body of one manifest entry and check that it is that body. */
 export async function fetchBody(
-  item: { readonly hash: string; readonly kind: string },
+  item: { readonly hash: string; readonly kind: string; readonly url: string },
   url: string,
   headers?: Record<string, string>,
 ): Promise<BodyAnswer> {

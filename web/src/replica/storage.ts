@@ -18,19 +18,31 @@ const ROOM_DELAY_MS = 5_000;
 
 const full = memoryStore(false);
 let waitUntil = 0;
+/** Large pictures are not stored until there may be room again. */
+let withoutPictures = false;
+
+function storePictures(): void {
+  if (!withoutPictures) return;
+  withoutPictures = false;
+  setPersistFullSizeArtwork(true);
+}
 
 /** Whether downloads stopped because the device is full. */
 export const storageFull: ReadableStore<boolean> = full;
 
-/** How long downloads must wait for room; 0 when they need not. */
+/** How long downloads must wait for room; 0 when they need not. After the wait,
+ *  pictures are tried again as well. */
 export function waitForRoomMs(now: number): number {
+  if (now >= waitUntil) storePictures();
   return Math.max(0, waitUntil - now);
 }
 
 /** A body was stored. A smaller one may still fit where the last one did not,
  *  so this ends no wait. */
 export function noteStored(now: number): void {
-  if (now >= waitUntil) full.set(false);
+  if (now < waitUntil) return;
+  storePictures();
+  full.set(false);
 }
 
 /** Make room for a body of this kind. False when nothing could be given up. */
@@ -41,6 +53,7 @@ export async function makeRoom(kind: string, now: number): Promise<boolean> {
   }
   if (kind === "cover" || kind === "backdrop" || kind === "asset") {
     // The text that does fit is worth more than a large picture.
+    withoutPictures = true;
     setPersistFullSizeArtwork(false);
   }
   waitUntil = now + FULL_RETRY_MS;
@@ -51,6 +64,7 @@ export async function makeRoom(kind: string, now: number): Promise<boolean> {
 /** The reader wants the downloads tried again, room or not. */
 export function forgetFullDevice(): void {
   waitUntil = 0;
+  storePictures();
   full.set(false);
 }
 

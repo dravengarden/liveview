@@ -83,9 +83,9 @@ export function linkTarget(currentPath: string | null, href: string): LinkTarget
   return { kind: "none" };
 }
 
-/** Decode the HTML entities comrak escapes inside a code block, recovering the
- *  raw JSON of an ` ```interactive-view ` fence. */
-function decodeEntities(s: string): string {
+/** Decode the HTML entities comrak escapes: in a code block, where the raw JSON of
+ *  an ` ```interactive-view ` fence is wanted, and in attribute values. */
+export function decodeEntities(s: string): string {
   return s
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")

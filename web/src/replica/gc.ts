@@ -1,14 +1,14 @@
 import { applyCachedDelta, readAgg } from "./agg.ts";
-import { getBlobRecord } from "./blobs.ts";
 import { forEachCursor, idbRequest, withTxn } from "./idb.ts";
 import { enqueueCacheDelete } from "./media-bridge.ts";
-import { allPathRecords, updatePathIndex } from "./path-index.ts";
+import { updatePathIndex } from "./path-index.ts";
 import { currentReplicaPolicy } from "./policy.ts";
 import {
   AGG_AUDIO,
   type BlobRecord,
   INDEX_LRU,
   isAudioKind,
+  type PathRecord,
   STORE_AGG,
   STORE_BLOBS,
   STORE_META,
@@ -22,12 +22,13 @@ function unpinnedLruRange(): IDBKeyRange {
 }
 
 /** Audio the server lists no more. Nothing could bring it back, so no limit
- *  removes it; only the reader does (`removeKeptAudio`). */
-function keptAudioHashes(): Set<string> {
+ *  removes it; only the reader does (`removeKeptAudio`). Read in the transaction
+ *  that decides, because another tab may know more than this one's index. */
+async function keptAudioHashes(txn: IDBTransaction): Promise<Set<string>> {
   const kept = new Set<string>();
-  for (const rec of allPathRecords()) {
+  await forEachCursor<PathRecord>(txn.objectStore(STORE_PATHS), null, (rec) => {
     if (rec.unlisted && isAudioKind(rec.kind)) kept.add(rec.hash);
-  }
+  });
   return kept;
 }
 
@@ -39,14 +40,14 @@ function keptAudioHashes(): Set<string> {
  *  as a present=0 placeholder so a later re-download's cacheProgress can flip
  *  it back through setPresent. */
 export async function freeAudio(bytes: number): Promise<number> {
-  const kept = keptAudioHashes();
   const pending: BlobRecord[] = [];
   let over = bytes;
   if (over <= 0) return 0;
   await withTxn(
-    [STORE_BLOBS, STORE_AGG],
+    [STORE_BLOBS, STORE_PATHS, STORE_AGG],
     "readwrite",
     async (txn) => {
+      const kept = await keptAudioHashes(txn);
       const store = txn.objectStore(STORE_BLOBS);
       const index = store.index(INDEX_LRU);
       await forEachCursor<BlobRecord>(index, unpinnedLruRange(), (value) => {
@@ -76,29 +77,35 @@ export async function evictUnpinnedAudioToFit(capBytes: number): Promise<number>
 
 /** Bytes of audio that only this device still has. */
 export async function keptAudioBytes(): Promise<number> {
-  let bytes = 0;
-  for (const hash of keptAudioHashes()) {
-    const row = await getBlobRecord(hash);
-    if (row?.present === 1) bytes += row.bytes;
-  }
-  return bytes;
+  return await withTxn([STORE_BLOBS, STORE_PATHS], "readonly", async (txn) => {
+    let bytes = 0;
+    for (const hash of await keptAudioHashes(txn)) {
+      const row = await idbRequest(
+        txn.objectStore(STORE_BLOBS).get(hash) as IDBRequest<BlobRecord | undefined>,
+      );
+      if (row?.present === 1) bytes += row.bytes;
+    }
+    return bytes;
+  });
 }
 
 /** The reader gives up the audio that the server lists no more. */
 export async function removeKeptAudio(): Promise<void> {
   await withWorklistLock(async () => {
-    const dropped = allPathRecords().filter((rec) =>
-      rec.unlisted && (rec.kind === "audio" || rec.kind === "marks")
-    );
-    if (dropped.length === 0) return;
-    const others = new Set(
-      allPathRecords().flatMap((rec) =>
-        dropped.includes(rec) ? [] : [rec.hash, ...rec.next ? [rec.next.hash] : []]
-      ),
-    );
     const audio: string[] = [];
+    const dropped: PathRecord[] = [];
     await withTxn([STORE_BLOBS, STORE_PATHS, STORE_AGG, STORE_META], "readwrite", async (txn) => {
       const blobs = txn.objectStore(STORE_BLOBS);
+      const others = new Set<string>();
+      await forEachCursor<PathRecord>(txn.objectStore(STORE_PATHS), null, (rec) => {
+        if (rec.unlisted && (rec.kind === "audio" || rec.kind === "marks")) {
+          dropped.push(rec);
+          return;
+        }
+        others.add(rec.hash);
+        if (rec.next) others.add(rec.next.hash);
+      });
+      if (dropped.length === 0) return;
       for (const rec of dropped) {
         void txn.objectStore(STORE_PATHS).delete(rec.path);
         if (others.has(rec.hash)) continue;

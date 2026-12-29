@@ -47,9 +47,10 @@ When storage is full, the app MUST give up audio only, least recently played fir
 
 ### req-cr0006: Artwork degradation
 
-When a full device has no audio to give up, full-size artwork persistence may be disabled for cover, backdrop and asset kinds. Card-backdrop bodies remain eligible, and stored bodies stay. Worker and main-thread policy changes MUST agree.
+When a full device has no audio to give up, full-size artwork persistence may be disabled for cover, backdrop and asset kinds. Card-backdrop bodies remain eligible, and stored bodies stay. It is enabled again when the reader asks to try again, when a body is stored after the wait, and at the latest when the wait is over. Worker and main-thread policy changes MUST agree.
 
 - Verified-by: `test:web/src/replica/replica.test.ts::missingTextArt omits kinds that must not persist bodies`
+- Verified-by: `test:web/src/replica/storage-rules.test.ts::images are downloaded again on the reader's wish, on a later success and after the wait`
 
 ### req-cr0007: Audio cap eviction
 
@@ -97,13 +98,16 @@ The browser worker MUST verify the BLAKE3 identity of newly cached audio bytes b
 
 ### req-cr0013: Audio the library no longer has
 
-Audio that a manifest no longer names MUST stay on the device with its marks, exempt from every limit, because nothing could bring it back. New speech replaces an old file only once it is stored, and not while the old one plays. Only the reader deletes unlisted audio, after a confirmation, and that frees the audio store as well.
+Audio that a manifest no longer names MUST stay on the device with its marks, exempt from every limit, because nothing could bring it back. What is unlisted is read from the stored records in the transaction that frees or removes audio, because another tab may have applied a newer manifest. New speech replaces an old file only once it is stored, and not while the old one plays. Only the reader deletes unlisted audio, after a confirmation, and that frees the audio store as well.
 
 - Verified-by: `test:web/src/replica/audio-unlisted.test.ts::audio the server lists no more stays, with its marks, whatever the limits say`
 - Verified-by: `test:web/src/replica/audio-unlisted.test.ts::only the reader removes it, and that frees the audio store too`
 - Verified-by: `test:web/src/replica/audio-unlisted.test.ts::new speech replaces the old file only once it is stored`
 - Verified-by: `test:web/src/replica/audio-unlisted.test.ts::a file listed again is an ordinary download again`
 - Verified-by: `test:web/src/audio/kept-audio.test.ts::a recording that is playing is replaced after it`
+- Verified-by: `test:web/src/audio/kept-audio.test.ts::a manifest that arrives while a recording plays does not replace it either`
+- Verified-by: `test:web/src/replica/audio-unlisted.test.ts::audio that another tab found unlisted is not freed`
+- Verified-by: `test:web/src/replica/audio-unlisted.test.ts::audio that another tab found listed again is not removed`
 
 ### req-cr0014: A library the system deleted
 

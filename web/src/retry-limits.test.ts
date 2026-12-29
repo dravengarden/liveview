@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createRetryLimits, RETRY_FIRST_MS, RETRY_MAX_MS } from "./retry-limits.ts";
+import { createRetryLimits, HOPELESS_FAILURES, RETRY_FIRST_MS, RETRY_MAX_MS } from "./retry-limits.ts";
 
 const HOUR = 60 * 60_000;
 
@@ -67,4 +67,17 @@ test("the memory is bounded, and neither broken nor missing storage stops it", (
   });
   without.failed("a", "unanswered", 0);
   assert.equal(without.mayTry("a", 1), false);
+});
+
+test("nothing waits for an address after three refusals, or ten failures in a row", () => {
+  const limits = createRetryLimits("k", memory);
+  for (const [kind, tries] of [["refused", 3], ["unanswered", HOPELESS_FAILURES]] as const) {
+    for (let i = 1; i <= tries; i++) {
+      assert.equal(limits.hopeless(kind, 0), false, `${kind} ${i}`);
+      limits.failed(kind, kind, 0);
+    }
+    assert.equal(limits.hopeless(kind, 0), true, kind);
+    limits.succeeded(kind);
+    assert.equal(limits.hopeless(kind, 0), false, kind);
+  }
 });

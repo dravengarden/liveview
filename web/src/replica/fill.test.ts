@@ -7,6 +7,7 @@ import { startLibraryAudioSync } from "../audio/library-sync.ts";
 import { downloadLimits, REFUSALS_PER_DAY } from "../retry-limits.ts";
 import { GATE_FAILURES, gatedFetch, serverGate } from "../server-gate.ts";
 import { pullMissingTextArt, refreshReplicaManifest, retryFill } from "./mod.ts";
+import { checkSession, noteSessionRequired, resetSession } from "../session.ts";
 import { assertOpens, type Device, startDevice } from "./testing/device.ts";
 import { bookFiles, type PublishedFile, withLists } from "./testing/library.ts";
 
@@ -87,4 +88,33 @@ test("a server that fails every request is left alone after a few", async () => 
   assert.equal(serverGate.resting(Date.now()), true);
   await pullMissingTextArt();
   assert.equal(bodiesAsked().length, first);
+});
+
+test("downloads go on after a sign-in that only the browser's cookie knows of", async () => {
+  Reflect.set(globalThis, "__TAURI_INTERNALS__", {});
+  try {
+    device.server.answer = () => new Response(null, { status: 401, headers: { "x-liveview-auth": "required" } });
+    device.server.publish("root-1", LIBRARY);
+    await refreshReplicaManifest();
+    noteSessionRequired();
+    await pullMissingTextArt();
+    device.server.answer = undefined;
+    device.server.calls.length = 0;
+    await pullMissingTextArt();
+    assert.deepEqual(bodiesAsked(), [], "a refused session is not asked for again and again");
+
+    const library = globalThis.fetch;
+    const session = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+      String(input).includes("/auth/session")
+        ? Response.json({ signed_in: true, ends_at: null, public_origin: "" })
+        : await library(input, init);
+    // SAFETY: only called, as above.
+    globalThis.fetch = session as typeof fetch;
+    await checkSession();
+    await checkSession();
+    await until(() => LIBRARY.every((file) => bodiesAsked().some((url) => matches(url, file))));
+  } finally {
+    resetSession();
+    Reflect.deleteProperty(globalThis, "__TAURI_INTERNALS__");
+  }
 });

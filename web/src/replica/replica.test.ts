@@ -534,14 +534,14 @@ test("a rootless list resource is read url-keyed, so it keeps refreshing", async
     present: 1,
     data: buf("[]"),
   });
-  let body = '["fresh"]';
+  let body = '[{"slug":"fresh"}]';
   const fetchMock = installFetch(() => new Response(body, { status: 200 }));
   try {
     const first = await replicaContentFetch("/api/books", { fresh: true });
-    assert.equal(await first.text(), '["fresh"]');
-    body = '["newer"]';
+    assert.equal(await first.text(), '[{"slug":"fresh"}]');
+    body = '[{"slug":"newer"}]';
     const second = await replicaContentFetch("/api/books", { fresh: true });
-    assert.equal(await second.text(), '["newer"]');
+    assert.equal(await second.text(), '[{"slug":"newer"}]');
   } finally {
     fetchMock.restore();
   }

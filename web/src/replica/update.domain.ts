@@ -2,6 +2,7 @@
 // holds is served until the version that replaces it is stored too, so an
 // update that stops half-way takes nothing away.
 
+import { imageRecords, type ListedFiles, listedFiles } from "./chapter-images.domain.ts";
 import type { BodyVersion, PathRecord, Resource } from "./schema.domain.ts";
 
 type Stored = (hash: string) => boolean;
@@ -59,6 +60,12 @@ function groupStored(members: readonly PathRecord[], stored: Stored): boolean {
   return members.some((rec) => rec.kind !== "marks" && stored(rec.hash));
 }
 
+/** Servers have listed a transcript and units for HTML chapters, and answer 400
+ *  for them. */
+export function neverServed({ path, kind }: Pick<Resource, "path" | "kind">): boolean {
+  return (kind === "spoken" || kind === "units") && /\.html?$/i.test(withoutFragment(path));
+}
+
 /** The transcript address that marks of this chapter are made for. */
 export function transcriptHash(
   records: ReadonlyMap<string, PathRecord>,
@@ -71,6 +78,22 @@ export function transcriptHash(
 export interface SettleOptions {
   /** This device downloads everything the server lists. */
   readonly complete: boolean;
+  /** The images that a stored chapter text names; undefined while it is not
+   *  known, and then the chapter waits. */
+  readonly images: (hash: string) => readonly string[] | undefined;
+  /** Whether waiting for a body is pointless: the server keeps failing to give
+   *  it, while it does answer. */
+  readonly givenUp: (hash: string) => boolean;
+  /** The recording the player has open: neither replaced nor dropped. */
+  readonly inUse: string | undefined;
+}
+
+/** The stored texts whose images decide about an update, with their version. */
+export function textsInQuestion(records: ReadonlyMap<string, PathRecord>): readonly PathRecord[] {
+  const shrunk = shrunkBooks(records);
+  return [...records.values()].filter((rec) =>
+    rec.kind === "text" && !rec.unlisted && (rec.next !== undefined || shrunk.has(slugOf(rec.path)))
+  ).map((rec) => ({ path: rec.path, ...listedVersion(rec) }));
 }
 
 /**
@@ -79,11 +102,13 @@ export interface SettleOptions {
  * server dropped stay `unlisted` for as long as something still needs them.
  */
 export function planUpdate(
-  previous: ReadonlyMap<string, PathRecord>,
+  before: ReadonlyMap<string, PathRecord>,
   resources: readonly Resource[],
   stored: Stored,
   options: SettleOptions,
 ): Map<string, PathRecord> {
+  // What the last update left ready is what this device has now.
+  const previous = applied(before, settle(before, stored, options).changes);
   const records = new Map<string, PathRecord>();
   for (const { path, hash, kind, bytes, url } of resources) {
     const listed: PathRecord = { path, hash, kind, bytes, url };
@@ -99,11 +124,20 @@ export function planUpdate(
       : stored(old.hash);
     if (keep) records.set(path, { ...served(previous, old), unlisted: 1 });
   }
-  for (const rec of settle(records, stored, options).changes) {
-    if (rec.record) records.set(rec.path, rec.record);
-    else records.delete(rec.path);
+  return applied(records, settle(records, stored, options).changes);
+}
+
+/** The records with the changes made. */
+export function applied(
+  records: ReadonlyMap<string, PathRecord>,
+  changes: readonly PathChange[],
+): Map<string, PathRecord> {
+  const after = new Map(records);
+  for (const { path, record } of changes) {
+    if (record) after.set(path, record);
+    else after.delete(path);
   }
-  return records;
+  return after;
 }
 
 /** The version in use, without what an earlier update said about it. */
@@ -124,16 +158,37 @@ export interface Settled {
   readonly changes: readonly PathChange[];
 }
 
+/** Whether a stored chapter text finds its images here, in any version. */
+function imagesHere(
+  files: ListedFiles,
+  path: string,
+  hash: string,
+  stored: Stored,
+  { images, givenUp }: SettleOptions,
+): boolean {
+  if (files.size === 0) return true;
+  return images(hash)?.every((image) => {
+    const listed = imageRecords(files, path, image);
+    return listed.length === 0 || listed.some((rec) =>
+      stored(rec.hash) || stored(listedVersion(rec).hash) || givenUp(listedVersion(rec).hash)
+    );
+  }) ?? false;
+}
+
 /**
  * What can move to the listed version now: groups that are stored completely,
- * and groups of which nothing is left to protect. Lists go last, because a list
+ * a chapter with the images it names, and groups of which nothing is left to
+ * protect. Lists go last, because a list
  * that no longer names a stored chapter hides it.
  */
 export function settle(
   records: ReadonlyMap<string, PathRecord>,
   stored: Stored,
-  { complete }: SettleOptions,
+  options: SettleOptions,
 ): Settled {
+  const files = listedFiles(records);
+  const playing = (members: readonly PathRecord[]): boolean =>
+    members.some(({ hash }) => hash === options.inUse);
   const changes: PathChange[] = [];
   const lists: PathChange[] = [];
   const decided = new Set<string>();
@@ -142,9 +197,16 @@ export function settle(
     if (!rec.next || decided.has(rec.path)) continue;
     const members = groupMembers(records, rec);
     for (const member of members) decided.add(member.path);
+    if (playing(members)) continue;
     const listed = members.filter((member) => !member.unlisted);
-    const ready = !groupStored(members, stored) ||
-      listed.every((member) => stored(listedVersion(member).hash));
+    // The rest of a group is of no use without its text or its recording.
+    const leader = members.find(({ kind }) => kind === "text" || kind === "audio");
+    const orphaned = leader?.next !== undefined && !stored(leader.hash) && stored(leader.next.hash);
+    const ready = orphaned || !groupStored(members, stored) || listed.every((member) => {
+      const { hash, kind } = listedVersion(member);
+      if (kind === "text") return stored(hash) && imagesHere(files, member.path, hash, stored, options);
+      return stored(hash) || (isChapterText(kind) && options.givenUp(hash));
+    });
     if (!ready) {
       readingWaits ||= isReading(rec.kind);
       continue;
@@ -154,7 +216,7 @@ export function settle(
       if (member.next) target.push({ path: member.path, record: { path: member.path, ...member.next } });
     }
   }
-  if (lists.length > 0 && complete && replacementsMissing(records, stored)) readingWaits = true;
+  if (lists.length > 0 && options.complete && replacementsMissing(records, files, stored, options)) readingWaits = true;
   else changes.push(...lists);
   if (readingWaits) return { changes };
   // Everything a reader navigates by is current: what only the old lists and
@@ -163,25 +225,37 @@ export function settle(
     if (!rec.unlisted) continue;
     const chapter = records.get(chapterOf(rec.path));
     if (isMedia(rec.kind) && chapter && !chapter.unlisted) continue;
+    if (playing(groupMembers(records, rec))) continue;
     changes.push({ path: rec.path, record: undefined });
   }
   return { changes };
 }
 
-/** A chapter that left a book may have moved within it: until every chapter the
- *  book lists is stored, its old place is the only one that opens. */
-function replacementsMissing(records: ReadonlyMap<string, PathRecord>, stored: Stored): boolean {
-  const slug = (path: string): string => path.slice(0, path.indexOf("/"));
+const slugOf = (path: string): string => path.slice(0, path.indexOf("/"));
+
+/** The books that a stored chapter left. */
+function shrunkBooks(records: ReadonlyMap<string, PathRecord>): ReadonlySet<string> {
   const shrunk = new Set<string>();
   for (const rec of records.values()) {
-    if (rec.unlisted && rec.kind === "text") shrunk.add(slug(rec.path));
+    if (rec.unlisted && rec.kind === "text") shrunk.add(slugOf(rec.path));
   }
+  return shrunk;
+}
+
+/** A chapter that left a book may have moved within it: until every chapter the
+ *  book lists is stored, its old place is the only one that opens. */
+function replacementsMissing(
+  records: ReadonlyMap<string, PathRecord>,
+  files: ListedFiles,
+  stored: Stored,
+  options: SettleOptions,
+): boolean {
+  const shrunk = shrunkBooks(records);
   if (shrunk.size === 0) return false;
   for (const rec of records.values()) {
-    if (
-      rec.kind === "text" && !rec.unlisted && shrunk.has(slug(rec.path)) &&
-      !stored(listedVersion(rec).hash)
-    ) return true;
+    if (rec.kind !== "text" || rec.unlisted || !shrunk.has(slugOf(rec.path))) continue;
+    const { hash } = listedVersion(rec);
+    if (!stored(hash) || !imagesHere(files, rec.path, hash, stored, options)) return true;
   }
   return false;
 }
