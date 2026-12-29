@@ -68,7 +68,9 @@
             && builtins.elem (baseNameOf (toString path)) [
               "schema.sql"
             ]
-          );
+          )
+          # Test data that the sources include; the package build runs the tests.
+          || (type == "regular" && baseNameOf (dirOf (toString path)) == "testdata");
         name = "liveview-rust-source";
       };
       webBuildSrc = lib.cleanSourceWith {
