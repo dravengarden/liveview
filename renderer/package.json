@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/entry.ts",
+    "./worker": "./src/worker.ts",
     "./languages": "./src/languages/entry.ts",
     "./parts": "./src/parts/entry.ts",
     "./catalog.json": "./catalog.json",
