@@ -47,6 +47,7 @@
       "kind": "table",
       "tag": "table",
       "text": "Step\tPosition\n1\t￼\n2\t￼",
+      "headerRows": 1,
       "formulas": [
         {
           "at": 16,

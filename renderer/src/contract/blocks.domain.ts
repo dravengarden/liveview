@@ -40,6 +40,8 @@ export interface BlockRecord {
   readonly text: string;
   /** A component's shorter draft for the narrator; empty for silence. */
   readonly spoken?: string;
+  /** Tables only. Leading rows excluded from row and cell targets, including zero. Outside the digest. */
+  readonly headerRows?: number;
   readonly formulas: readonly Formula[];
   /** The parts a component declares. Lines, rows and cells need no entry. */
   readonly targets: readonly Target[];

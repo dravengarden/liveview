@@ -138,5 +138,6 @@ const prose = (node: Found["node"], tag: string, content: readonly Inline[]): re
 function recordOf(node: Found["node"], kind: BlockKind, tag: string, text: string, formulas: readonly Formula[] = []): readonly Found[] {
   if (text === "") return [];
   const hash = blockDigest(kind, text, formulas);
-  return [{ node, record: { hash, kind, tag, text, formulas, targets: [], line: node.line } }];
+  const table = "kind" in node && node.kind === "table" ? { headerRows: node.head.length } : {};
+  return [{ node, record: { hash, kind, tag, text, ...table, formulas, targets: [], line: node.line } }];
 }

@@ -31,7 +31,7 @@ export interface Equation {
 
 /** A run of text, or a unit inside one. */
 export type Inline =
-  | { readonly kind: "raw"; readonly text: string }
+  | { readonly kind: "raw"; readonly line?: number; readonly text: string }
   | { readonly kind: "value"; readonly source: string; readonly text: string }
   | Equation
   | Image
@@ -162,5 +162,6 @@ export interface RawBlock {
   readonly line: number;
   readonly name: string;
   readonly head: string;
+  readonly preset?: Readonly<Record<string, Json>>;
   readonly body: string | readonly SourceBlock[];
 }

@@ -1,0 +1,10 @@
+@media screen {
+  :where(.doc) section:where([data-panel][data-inactive]) { display: none; }
+  :where(.doc [data-panel][role="tabpanel"]) > p:where([data-header]) { display: none; }
+}
+@media print {
+  :where(.doc details[data-disclosure])::details-content { content-visibility: visible; }
+  :where(.doc [data-tabs]) > div:where([role="tablist"]) { display: none; }
+}
+:where(.doc [data-tabs]) > div:where([role="tablist"]) { overflow-x: auto; }
+:where(.doc) section:where([data-panel]) { min-width: 0; }

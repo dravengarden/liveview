@@ -156,7 +156,7 @@
         dontFixup = true;
         outputHashMode = "recursive";
         outputHashAlgo = "sha256";
-        outputHash = "sha256-Is1SXGc2ss4ZDRFsb+R0q18Qa1JYb8yRQ4THqbl19sI=";
+        outputHash = "sha256-YQwqHG3ffgySSMazhYoE7i42Y82mn7ksrboWL4sa2qs=";
       };
 
       liveview-web = pkgs.stdenvNoCC.mkDerivation {

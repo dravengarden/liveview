@@ -22,7 +22,7 @@ export interface RenderOptions {
    */
   readonly files?: Files;
   readonly catalog?: Catalog;
-  readonly defaults: Pick<Catalog, "containers" | "fences"> & { readonly load: () => Promise<Catalog> };
+  readonly defaults: Pick<Catalog, "containers" | "fences" | "alerts" | "disclosure" | "strict"> & { readonly load: (tree: readonly import("./model.domain.ts").SourceBlock[]) => Promise<Catalog> };
   readonly languages: readonly CodeLanguage[];
 }
 
@@ -64,7 +64,7 @@ async function read(source: string, { files, catalog, defaults, lang }: RenderOp
       problems, resources: parsed.resources, listings: parsed.listings, equations: parsed.equations };
   }
   const { prepareComponents } = await import("./components.ts");
-  const result = await prepareComponents(parsed.blocks, catalog ?? await defaults.load(), lang);
+  const result = await prepareComponents(parsed.blocks, catalog ?? await defaults.load(parsed.blocks), lang);
   const resources = new Map(parsed.resources.map(resource => [resource.path, resource]));
   for (const item of result.resources) if (!resources.has(item.path)) resources.set(item.path, item);
   return { ...result, parsed, resources: [...resources.values()] };

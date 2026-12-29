@@ -71,7 +71,7 @@ test("a theme sets tokens that exist, and nothing else", async () => {
   assert.deepEqual(used.filter((name) => !known.has(name)), []);
   const shown = new Set([...used, ...optional]);
   // For cards, frames and callouts, which components bring.
-  const waiting = ["--doc-page", "--doc-corner", "--doc-corner-s"];
+  const waiting = ["--doc-warning", "--doc-page", "--doc-corner", "--doc-corner-s"];
   assert.deepEqual([...known].filter((name) => !shown.has(name) && !waiting.includes(name)), []);
   assert.doesNotMatch(base, /var\(/);
 });
@@ -118,14 +118,14 @@ function counted(selector: string): string {
 }
 
 test("every rule counts as one element at most, so any class of a host wins", async () => {
-  for (const name of ["base.css", "theme.css"]) {
+  for (const name of ["base.css", "theme.css", "../parts/theme.css", "../components/callout/theme.css", "../components/tabs/theme.css", "../components/tabs/base.css"]) {
     const lists = [...(await css(name)).matchAll(/([^{};]+)\{/g)].map(([, list = ""]) => list.trim())
       .filter((list) => !list.startsWith("@"));
-    assert.ok(lists.length > 5 && lists.every((list) => list.startsWith(":where(")), name);
+    assert.ok(lists.length >= 5 && lists.every((list) => list.startsWith(":where(")), name);
     for (const selector of lists.flatMap(selectors)) {
       const parts = counted(selector).split(" ").filter((part) => part !== "");
       // One element, or a choice of elements; the marker of a list item is a part of it.
-      const isOne = (part: string): boolean => part === "::before" ||
+      const isOne = (part: string): boolean => part === "::before" || part === "::details-content" ||
         /^[a-z][a-z0-9]*(?:::marker)?$/.test(part) || /^:is\([a-z0-9, ]+\)$/.test(part);
       const joined = counted(selector).replace(/,\s+/g, ",");
       assert.ok(parts.length === 0 || isOne(joined), `${name}: ${selector} counts ${joined}`);

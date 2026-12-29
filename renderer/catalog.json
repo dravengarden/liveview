@@ -1,0 +1,379 @@
+{
+  "catalog": 1,
+  "state": {
+    "type": "object",
+    "properties": {
+      "controls": {
+        "type": "object",
+        "additionalProperties": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "slider"
+                  ]
+                },
+                "label": {
+                  "type": "string",
+                  "description": "what the reader is changing",
+                  "minLength": 1,
+                  "maxLength": 60
+                },
+                "min": {
+                  "type": "number"
+                },
+                "max": {
+                  "type": "number"
+                },
+                "start": {
+                  "type": "number"
+                },
+                "step": {
+                  "type": "number"
+                },
+                "unit": {
+                  "type": "string",
+                  "maxLength": 16
+                }
+              },
+              "required": [
+                "kind",
+                "label",
+                "min",
+                "max",
+                "start"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "toggle"
+                  ]
+                },
+                "label": {
+                  "type": "string",
+                  "description": "what the reader is changing",
+                  "minLength": 1,
+                  "maxLength": 60
+                },
+                "start": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "label",
+                "start"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "choice"
+                  ]
+                },
+                "label": {
+                  "type": "string",
+                  "description": "what the reader is changing",
+                  "minLength": 1,
+                  "maxLength": 60
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 2,
+                  "maxItems": 6
+                },
+                "start": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "label",
+                "options",
+                "start"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "data": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                }
+              },
+              "minItems": 1,
+              "maxItems": 500
+            },
+            "range": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "number"
+                },
+                "to": {
+                  "type": "number"
+                },
+                "step": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "name",
+                "from",
+                "to"
+              ],
+              "additionalProperties": false
+            },
+            "of": {
+              "type": "string"
+            },
+            "where": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "add": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "values": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        }
+      }
+    },
+    "additionalProperties": false
+  },
+  "components": {
+    "callout": {
+      "name": "callout",
+      "version": 1,
+      "live": false,
+      "syntax": "directive",
+      "label": "title",
+      "description": "Set aside a key point, a note, a prerequisite or a warning.",
+      "whenToUse": "Use key for the central idea and warning for a costly mistake. Keep ordinary paragraphs in the flow.",
+      "aliases": {
+        "prereq": {
+          "kind": "prereq"
+        }
+      },
+      "props": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "key",
+              "note",
+              "prereq",
+              "warning"
+            ],
+            "description": "defaults to note"
+          },
+          "title": {
+            "type": "string",
+            "description": "replaces the standard label",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "additionalProperties": false
+      },
+      "content": {
+        "accepts": "markdown",
+        "min": 1
+      },
+      "examples": [
+        {
+          "title": "A warning",
+          "source": ":::callout Save a copy {kind=warning}\nThe next step replaces the file.\n:::"
+        }
+      ]
+    },
+    "diagram": {
+      "name": "diagram",
+      "version": 1,
+      "live": true,
+      "syntax": "fence",
+      "sourceFence": "mermaid",
+      "description": "Show a diagram from a Mermaid fence.",
+      "whenToUse": "Use to show connections or a sequence of messages.",
+      "props": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ]
+      },
+      "examples": [
+        {
+          "title": "A path",
+          "source": "```mermaid\nflowchart LR\n  A[Spring] --> B[River]\n```"
+        }
+      ]
+    },
+    "fold": {
+      "name": "fold",
+      "version": 1,
+      "live": false,
+      "syntax": "directive",
+      "label": "title",
+      "description": "Put optional detail behind a native disclosure.",
+      "whenToUse": "Give a proof or a longer example. Keep essential steps and warnings visible.",
+      "props": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "what is inside",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "open": {
+            "type": "boolean",
+            "description": "starts open"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "content": {
+        "accepts": "markdown",
+        "min": 1
+      },
+      "examples": [
+        {
+          "title": "A proof",
+          "source": ":::fold Why the result is even {open}\nEach term has a matching partner.\n:::"
+        }
+      ]
+    },
+    "tab": {
+      "name": "tab",
+      "version": 1,
+      "live": false,
+      "child": true,
+      "syntax": "directive",
+      "label": "title",
+      "description": "One alternative.",
+      "whenToUse": "Inside tabs only. Its next sibling ends the panel.",
+      "props": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "short name for the alternative",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "content": {
+        "accepts": "markdown",
+        "min": 1
+      },
+      "examples": []
+    },
+    "tabs": {
+      "name": "tabs",
+      "version": 1,
+      "live": true,
+      "syntax": "directive",
+      "props": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "children": {
+        "tab": {
+          "description": "One alternative.",
+          "label": "title",
+          "props": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "short name for the alternative",
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            "required": [
+              "title"
+            ],
+            "additionalProperties": false
+          },
+          "min": 2,
+          "max": 5
+        }
+      },
+      "description": "Several ways to do the same thing.",
+      "whenToUse": "Offer alternatives such as languages or platforms. Use a list for consecutive steps.",
+      "examples": [
+        {
+          "title": "Two languages",
+          "source": ":::tabs\n:::tab JavaScript\n```js\nconsole.log(42)\n```\n:::tab Python\n```python\nprint(42)\n```\n:::"
+        }
+      ]
+    }
+  }
+}

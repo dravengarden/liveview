@@ -11,10 +11,11 @@ const RELATIVE: Readonly<Record<string, number>> = { english: 1.3, chinese: 1.9,
 const SIZES: Readonly<Record<string, number>> = {
   "base.css": 700,
   "theme.css": 3000,
-  "own code": 31_000,
+  "own code": 46_000,
   contract: 2200,
   languages: 170_000,
   diagramStyles: 3200,
+  componentStyles: 1100,
   inter: 50_000,
   client: 3500,
 };
