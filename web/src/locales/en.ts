@@ -295,6 +295,7 @@ export const en: Dict = {
   "account.offlineHint": "Downloaded books still open, and your progress is kept until you sign in.",
   "account.signOutFailed": "Could not sign out: the server did not answer. Try again when online.",
   "account.ended": "Your session has ended",
+  "account.elsewhere": "Other devices were not signed out: sign in again to do that",
   "account.cancelled": "Sign-in was not finished",
   "account.denied": "Sign-in was denied",
   "account.expired": "Sign-in took too long",

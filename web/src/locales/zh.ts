@@ -286,6 +286,7 @@ export const zh: Dict = {
   "account.offlineHint": "已下载的书仍可打开；阅读进度会保留到登录后再同步。",
   "account.signOutFailed": "无法退出：服务器没有响应。请联网后重试。",
   "account.ended": "登录已失效",
+  "account.elsewhere": "其他设备尚未退出，请重新登录后再操作",
   "account.cancelled": "登录未完成",
   "account.denied": "登录被拒绝",
   "account.expired": "登录超时",

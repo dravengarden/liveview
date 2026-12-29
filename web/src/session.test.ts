@@ -124,7 +124,7 @@ test("an unreachable server does not end a session", async () => {
     await startSession();
     await checkSession();
     assert.equal(sessionState.get().status, "signed-in");
-    assert.equal(await signOut({ everywhere: false }), false);
+    assert.equal(await signOut({ everywhere: false }), "unreachable");
     assert.equal(sessionState.get().status, "signed-in");
   });
 });
@@ -197,11 +197,105 @@ test("signing out touches nothing that is stored for reading", async () => {
       bodies.push(JSON.parse(String(init?.body)));
       return Response.json({ ended: 1 });
     });
-    assert.equal(await signOut({ everywhere: true }), true);
+    assert.equal(await signOut({ everywhere: true }), "done");
     assert.deepEqual(bodies, [{ everywhere: true }]);
     assert.deepEqual(sessionState.get(), { status: "signed-out", problem: null });
     assert.match(localStorage.getItem("lv.syncq.v1") ?? "", /a\.md/);
     assert.equal(localStorage.getItem("scroll:a.md"), "0.5");
+  });
+});
+
+test("signing out everywhere with an ended session does not claim the other devices", async () => {
+  await withDocument(async () => {
+    const refuse = (url: string): Response =>
+      url === "/auth/session"
+        ? session(false)
+        : new Response(null, { status: 401, headers: { "x-liveview-auth": "required" } });
+    for (const everywhere of [true, false]) {
+      serve(() => session(true));
+      await checkSession();
+      serve(refuse);
+      globalThis.fetch = sessionFetch(globalThis.fetch) as typeof fetch;
+      assert.equal(await signOut({ everywhere }), everywhere ? "elsewhere" : "done");
+      // The refusal also asked the server, whose answer changes nothing.
+      await checkSession();
+      assert.deepEqual(sessionState.get(), {
+        status: "signed-out",
+        problem: everywhere ? "elsewhere" : null,
+      });
+    }
+  });
+});
+
+/** What this tab sees when another tab of the browser changes the shared value. */
+function otherTabWrites(known: "in" | "out"): void {
+  localStorage.setItem("lv.session", known);
+  dispatchEvent(new StorageEvent("storage", { key: "lv.session", newValue: known }));
+}
+
+const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
+
+test("a tab follows the sign-in of another tab, by asking the server", async () => {
+  await withDocument(async () => {
+    localStorage.setItem("lv.session", "out");
+    let signedIn = false;
+    const asked = serve(() => session(signedIn));
+    await startSession();
+    await settled();
+    assert.equal(sessionState.get().status, "signed-out");
+
+    otherTabWrites("in");
+    await settled();
+    assert.equal(sessionState.get().status, "signed-out", "the value alone proves nothing");
+
+    signedIn = true;
+    otherTabWrites("in");
+    await settled();
+    assert.equal(sessionState.get().status, "signed-in");
+    const before = asked.length;
+    otherTabWrites("in");
+    await settled();
+    assert.equal(asked.length, before, "tabs that agree are quiet");
+
+    signedIn = false;
+    otherTabWrites("out");
+    await settled();
+    assert.deepEqual(sessionState.get(), { status: "signed-out", problem: "ended" });
+  });
+});
+
+test("an answer from before another tab signed in does not stand", async () => {
+  await withDocument(async () => {
+    localStorage.setItem("lv.session", "out");
+    let answer = (_: Response): void => undefined;
+    let first = true;
+    serve(() => {
+      if (!first) return session(true);
+      first = false;
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    });
+    await startSession();
+    await settled();
+    otherTabWrites("in");
+    answer(session(false));
+    await settled();
+    assert.equal(sessionState.get().status, "signed-in");
+  });
+});
+
+test("a tab that missed the change follows when it is shown again", async () => {
+  await withDocument(async () => {
+    localStorage.setItem("lv.session", "out");
+    serve(() => session(false));
+    await startSession();
+    await settled();
+    serve(() => session(true));
+    localStorage.setItem("lv.session", "in");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settled();
+    assert.equal(sessionState.get().status, "signed-in");
   });
 });
 

@@ -163,22 +163,43 @@ function inlineWidth(svg: SVGSVGElement, body: HTMLElement): number | null {
   );
 }
 
-/** Load an image with the app's session. Returns its cleanup. */
-function showWithSession(img: HTMLImageElement, url: string): () => void {
-  let blob: string | null = null;
+/** The images of one chapter that were loaded with the app's session. They belong to
+ *  the chapter's text rather than to one run of `wireFigures`, which happens again
+ *  while they load or are on the page. */
+export interface SessionImages {
+  /** Whether the image is loaded, or being loaded, from here. */
+  readonly has: (img: HTMLImageElement) => boolean;
+  readonly show: (img: HTMLImageElement, url: string) => void;
+  /** The text is gone from the page. */
+  readonly dispose: () => void;
+}
+
+export function createSessionImages(): SessionImages {
+  const shown = new Set<HTMLImageElement>();
+  const blobs: string[] = [];
   let disposed = false;
-  img.removeAttribute("src");
-  void sessionBlobUrl(url).then((loaded) => {
-    if (disposed) return URL.revokeObjectURL(loaded);
-    blob = loaded;
-    img.src = loaded;
-  }).catch(() => {
-    // As without a session: the browser shows the image as missing.
-    img.src = url;
-  });
-  return () => {
-    disposed = true;
-    if (blob !== null) URL.revokeObjectURL(blob);
+  return {
+    has: (img) => shown.has(img),
+    show: (img, url) => {
+      shown.add(img);
+      img.removeAttribute("src");
+      void sessionBlobUrl(url).then((loaded) => {
+        if (disposed) return URL.revokeObjectURL(loaded);
+        blobs.push(loaded);
+        // The stylesheet picks the image of a theme by the fragment.
+        const hash = url.indexOf("#");
+        img.src = hash < 0 ? loaded : loaded + url.slice(hash);
+      }).catch(() => {
+        // As without a session: the browser shows the image as missing.
+        img.src = url;
+      });
+    },
+    dispose: () => {
+      disposed = true;
+      for (const blob of blobs) URL.revokeObjectURL(blob);
+      blobs.length = 0;
+      shown.clear();
+    },
   };
 }
 
@@ -192,6 +213,7 @@ function showWithSession(img: HTMLImageElement, url: string): () => void {
 export function wireFigures(
   body: HTMLElement,
   currentPath: string | null,
+  images: SessionImages,
   open: (index: number) => void,
 ): { gallery: readonly Figure[]; dispose: () => void } {
   const imgs = [...body.querySelectorAll<HTMLImageElement>("img")].filter(
@@ -204,8 +226,8 @@ export function wireFigures(
   imgs.forEach((img) => {
     const url = chapterImageUrl(currentPath, img.getAttribute("src") ?? "");
     const idx = gallery.length;
-    if (url !== null && elementsLackSession()) {
-      cleanups.push(showWithSession(img, url));
+    if (url !== null && elementsLackSession() && !images.has(img)) images.show(img, url);
+    if (images.has(img)) {
       // The address is known once the file is here.
       gallery.push({
         get src() {

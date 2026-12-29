@@ -4,6 +4,8 @@
 export const SIGN_IN_PROBLEMS = [
   /** The session expired or was revoked. */
   "ended",
+  /** It ended before it could end the sessions of the other devices. */
+  "elsewhere",
   /** Closed or left before it was finished. */
   "cancelled",
   /** The account holder said no. */

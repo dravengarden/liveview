@@ -8,6 +8,7 @@ export const AccountLive = Layer.succeed(Account, {
   signOut: (options) =>
     Effect.flatMap(
       Effect.promise(() => signOut(options)),
-      (told) => told ? Effect.void : Effect.fail(new SignOutFailed()),
+      (result) =>
+        result === "done" ? Effect.void : Effect.fail(new SignOutFailed({ reason: result })),
     ),
 });

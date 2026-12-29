@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { withDocument } from "@/testing/dom.ts";
-import { wireFigures } from "./figures.ts";
+import { createSessionImages, wireFigures } from "./figures.ts";
 
 // Reading layout after a write lays the whole chapter out again. One such read
 // per diagram froze a long chapter for several hundred milliseconds as it opened.
@@ -36,7 +36,7 @@ test("every diagram is measured before the first one is resized", () =>
       });
     }
 
-    const { gallery } = wireFigures(body, "book/chapter.md", () => {});
+    const { gallery } = wireFigures(body, "book/chapter.md", createSessionImages(), () => {});
 
     assert.deepEqual(steps, [
       "measure",

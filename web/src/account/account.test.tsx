@@ -20,7 +20,7 @@ test("the account follows the session, and a failed sign-out leaves it alone", (
       Effect.suspend(() =>
         online
           ? Effect.sync(() => store.set({ status: "signed-out", problem: null }))
-          : Effect.fail(new SignOutFailed())
+          : Effect.fail(new SignOutFailed({ reason: "unreachable" }))
       ),
   }));
   registry.mount(session);

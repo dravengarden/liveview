@@ -25,7 +25,7 @@ import {
   unfinishedSignIn,
 } from "./session.domain.ts";
 import { sessionHeaders, sessionToken, setSessionToken } from "./session-token.ts";
-import { SIGN_IN_HEADER } from "./serverReachability.ts";
+import { noteStaleRead, SIGN_IN_HEADER } from "./serverReachability.ts";
 
 /** "in" or "out" once this server asked for a sign-in; absent before. */
 const KNOWN_KEY = "lv.session";
@@ -43,6 +43,8 @@ function storage(kind: "localStorage" | "sessionStorage"): Storage | null {
     return null; // private mode
   }
 }
+
+const readKnown = (): string | null => storage("localStorage")?.getItem(KNOWN_KEY) ?? null;
 
 function remember(known: "in" | "out" | null): void {
   try {
@@ -145,8 +147,22 @@ export function checkSession(): Promise<void> {
   return checking;
 }
 
+/** Another tab of this browser shares the cookie and changes what is known. Its word
+ *  only says when to ask: the server answers for this tab too. Tabs that agree write
+ *  nothing, so they do not wake each other again. */
+function followOtherTabs(known: string | null): void {
+  const { status } = state.get();
+  if (status === "signing-in") return;
+  // A request under way may have been answered before the change.
+  if (checking !== null) return void checking.then(checkSession);
+  const own = status === "signed-in" ? "in" : status === "signed-out" ? "out" : null;
+  if (known !== own) void checkSession();
+}
+
 /** The server refused a request for want of a session. */
 export function noteSessionRequired(): void {
+  // What was refused is missing here: catch up when the live socket opens.
+  noteStaleRead();
   const { status } = state.get();
   if (status === "signing-in" || status === "signed-out") return;
   signedOut(status === "signed-in" ? "ended" : null);
@@ -239,8 +255,8 @@ async function resumeSignIn(): Promise<boolean> {
 /** Know the session before the first request. Waits only for the Keychain, and
  *  only in a native app that has one. */
 export async function startSession(): Promise<void> {
-  const known = storage("localStorage")?.getItem(KNOWN_KEY) ?? null;
   if (BUNDLED) {
+    const known = readKnown();
     const token = hostSessionAvailable() ? await readHostSession(REMOTE) : null;
     setSessionToken(token, REMOTE);
     onRemoteChange((origin) => {
@@ -252,12 +268,23 @@ export async function startSession(): Promise<void> {
     if (token !== null || known !== null) void checkSession();
     return;
   }
+  const known = readKnown();
   // Going back from the issuer can restore this page as it was left.
   globalThis.addEventListener("pageshow", (event) => {
-    if ((event as PageTransitionEvent).persisted && state.get().status === "signing-in") {
-      void resumeSignIn();
-    }
+    if (!(event as PageTransitionEvent).persisted) return;
+    if (state.get().status === "signing-in") void resumeSignIn();
+    else followOtherTabs(readKnown());
   });
+  globalThis.addEventListener("storage", (event) => {
+    // No key: everything was cleared.
+    if (event.key === KNOWN_KEY || event.key === null) followOtherTabs(event.newValue);
+  });
+  // A suspended page misses events, and one without a connection could not ask.
+  const catchUp = (): void => {
+    if (document.visibilityState === "visible") followOtherTabs(readKnown());
+  };
+  document.addEventListener("visibilitychange", catchUp);
+  globalThis.addEventListener("online", catchUp);
   if (known === "in") state.set({ status: "signed-in", endsAt: null });
   else if (known === "out") state.set({ status: "signed-out", problem: null });
   void resumeSignIn().then((resumed) => {
@@ -337,9 +364,14 @@ export async function signInWithHost(
   }
 }
 
-/** End this session on the server, or every session. Resolves false when the server
- *  could not be told: then nothing changed. Downloads and progress stay. */
-export async function signOut({ everywhere }: { readonly everywhere: boolean }): Promise<boolean> {
+/** End this session on the server, or every session. "unreachable": the server could
+ *  not be told, and nothing changed. "elsewhere": this device is signed out, but its
+ *  session was over already, so the server ended no other. Downloads and progress
+ *  stay. */
+export async function signOut({ everywhere }: { readonly everywhere: boolean }): Promise<
+  "done" | "unreachable" | "elsewhere"
+> {
+  let over = false;
   try {
     const response = await fetch(server("/auth/logout"), {
       method: "POST",
@@ -347,15 +379,16 @@ export async function signOut({ everywhere }: { readonly everywhere: boolean }):
       body: JSON.stringify({ everywhere }),
       ...limited(),
     });
-    // 401: the session was over already.
-    if (!response.ok && response.status !== 401) return false;
+    over = response.status === 401;
+    if (!response.ok && !over) return "unreachable";
   } catch {
-    return false;
+    return "unreachable";
   }
   setSessionToken(null);
   clearHostSession();
-  signedOut(null);
-  return true;
+  const result = over && everywhere ? "elsewhere" : "done";
+  signedOut(result === "elsewhere" ? "elsewhere" : null);
+  return result;
 }
 
 /** Test hook. */

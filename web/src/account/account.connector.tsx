@@ -3,6 +3,7 @@
 
 import { useConstructResult } from "@construct/runtime/react";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import type { ReactNode } from "react";
 import { connectionBanner } from "@/app/connection.model.ts";
@@ -19,6 +20,10 @@ export function AccountSettingsConnector(): ReactNode {
   const { t, lang } = useAtomValue(i18n);
   const state = useAtomValue(session);
   const attempt = useConstructResult(signOut);
+  const toldBySession = Option.exists(
+    AsyncResult.error(attempt),
+    (error) => error._tag === "SignOutFailed" && error.reason === "elsewhere",
+  );
   const begin = useAtomSet(signIn);
   const end = useAtomSet(signOut);
   if (state.status === "off") return null;
@@ -49,7 +54,7 @@ export function AccountSettingsConnector(): ReactNode {
           ]
           : [{ label: t("account.signIn"), onPress: () => begin() }]}
         busy={state.status === "signing-in" || attempt.waiting}
-        error={signedIn && !attempt.waiting && AsyncResult.isFailure(attempt)
+        error={signedIn && !attempt.waiting && AsyncResult.isFailure(attempt) && !toldBySession
           ? t("account.signOutFailed")
           : undefined}
       />

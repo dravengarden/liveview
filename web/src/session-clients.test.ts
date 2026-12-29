@@ -89,9 +89,19 @@ test("the socket rests while signed out and connects again after signing in", ()
     resetSession();
   }));
 
+test("a tab that opened signed out catches up when another signs it in", () =>
+  inBrowser(async () => {
+    const { noteSessionRequired, resetSession } = await import("./session.ts");
+    const { takeStaleRead } = await import("./serverReachability.ts");
+    takeStaleRead();
+    noteSessionRequired();
+    assert.equal(takeStaleRead(), true);
+    resetSession();
+  }));
+
 test("the app's images and files arrive with its session", () =>
   inBrowser(async () => {
-    const { wireFigures } = await import("./reader/figures.ts");
+    const { createSessionImages, wireFigures } = await import("./reader/figures.ts");
     const { setSessionToken } = await import("./session-token.ts");
     const { recoverCoverImage } = await import("./native-sync.ts");
     const asked: string[] = [];
@@ -106,11 +116,12 @@ test("the app's images and files arrive with its session", () =>
     }, async () => {
       const body = document.createElement("div");
       body.innerHTML = '<p><img src="map.png" alt="Map"></p>';
-      const { gallery, dispose } = wireFigures(body, "book/chapter.md", () => undefined);
+      const images = createSessionImages();
+      const { gallery } = wireFigures(body, "book/chapter.md", images, () => undefined);
       await new Promise((resolve) => setTimeout(resolve, 5));
       assert.deepEqual(asked, ["/api/raw?path=book%2Fmap.png"]);
       assert.equal(gallery[0]?.src, "blob:reader/1");
-      dispose();
+      images.dispose();
       assert.deepEqual(revoked, ["blob:reader/1"]);
 
       const cover = document.createElement("img");
@@ -120,6 +131,64 @@ test("the app's images and files arrive with its session", () =>
       assert.equal(asked[1], "/api/cover?book=book");
     });
     setSessionToken(null, null);
+  }));
+
+test("a redrawn chapter keeps the images it has, and gives them up when it closes", () =>
+  inBrowser(async () => {
+    const { createArticleHost } = await import("./reader/article-host.ts");
+    const { memoryStore } = await import("./_store/store.domain.ts");
+    const { setSessionToken } = await import("./session-token.ts");
+    const asked: string[] = [];
+    let blobs = 0;
+    const revoked: string[] = [];
+    URL.createObjectURL = () => `blob:reader/${++blobs}`;
+    URL.revokeObjectURL = (url) => void revoked.push(url);
+    const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+    const redraw = async (): Promise<void> => {
+      window.dispatchEvent(new Event("resize"));
+      await wait(40);
+    };
+    const host = createArticleHost({
+      savedScroll: () => 0,
+      watchPosition: () => () => undefined,
+      saveScroll: () => undefined,
+      openChapter: () => undefined,
+      readAlong: { attach: () => () => undefined, following: memoryStore(false) },
+    });
+    setSessionToken("t", "https://reader.example");
+    let answer = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      asked.push(String(input));
+      await held;
+      return new Response("image");
+    }) as unknown as typeof fetch;
+    try {
+      const scroller = document.body.appendChild(document.createElement("div"));
+      scroller.innerHTML = '<div class="markdown-body"><img src="map.png#only-light"></div>';
+      const img = scroller.querySelector("img");
+      const close = host.mount({ html: "a", fences: [], path: "book/a.md", narrated: false })(
+        scroller,
+      );
+      await redraw(); // while the image loads
+      answer();
+      await wait(5);
+      assert.equal(img?.getAttribute("src"), "blob:reader/1#only-light");
+      await redraw(); // while it is on the page
+      assert.equal(img?.getAttribute("src"), "blob:reader/1#only-light");
+      assert.equal(host.figures.get()[0]?.src, "blob:reader/1#only-light");
+      assert.equal(asked.length, 1);
+      assert.deepEqual(revoked, []);
+      close?.();
+      await wait(5);
+      assert.deepEqual(revoked, ["blob:reader/1"]);
+    } finally {
+      globalThis.fetch = real;
+      setSessionToken(null, null);
+    }
   }));
 
 test("a refusal is never taken for the library", () =>

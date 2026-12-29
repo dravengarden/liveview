@@ -23,12 +23,13 @@ export const SignedOut = after(null);
 export const SigningIn = showing({ status: "signing-in" });
 export const SignOutUnreachable = showing(
   { status: "signed-in", endsAt: null },
-  Effect.fail(new SignOutFailed()),
+  Effect.fail(new SignOutFailed({ reason: "unreachable" })),
 );
 
 /** Each way a sign-in, or the session itself, ends. */
 export const problems = {
   ended: after("ended"),
+  elsewhere: after("elsewhere"),
   cancelled: after("cancelled"),
   denied: after("denied"),
   expired: after("expired"),

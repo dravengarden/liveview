@@ -58,6 +58,11 @@ export const PromptEnded = meta.story({
   render: () => <AccountPromptConnector />,
   ...scene({ fixtureName: "prompt-ended", fixtures: prompt(problems.ended) }),
 });
+/** Signing out everywhere came too late to reach the other devices. */
+export const PromptElsewhere = meta.story({
+  render: () => <AccountPromptConnector />,
+  ...scene({ fixtureName: "prompt-elsewhere", fixtures: prompt(problems.elsewhere) }),
+});
 export const PromptCancelled = meta.story({
   render: () => <AccountPromptConnector />,
   ...scene({ fixtureName: "prompt-cancelled", fixtures: prompt(problems.cancelled) }),

@@ -87,10 +87,11 @@ A refusal for want of a session MUST carry `x-liveview-auth: required` and no bo
 
 ### req-sg0009: The library outlives the session
 
-An expired session, a refusal, an unreachable server and signing out MUST NOT remove or hide downloaded books, reading progress or queued writes. Queued writes are delivered with the next session. Signing out ends the session on the server first, and says so when the server cannot be told. Someone who gives a device away removes its data by removing the app or the site's data.
+An expired session, a refusal, an unreachable server and signing out MUST NOT remove or hide downloaded books, reading progress or queued writes. Queued writes are delivered with the next session. Signing out ends the session on the server first, and says so when the server cannot be told. Signing out everywhere with a session that is over already signs out only this device, and MUST say that the others were not. Someone who gives a device away removes its data by removing the app or the site's data.
 
 - Verified-by: `test:web/src/session.test.ts::signing out touches nothing that is stored for reading`
 - Verified-by: `test:web/src/session.test.ts::an unreachable server does not end a session`
+- Verified-by: `test:web/src/session.test.ts::signing out everywhere with an ended session does not claim the other devices`
 - Verified-by: `test:web/src/session-clients.test.ts::a queued write outlives the session and is delivered with the next`
 - Verified-by: `test:web/src/session-clients.test.ts::a refusal is never taken for the library`
 
@@ -98,6 +99,10 @@ An expired session, a refusal, an unreachable server and signing out MUST NOT re
 
 The reader MUST learn about sign-in only from a server that refuses it. It then offers to sign in on the shelf, in place of a chapter that did not open, and in the settings, never over a chapter that did. Signed in, signing in, ended, unfinished, denied, expired, refused, too many attempts, service unavailable and no connection each have their own text. While signed out the live socket rests, and nothing is reported as an outage.
 
+Tabs of one browser share the session. A tab MUST follow a sign-in or sign-out of another without a reload: the shared `lv.session` value only tells it when to ask the server.
+
+- Verified-by: `test:web/src/session.test.ts::a tab follows the sign-in of another tab, by asking the server`
+- Verified-by: `test:web/src/session.test.ts::an answer from before another tab signed in does not stand`
 - Verified-by: `test:web/src/session.test.ts::a server without sign-in is never asked about one`
 - Verified-by: `test:web/src/session.test.ts::every way out of the app's sign-in has its own outcome`
 - Verified-by: `test:web/src/session.test.ts::a sign-in that comes back without a session was denied, cancelled or too late`
@@ -129,6 +134,7 @@ A browser sends its cookie with everything. The app's page and server have diffe
 - Verified-by: `test:web/src/session.test.ts::only the chosen server, over a private route, sees the app's token`
 - Verified-by: `test:web/src/session.test.ts::requests carry the token beside their own headers`
 - Verified-by: `test:web/src/session-clients.test.ts::the app's images and files arrive with its session`
+- Verified-by: `test:web/src/session-clients.test.ts::a redrawn chapter keeps the images it has, and gives them up when it closes`
 - Verified-by: `test:web/src/native-host.test.ts::the overlay download carries the session in a header, never in the URL`
 - Verified-by: `test:app/src-tauri/src/host.rs::a_session_takes_only_private_routes_and_is_never_printed`
 
