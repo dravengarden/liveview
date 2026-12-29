@@ -2,11 +2,11 @@
 // bundled module id by the build (see vite.config.ts).
 
 const DEVELOPMENT_ONLY = [
-  // Construct ships one production package; the others load Storybook, schemas
-  // and a fake clock.
+  // Construct ships one production package; the others load the stories,
+  // schemas and a fake clock.
   /[\\/]node_modules[\\/]@construct[\\/](?!runtime[\\/])/,
-  /[\\/]node_modules[\\/](?:@storybook|storybook|zod|happy-dom|@happy-dom|@sinonjs)[\\/]/,
-  /[\\/]\.storybook[\\/]/,
+  /[\\/]node_modules[\\/](?:@testing-library|zod|happy-dom|@happy-dom|@sinonjs)[\\/]/,
+  /[\\/]\.construct[\\/]/,
   /\.(?:stories|fixtures|canvas|test)\.tsx?$/,
 ];
 

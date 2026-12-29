@@ -1,16 +1,16 @@
 import { emptyFixture, scene } from "@construct/core";
 import { Button } from "@mui/material";
-import type { Decorator } from "@storybook/react";
+import type { Decorator } from "@construct/react/story";
 import { useState } from "react";
 import { ShellLabelsConnector } from "@/i18n/i18n.connector.tsx";
 import { Verbose } from "@/i18n/i18n.fixtures.ts";
-import preview from "../../.storybook/preview.tsx";
+import preview from "../../.construct/preview.tsx";
 import { ImageLightbox, type ImageLightboxProps } from "./image-lightbox.frame.tsx";
 import { BROKEN_FIGURE, GALLERY, HUGE_GALLERY, ONE_FIGURE } from "./shell.fixtures.ts";
 
 /** A page that keeps the open figure and can open it again. */
 const figures: Decorator<ImageLightboxProps> = (Story, { args }) => {
-  // Storybook keeps the args a decorator passes on, so remember the first ones.
+  // The Story keeps the args a decorator passes on, so remember the first ones.
   const [first] = useState(args.index);
   const [index, setIndex] = useState(first);
   return (

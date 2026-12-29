@@ -3,9 +3,8 @@ import "./prelude.ts";
 
 import { type ConstructParameters, fixtureAnnotation } from "@construct/core";
 import { reactLifecycle } from "@construct/react";
+import { type Decorator, definePreview } from "@construct/react/story";
 import { CssBaseline, ThemeProvider } from "@mui/material";
-import type { Decorator } from "@storybook/react";
-import { definePreview } from "@storybook/react-vite";
 import { application } from "../src/app-runtime.ts";
 import { Chinese, English, Verbose } from "../src/i18n/i18n.fixtures.ts";
 import { createReaderTheme } from "../src/settings/reader-theme.ts";
@@ -13,9 +12,6 @@ import { environment } from "./prelude.ts";
 import "../src/styles/index.css";
 
 const lifecycle = reactLifecycle(application, environment);
-if (location.pathname.endsWith("/iframe.html")) {
-  lifecycle.nativeDriver((error) => console.error(error));
-}
 
 const themes = { light: createReaderTheme("light"), dark: createReaderTheme("dark") };
 const themed: Decorator = (Story, { globals }) => (
@@ -26,7 +22,6 @@ const themed: Decorator = (Story, { globals }) => (
 );
 
 export default definePreview({
-  addons: [],
   // Every Connector reads its strings from I18n, so the preview provides it.
   ...fixtureAnnotation({
     fixtureName: "english",
@@ -34,7 +29,6 @@ export default definePreview({
     alternatives: { chinese: { layer: Chinese }, verbose: { layer: Verbose } },
     parameters: { layout: "fullscreen" },
   }),
-  globalTypes: { theme: { toolbar: { items: ["light", "dark"] } } },
   initialGlobals: { theme: environment.options.theme },
   beforeAll: lifecycle.beforeAll(() => {}),
   beforeEach: lifecycle.beforeEach,

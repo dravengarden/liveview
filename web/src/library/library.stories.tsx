@@ -1,8 +1,8 @@
 import { mergeFixtures, scene, scriptPlay, seed, step } from "@construct/core";
 import { Box } from "@mui/material";
-import type { Decorator, StoryContext } from "@storybook/react";
+import type { Decorator, StoryContext } from "@construct/react/story";
 import { Verbose } from "@/i18n/i18n.fixtures.ts";
-import preview from "../../.storybook/preview.tsx";
+import preview from "../../.construct/preview.tsx";
 import { AT_ROOT } from "./browse.domain.ts";
 import { ShelfConnector } from "./library.connector.tsx";
 import {

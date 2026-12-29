@@ -85,7 +85,7 @@ MODELS = {  # in the app's sources: their test
 }
 SERVER_PATHS = ("src", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
 GENERATED = {
-    "node_modules", "dist", "dist-app", "storybook-static", "target", "Externals",
+    "node_modules", "dist", "dist-app", "stories-site", "target", "Externals",
     "build", "__pycache__", "schemas",
 }  # fmt: skip
 

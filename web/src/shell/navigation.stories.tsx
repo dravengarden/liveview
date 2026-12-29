@@ -1,10 +1,10 @@
 import { emptyFixture, scene, scriptPlay, step } from "@construct/core";
 import { Box, Button, LinearProgress, List, ListItemButton, ListItemText } from "@mui/material";
-import type { Decorator, StoryContext } from "@storybook/react";
+import type { Decorator, StoryContext } from "@construct/react/story";
 import { type ReactNode, useState } from "react";
 import { ShellLabelsConnector } from "@/i18n/i18n.connector.tsx";
 import { Verbose } from "@/i18n/i18n.fixtures.ts";
-import preview from "../../.storybook/preview.tsx";
+import preview from "../../.construct/preview.tsx";
 import { BottomDock, DockPortal } from "./bottom-dock.frame.tsx";
 import { NavShell, type NavShellProps } from "./nav-shell.frame.tsx";
 import { FEW_ROWS, HUGE_ROWS, LONG_TITLE, NO_ROWS } from "./shell.fixtures.ts";

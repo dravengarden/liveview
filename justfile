@@ -35,9 +35,9 @@ dev: shell
 dev-web:
   cd web && bun install --frozen-lockfile && bun run dev
 
-# Start Storybook for the web components (development only).
-storybook:
-  cd web && bun install --frozen-lockfile && bun run storybook
+# Serve the web component stories from their sources (development only).
+stories-dev:
+  cd web && bun install --frozen-lockfile && bun run stories
 
 # Start only the backend development server.
 dev-server:
@@ -97,8 +97,8 @@ test:
 
 # Build every web component story and render it in the dev shell's Chromium.
 stories:
-  cd web && bun install --frozen-lockfile && bun run storybook:build --quiet
-  cd web && bun run storybook:check --chromium "${CHROMIUM:?run just through nix develop}"
+  cd web && bun install --frozen-lockfile && bun run stories:build
+  cd web && bun run stories:check --chromium "${CHROMIUM:?run just through nix develop}"
 
 # Run the PostgreSQL-backed store tests. Unlike `just test`, a missing
 # DATABASE_URL fails instead of skipping.
@@ -147,4 +147,4 @@ verify: toolchain-check check dependencies test stories build native-metadata pl
 clean:
   cargo clean
   cargo clean --manifest-path app/src-tauri/Cargo.toml
-  rm -rf web/dist web/storybook-static web/node_modules
+  rm -rf web/dist web/stories-site web/node_modules

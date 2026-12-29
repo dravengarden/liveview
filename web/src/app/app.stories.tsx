@@ -30,7 +30,7 @@ import {
   Quiet,
   Undisturbed,
 } from "@/sync/sync.fixtures.ts";
-import preview from "../../.storybook/preview.tsx";
+import preview from "../../.construct/preview.tsx";
 import { Connected, NoReleaseChannel, Outage, UpdateWaiting } from "./connection.fixtures.ts";
 
 const meta = preview.meta({ title: "App/Whole app", component: App });

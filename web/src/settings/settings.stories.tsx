@@ -1,5 +1,5 @@
 import { mergeFixtures, scene, scriptPlay, step } from "@construct/core";
-import type { StoryContext } from "@storybook/react";
+import type { StoryContext } from "@construct/react/story";
 import { Verbose } from "@/i18n/i18n.fixtures.ts";
 import {
   Build,
@@ -12,7 +12,7 @@ import {
   OfflineLibrary,
   StorageFull,
 } from "@/sync/sync.fixtures.ts";
-import preview from "../../.storybook/preview.tsx";
+import preview from "../../.construct/preview.tsx";
 import {
   AudioPreparationConnector,
   OfflinePanelConnector,
