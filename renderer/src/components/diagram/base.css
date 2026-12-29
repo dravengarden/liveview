@@ -1,0 +1,58 @@
+figure:where(.dg) { container-type: inline-size; position: relative; margin-inline: 0; }
+div:where(.dg-stage) { overflow-x: auto; overscroll-behavior-x: contain; }
+svg:where(.dg-svg) {
+  display: block;
+  box-sizing: content-box;
+  width: 100%;
+  min-width: calc(var(--doc-dg-w) * 0.78);
+  max-width: var(--doc-dg-w);
+  height: auto;
+  margin-inline: auto;
+  flex: none;
+}
+svg:where(.dg-wide) { display: none; }
+@container (min-width: 600px) {
+  svg:where(.dg-wide) { display: block; }
+  svg:where(.dg-narrow) { display: none; }
+}
+p:where(.dg-alt), textarea:where(.dg-alt) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+div:where(.dg-foot) { position: relative; min-height: 44px; }
+pre:where(.dg-code) { overflow: auto; max-height: 24rem; }
+button:where(.dg-open) { position: absolute; inset-block-start: 0; inset-inline-end: 0; }
+dialog:where(.dg-dialog) {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+div:where(.dg-viewport) { position: absolute; inset: 0; overflow: hidden; touch-action: none; }
+:where(.dg-viewport) > svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+  min-width: 0;
+  max-width: none;
+  width: var(--doc-dg-w);
+  transform-origin: 0 0;
+}
+div:where(.dg-bar) {
+  position: absolute;
+  inset-inline: 0;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+:where(.dg-bar) > button { pointer-events: auto; }

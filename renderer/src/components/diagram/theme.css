@@ -1,0 +1,127 @@
+/* The page token is the surface immediately behind the scroll area. */
+figure:where(.dg) {
+  margin: 1.5em 0;
+  --doc-dg-canvas: var(--doc-page, #fff);
+  --doc-dg-hue: var(--doc-diagram-hue, 254);
+  --doc-dg-l0: 0.972;
+  --doc-dg-ld: -0.17;
+  --doc-dg-ck: 0.62;
+  --doc-dg-border-shift: -0.075;
+  --doc-dg-ink-l: 0.36;
+  --doc-dg-line: #83878d;
+  --doc-dg-ink-plain: #2c3036;
+  --doc-dg-chip-border: #d5dae0;
+  --doc-dg-group: rgb(120 130 145 / 0.07);
+  --doc-dg-group-border: rgb(120 130 145 / 0.22);
+  --doc-dg-focus: #2f7de1;
+  --doc-dg-font: var(--doc-font, "Inter Variable", Inter, "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif);
+  color: var(--doc-dg-ink-plain);
+}
+:where([data-color-scheme="dark"]) figure:where(.dg) {
+  --doc-dg-canvas: var(--doc-page, #17181a);
+  --doc-dg-l0: 0.3;
+  --doc-dg-ld: 0.11;
+  --doc-dg-ck: 0.55;
+  --doc-dg-border-shift: 0.1;
+  --doc-dg-ink-l: 0.93;
+  --doc-dg-line: #8d939c;
+  --doc-dg-ink-plain: #e2e5e9;
+  --doc-dg-chip-border: #474c54;
+  --doc-dg-group: rgb(170 180 200 / 0.06);
+  --doc-dg-group-border: rgb(170 180 200 / 0.18);
+  --doc-dg-focus: #7db4ff;
+}
+
+svg:where(.dg-svg),
+:is(g, rect):where(.dg-svg .dg-toned) {
+  --doc-dg-fill: oklch(calc(var(--doc-dg-l0) + var(--doc-dg-ld) * var(--doc-dg-d)) calc(var(--doc-dg-c) * var(--doc-dg-ck)) var(--doc-dg-h));
+  --doc-dg-border: oklch(calc(var(--doc-dg-l0) + var(--doc-dg-ld) * var(--doc-dg-d) + var(--doc-dg-border-shift)) calc(var(--doc-dg-c) * var(--doc-dg-ck) * 1.25) var(--doc-dg-h));
+  --doc-dg-ink: oklch(var(--doc-dg-ink-l) calc(var(--doc-dg-c) * 0.8) var(--doc-dg-h));
+}
+svg:where(.dg-svg) {
+  --doc-dg-h: var(--doc-dg-hue);
+  --doc-dg-c: 0.055;
+  --doc-dg-d: 0.12;
+  --doc-mermaid-fontFamily: var(--doc-dg-font);
+  --doc-mermaid-background: var(--doc-dg-canvas);
+  --doc-mermaid-mainBkg: var(--doc-dg-fill);
+  --doc-mermaid-nodeBorder: var(--doc-dg-border);
+  --doc-mermaid-primaryBorderColor: var(--doc-dg-border);
+  --doc-mermaid-nodeTextColor: var(--doc-dg-ink);
+  --doc-mermaid-primaryTextColor: var(--doc-dg-ink);
+  --doc-mermaid-classText: var(--doc-dg-ink);
+  --doc-mermaid-textColor: var(--doc-dg-ink-plain);
+  --doc-mermaid-titleColor: var(--doc-dg-ink-plain);
+  --doc-mermaid-lineColor: var(--doc-dg-line);
+  --doc-mermaid-arrowheadColor: var(--doc-dg-line);
+  --doc-mermaid-transitionColor: var(--doc-dg-line);
+  --doc-mermaid-transitionLabelColor: var(--doc-dg-ink-plain);
+  --doc-mermaid-dropShadow: none;
+  --doc-mermaid-clusterBkg: var(--doc-dg-group);
+  --doc-mermaid-clusterBorder: var(--doc-dg-group-border);
+  --doc-mermaid-edgeLabelBackground: var(--doc-dg-canvas);
+  --doc-mermaid-flowchartEdgeLabelBackground: var(--doc-dg-canvas);
+  --doc-mermaid-flowchartEdgeLabelColor: var(--doc-dg-ink-plain);
+  --doc-mermaid-actorBkg: var(--doc-dg-fill);
+  --doc-mermaid-actorBorder: var(--doc-dg-border);
+  --doc-mermaid-actorTextColor: var(--doc-dg-ink);
+  --doc-mermaid-actorLineColor: var(--doc-dg-group-border);
+  --doc-mermaid-activationBkgColor: var(--doc-dg-chip-border);
+  --doc-mermaid-activationBorderColor: var(--doc-dg-line);
+  --doc-mermaid-signalColor: var(--doc-dg-line);
+  --doc-mermaid-signalTextColor: var(--doc-dg-ink-plain);
+  --doc-mermaid-labelBoxBkgColor: var(--doc-dg-canvas);
+  --doc-mermaid-labelBoxBorderColor: var(--doc-dg-chip-border);
+  --doc-mermaid-labelTextColor: var(--doc-dg-ink-plain);
+  --doc-mermaid-loopTextColor: var(--doc-dg-ink-plain);
+  --doc-mermaid-sequenceNumberColor: var(--doc-dg-canvas);
+  --doc-mermaid-noteBkgColor: var(--doc-dg-note);
+  --doc-mermaid-noteBorderColor: var(--doc-dg-note-border);
+  --doc-mermaid-noteTextColor: var(--doc-dg-ink-plain);
+  --doc-dg-note: oklch(var(--doc-dg-l0) calc(0.055 * var(--doc-dg-ck)) 95);
+  --doc-dg-note-border: oklch(calc(var(--doc-dg-l0) + var(--doc-dg-border-shift)) calc(0.08 * var(--doc-dg-ck)) 95);
+  --doc-dg-line-toned: oklch(calc(0.62 + 0.1 * (var(--doc-dg-ink-l) - 0.36)) calc(var(--doc-dg-c) + 0.02) var(--doc-dg-h));
+}
+:where(.dg-svg .node) > text,
+text:where(.dg-svg .actor-box) { font-weight: 500; }
+:where(.dg-svg .dg-title) > text { font-weight: 600; fill: var(--doc-dg-ink-plain); stroke: var(--doc-dg-canvas); stroke-width: 5; stroke-linejoin: round; paint-order: stroke; }
+/* A lifeline may run through the condition of a fragment. */
+text:where(.dg-svg .loopText) { stroke: var(--doc-dg-canvas); stroke-width: 5; stroke-linejoin: round; paint-order: stroke; }
+:where(.dg-svg .cluster.dg-toned) > rect { fill-opacity: 0.45; }
+rect:where(.dg-svg .dg-band) { opacity: 0.55; }
+:where(.dg-svg .edgeLabel) > text { font-size: 13px; }
+
+div:where(.dg-stage) {
+  padding: 4px 0;
+  /* A shade at each edge that still hides something; the covers scroll with the drawing.
+     The shades start 1 px inside, or a zoomed page would show a hairline of them beside the covers. */
+  background:
+    linear-gradient(to right, var(--doc-dg-canvas) 40%, transparent) left / 32px 100% no-repeat local,
+    linear-gradient(to left, var(--doc-dg-canvas) 40%, transparent) right / 32px 100% no-repeat local,
+    linear-gradient(to right, rgb(90 100 120 / 0.22), transparent) left 1px center / 12px calc(100% - 4px) no-repeat scroll,
+    linear-gradient(to left, rgb(90 100 120 / 0.22), transparent) right 1px center / 12px calc(100% - 4px) no-repeat scroll;
+}
+div:where(.dg-stage:focus-visible), :where(.dg) button:where(:focus-visible), pre:where(.dg-code:focus-visible) { outline: 2px solid var(--doc-dg-focus); outline-offset: 2px; }
+details:where(.dg-source) { font-size: 0.8125rem; color: var(--doc-dg-line); }
+:where(.dg-source) > summary { width: max-content; padding: 12px 4px; cursor: pointer; }
+pre:where(.dg-code) { padding: 12px 14px; border-radius: 12px; background: var(--doc-dg-group); color: var(--doc-dg-ink-plain); font: 13px/1.6 var(--doc-font-mono, monospace); }
+
+/* Targets include the separate groups that hold edge labels. */
+g:where(.dg [data-target]) { transition: opacity 180ms ease; }
+g:where(.dg[data-spotlight] [data-target]:not([data-on], :has([data-on]))),
+g:where(.dg[data-spotlight] .edgeLabel:not([data-on])) { opacity: 0.32; }
+:where(.dg[data-spotlight] .node[data-on]) > :is(rect, polygon, path, circle, ellipse),
+:is(g, rect, path):where(.dg[data-spotlight] .participant[data-on] .actor) { stroke: var(--doc-dg-focus); stroke-width: 2.5; }
+text:where(.dg[data-spotlight] .actor) { stroke: none; }
+:where(.dg[data-spotlight] [data-target^="edge:"][data-on]) > :is(path, line) { stroke: var(--doc-dg-focus); stroke-width: 2.25; }
+@media (prefers-reduced-motion: reduce) { g:where(.dg [data-target]) { transition: none; } }
+
+:where(.dg) button { display: inline-grid; place-items: center; min-width: 44px; height: 44px; padding: 0 12px; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--doc-dg-canvas) 82%, transparent); color: var(--doc-dg-line); font: 500 14px/1 var(--doc-dg-font); cursor: pointer; }
+:where(.dg) button:where([data-result="done"]) { color: var(--doc-dg-focus); }
+:where(.dg) button:where([data-result="failed"]) { opacity: 0.5; }
+:where(.dg) button:where(:hover) { color: var(--doc-dg-ink-plain); }
+dialog:where(.dg-dialog) { border: 0; background: var(--doc-dg-canvas); color: var(--doc-dg-ink-plain); }
+:where(.dg-dialog)::backdrop { background: rgb(0 0 0 / 0.5); }
+div:where(.dg-viewport) { cursor: grab; outline: 0; }
+div:where(.dg-bar) { gap: 4px; }
+:where(.dg-bar) > button { box-shadow: 0 0 0 1px var(--doc-dg-chip-border); }
