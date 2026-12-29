@@ -153,6 +153,12 @@ test("the declared dependencies are the allowed ones, from the registry", async 
   }
 });
 
+test("the lock file names no registry of the machine that wrote it", async () => {
+  const lock = await readFile(join(ROOT, "../bun.lock"), "utf8");
+  const hosts = [...lock.matchAll(/"https?:\/\/([^/"]+)/g)].map(([, host = ""]) => host);
+  assert.deepEqual([...new Set(hosts)], ["github.com"]);
+});
+
 test("the checks detect each kind of violation", () => {
   const known = new Set(["src/core/a.ts", "src/core/a.domain.ts", "src/entry.ts", "src/languages/rust.ts"]);
   const count = (path: string, text: string): number => violations(read(path, text), known).length;
