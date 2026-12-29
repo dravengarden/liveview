@@ -1,6 +1,6 @@
 import type { ComponentDefinition, Description, Json, Problem, Resource } from "../contract/component.domain.ts";
 import { type Catalog, readBlocks } from "./catalog.ts";
-import type { Block, ComponentBlock, SourceBlock } from "./model.domain.ts";
+import type { Block, ComponentBlock, Equation, Inline, Listing, SourceBlock } from "./model.domain.ts";
 
 export interface ComponentData {
   readonly name: string;
@@ -65,24 +65,47 @@ async function prepare(block: ComponentBlock, catalog: Catalog, lang: string, in
   }
 }
 
-function collectBlocks(block: Block, out: ComponentBlock[]): void {
-  const visit = (child: Block) => collectBlocks(child, out);
-  switch (block.kind) {
-    case "component":
-      out.push(block);
-      for (const slot of Object.values(block.slots)) slot.forEach(visit);
-      break;
-    case "list":
-      for (const item of block.items) item.blocks.forEach(visit);
-      break;
-    case "container":
-    case "quote":
-      block.blocks.forEach(visit);
-      break;
-    case "table":
-      for (const row of [...block.head, ...block.rows]) for (const cell of row) cell.blocks.forEach(visit);
-      break;
-  }
+/** A catalog can create or move ordinary content. Prepare the nodes that will actually be drawn. */
+function collect(blocks: readonly Block[]) {
+  const ordered: ComponentBlock[] = [];
+  const listings: Listing[] = [];
+  const equations: Equation[] = [];
+  const inline = (unit: Inline): void => {
+    if (unit.kind === "math") equations.push(unit);
+    else if ("children" in unit) unit.children.forEach(inline);
+  };
+  const visit = (block: Block): void => {
+    if ("content" in block) block.content.forEach(inline);
+    if ("blocks" in block) block.blocks.forEach(visit);
+    switch (block.kind) {
+      case "component":
+        ordered.push(block);
+        for (const slot of Object.values(block.slots)) slot.forEach(visit);
+        break;
+      case "listing":
+        listings.push(block);
+        break;
+      case "math":
+        equations.push(block);
+        break;
+      case "list":
+        for (const item of block.items) {
+          item.content.forEach(inline);
+          item.blocks.forEach(visit);
+        }
+        break;
+      case "table":
+        for (const row of [...block.head, ...block.rows]) {
+          for (const cell of row) {
+            cell.content.forEach(inline);
+            cell.blocks.forEach(visit);
+          }
+        }
+        break;
+    }
+  };
+  blocks.forEach(visit);
+  return { ordered, listings, equations };
 }
 
 export async function prepareComponents(tree: readonly SourceBlock[], catalog: Catalog, lang: string) {
@@ -101,8 +124,7 @@ export async function prepareComponents(tree: readonly SourceBlock[], catalog: C
       }),
     });
   }
-  const ordered: ComponentBlock[] = [];
-  for (const block of blocks) collectBlocks(block, ordered);
+  const { ordered, listings, equations } = collect(blocks);
   const invalid = new Set(problems.filter(problem => problem.level === "error").map(problem => problem.line));
   const results = await Promise.all(ordered.map(block => prepare(block, catalog, lang, invalid)));
   const components = new Map<ComponentBlock, ComponentResult>();
@@ -112,5 +134,5 @@ export async function prepareComponents(tree: readonly SourceBlock[], catalog: C
     problems.push(...result.problems);
     resources.push(...result.resources);
   }
-  return { blocks, components, problems, resources };
+  return { blocks, components, problems, resources, listings, equations };
 }

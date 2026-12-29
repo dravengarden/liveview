@@ -1,11 +1,13 @@
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
 
+import { enhanceDiagram } from "../components/diagram/viewer.ts";
+
 export type Behaviour = (root: ParentNode) => () => void;
 
 export type Behaviours = Readonly<Record<string, (element: HTMLElement) => () => void>>;
 
-const builtins: Behaviours = {};
+const builtins: Behaviours = { "diagram@1": enhanceDiagram };
 const isLegacy = (extra: Behaviours | readonly Behaviour[]): extra is readonly Behaviour[] => Array.isArray(extra);
 
 /** One installation per mounted page. The host calls the returned disposer on unmount. */

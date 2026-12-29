@@ -147,6 +147,8 @@ export interface ComponentBlock {
   readonly name: string;
   readonly version: number;
   readonly props: Json;
+  /** Literal input to show alongside the description on failure. */
+  readonly fallbackSource?: string;
   readonly slots: Readonly<Record<string, readonly Block[]>>;
 }
 

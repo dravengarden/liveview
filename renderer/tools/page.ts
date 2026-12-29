@@ -22,7 +22,8 @@ if (file === undefined) {
 const lang = values.lang ?? /[/.](en|zh)(?:\.md$|\/[^/]*$)/.exec(resolve(file))?.[1] ?? "en";
 const source = await readFile(file, "utf8");
 // The first pass says which files the document needs, the second gets their hashes.
-const { resources } = await render(source, { lang });
+const first = await render(source, { lang });
+const { resources } = first;
 const files: Record<string, string> = {};
 const images = new Map<string, string>();
 for (const { path } of resources) {
@@ -32,7 +33,7 @@ for (const { path } of resources) {
   const type = extname(path).slice(1).toLowerCase().replace(/^svg$/, "svg+xml").replace(/^jpg$/, "jpeg");
   images.set(encodeURI(path), `data:image/${type};base64,${bytes.toString("base64")}`);
 }
-const result = await render(source, { lang, files });
+const result = resources.length ? await render(source, { lang, files }) : first;
 const out = resolve(
   values.out ?? join(
     process.env["XDG_CACHE_HOME"] || join(homedir(), ".cache"),

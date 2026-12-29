@@ -100,10 +100,10 @@ test("headings get the anchors that GitHub gives them", async () => {
   assert.match(page, /<h2 data-block="[^"]+" data-kind="prose" data-line="11"/);
 });
 
-test("what cannot be shown yet stays readable and is an error", async () => {
+test("an invalid diagram stays readable with one error at its source", async () => {
   const { html: page, problems } = await render('a\n\n```mermaid\nd("e")\n```\n', { lang: "en" });
   assert.deepEqual(problems.map(({ level, code, line, column }) => [level, code, line, column]), [
-    ["error", "unsupported", 3, 1],
+    ["error", "DIAGRAM_NOT_READ", 4, 1],
   ]);
   assert.ok(page.includes("d(&quot;e&quot;)"));
 });

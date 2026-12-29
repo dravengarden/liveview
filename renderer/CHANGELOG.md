@@ -2,6 +2,7 @@
 
 ## 0.1.0 (unreleased)
 
+- Render Mermaid fences with the built-in diagram component. Ship responsive SVG, Inter and an optional full-screen viewer in the shared reader script.
 - Contract 4 adds component descriptions, ordered slots, inline values, targets, lookup and place events. Catalogs and versioned reader behaviours are host arguments.
 - Contract 3 replaces the prose fallback for code with exact body text and line targets. Other block ids are unchanged. Publish syntax colours with the registered languages and optionally enable copy with `enhance`.
 

@@ -17,7 +17,7 @@ import { componentSyntax, componentTree, groupContainers } from "./component-syn
 import { formulaSyntax, formulaTree } from "./formula.ts";
 import { splitFrontMatter } from "./front-matter.domain.ts";
 import { limits } from "./limits.ts";
-import type { Block as PlainBlock, SourceBlock as Block, RawBlock, Equation, Inline, Listing, ListItem, TableCell } from "./model.domain.ts";
+import type { SourceBlock as Block, RawBlock, Equation, Inline, Listing, ListItem, TableCell } from "./model.domain.ts";
 import { createHtmlReader, type Piece, paragraph } from "./parse-html.ts";
 import { createProblems, type Place, type Problem, type Report } from "./problem.domain.ts";
 import { settleText } from "./settle-text.domain.ts";
@@ -26,6 +26,7 @@ import { createUnits, type Files, type Resource } from "./units.ts";
 
 export interface ParsedDocument {
   readonly blocks: readonly Block[];
+  readonly hasRawBlocks: boolean;
   readonly problems: () => readonly Problem[];
   readonly listings: readonly Listing[];
   readonly equations: readonly Equation[];
@@ -34,11 +35,8 @@ export interface ParsedDocument {
   readonly frontMatter: string | null;
 }
 
-export function parseMarkdown(text: string, files?: Files, syntax?: undefined, unsupportedFences?: readonly string[]):
-  ParsedDocument & { readonly blocks: readonly PlainBlock[] };
-export function parseMarkdown(text: string, files: Files | undefined, syntax: Pick<Catalog, "containers" | "fences">): ParsedDocument;
 export function parseMarkdown(
-  text: string, files?: Files, syntax?: Pick<Catalog, "containers" | "fences">, unsupportedFences: readonly string[] = [],
+  text: string, files?: Files, syntax?: Pick<Catalog, "containers" | "fences">,
 ): ParsedDocument {
   const containers = syntax?.containers ?? {};
   const { text: frontMatter, body: source } = splitFrontMatter(
@@ -120,6 +118,7 @@ export function parseMarkdown(
       ))
       : nodes.flatMap(inline);
 
+  let hasRawBlocks = false;
   const listings: Listing[] = [];
   const equations: Equation[] = [];
   const equation = (node: Extract<Nodes, { type: "formula" | "display" }>): Equation => {
@@ -242,17 +241,16 @@ export function parseMarkdown(
       case "html":
         return blocks([node]);
       case "directive": {
+        hasRawBlocks = true;
         const [, name = "", head = ""] = /^:::([\w-]*)[ \t]*(.*)$/.exec(node.value) ?? [];
         return [{ kind: "raw", name, line, head, body: [] }];
       }
       case "code": {
         const language = node.lang ?? "";
         if (syntax?.fences.includes(language.toLowerCase())) {
+          hasRawBlocks = true;
           const head = typed(node).split("\n", 1)[0]!.replace(/^(?:`+|~+)[ \t]*\S+[ \t]*/, "");
           return [{ kind: "raw", name: language.toLowerCase(), line, head, body: node.value }];
-        }
-        if (unsupportedFences.includes(language.toLowerCase())) {
-          return [{ kind: "paragraph", line, content: [unsupported(node, "A diagram")] }];
         }
         const listing: Listing = {
           kind: "listing", ...placeOf(node), language, meta: node.meta ?? "", text: node.value,
@@ -300,7 +298,7 @@ export function parseMarkdown(
     return first?.type === "html" && /^<svg[\s>]/i.test(first.value);
   };
 
-  return { blocks: blocks(tree.children), listings, equations, report, problems: all, resources: units.resources(), frontMatter };
+  return { blocks: blocks(tree.children), hasRawBlocks, listings, equations, report, problems: all, resources: units.resources(), frontMatter };
 }
 
 const DEEPEST = 100;

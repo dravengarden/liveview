@@ -205,6 +205,10 @@ export async function sizes(): Promise<Readonly<Record<string, number>>> {
     "own code": size(await bundle("entry.ts", true)),
     contract: size(await bundle("contract/entry.ts")),
     languages: size(await bundle("languages/entry.ts")),
+    diagramStyles: size((await Promise.all([
+      "base.css", "theme.css", "components/diagram/base.css", "components/diagram/theme.css", "fonts/inter.css",
+    ].map(name => readFile(path(name), "utf8")))).join("\n")),
+    inter: (await readFile(path("fonts/inter-latin-wght-normal.woff2"))).length,
     client: size(await bundle("client/entry.ts")),
   };
 }

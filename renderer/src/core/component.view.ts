@@ -60,5 +60,9 @@ export function componentView(
     }
   }
   return element("div", { ...attributes, "data-fallback": "" },
-    element("pre", { "data-scroll": "", tabindex: 0 }, description.text), children);
+    element("pre", { "data-scroll": "", tabindex: 0 }, description.text),
+    block.fallbackSource && block.fallbackSource !== description.text
+      ? element("pre", { "data-chrome": "", "data-scroll": "", tabindex: 0 }, block.fallbackSource)
+      : [],
+    children);
 }

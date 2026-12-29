@@ -2,7 +2,7 @@ import type { BlockList } from "../contract/blocks.domain.ts";
 import { blockView, type Labels } from "./block.view.ts";
 import type { Catalog } from "./catalog.ts";
 import type { ComponentData, ComponentResult } from "./components.ts";
-import type { ComponentBlock } from "./model.domain.ts";
+import type { Block, ComponentBlock } from "./model.domain.ts";
 import { prepareCode } from "./code.ts";
 import { text } from "./html.ts";
 import type { Formulas } from "./inline.view.ts";
@@ -22,7 +22,7 @@ export interface RenderOptions {
    */
   readonly files?: Files;
   readonly catalog?: Catalog;
-  readonly unsupportedFences?: readonly string[];
+  readonly defaults: Pick<Catalog, "containers" | "fences"> & { readonly load: () => Promise<Catalog> };
   readonly languages: readonly CodeLanguage[];
 }
 
@@ -54,16 +54,17 @@ export interface TreeResult extends Omit<RenderResult, "html"> {
   readonly components?: Readonly<Record<string, ComponentData>>;
 }
 
-async function read(source: string, { files, catalog, lang, unsupportedFences }: RenderOptions) {
-  if (!catalog) {
-    const plain = parseMarkdown(source, files, undefined, unsupportedFences);
+async function read(source: string, { files, catalog, defaults, lang }: RenderOptions) {
+  const parsed = parseMarkdown(source, files, catalog ?? defaults);
+  if (!catalog && !parsed.hasRawBlocks) {
     const problems: Problem[] = [];
-    return { parsed: plain, blocks: plain.blocks, components: new Map<ComponentBlock, ComponentResult>(),
-      problems, resources: plain.resources };
+    // SAFETY: the parser records every raw block, even inside quotes, tables and lists.
+    const blocks = parsed.blocks as readonly Block[];
+    return { parsed, blocks, components: new Map<ComponentBlock, ComponentResult>(),
+      problems, resources: parsed.resources, listings: parsed.listings, equations: parsed.equations };
   }
-  const parsed = parseMarkdown(source, files, catalog);
   const { prepareComponents } = await import("./components.ts");
-  const result = await prepareComponents(parsed.blocks, catalog, lang);
+  const result = await prepareComponents(parsed.blocks, catalog ?? await defaults.load(), lang);
   const resources = new Map(parsed.resources.map(resource => [resource.path, resource]));
   for (const item of result.resources) if (!resources.has(item.path)) resources.set(item.path, item);
   return { ...result, parsed, resources: [...resources.values()] };
@@ -71,8 +72,8 @@ async function read(source: string, { files, catalog, lang, unsupportedFences }:
 
 export async function renderTree(source: string, options: RenderOptions): Promise<TreeResult> {
   const { lang, languages } = options;
-  const { parsed, blocks, components, problems, resources } = await read(source, options);
-  const { listings, equations, report, frontMatter } = parsed;
+  const { parsed, blocks, components, problems, resources, listings, equations } = await read(source, options);
+  const { report, frontMatter } = parsed;
   const { title, outline, list, roots } = placeBlocks(blocks, lang, components);
   const formulas: Formulas = equations.length ? (await import("./typeset.ts")).typeset(equations, report) : new Map();
   const styles = listings.length ? await prepareCode(listings, languages, report) : new Map();

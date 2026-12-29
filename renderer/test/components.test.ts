@@ -148,3 +148,17 @@ test("many components and deep slots scale with the document", { timeout: 60_000
   assert.equal(overflow.problems[0]?.code, "component-syntax");
   assert.match(overflow.html, /Body/);
 });
+
+test("host-supplied slots receive the same publishing work as parsed slots", async () => {
+  const result = await renderComponent(note, {
+    ...sample,
+    slots: { body: [
+      { kind: "listing", line: 9, column: 1, language: "ts", meta: "", text: "const count = 2" },
+      { kind: "math", line: 10, column: 1, display: true, source: "$$2^3$$", tex: "2^3" },
+    ] },
+  }, "en");
+  assert.deepEqual(result.problems, []);
+  const html = toHtml(result.tree);
+  assert.match(html, /data-token="keyword"/);
+  assert.match(html, /data-formula/);
+});
