@@ -51,6 +51,18 @@ pub struct Cli {
 // the size difference has no runtime cost worth boxing for.
 #[allow(clippy::large_enum_variant)]
 pub enum Command {
+    /// Render local Markdown to JSON lines, one page and block list per file.
+    Render {
+        /// Override the document language (defaults to en, or zh under zh/).
+        #[arg(long)]
+        lang: Option<String>,
+        /// Maximum number of concurrent workers.
+        #[arg(long, default_value = "8")]
+        jobs: std::num::NonZeroUsize,
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
+
     /// Reconcile the book corpus into the postgres + rustfs content store
     /// (the git-driven incremental deploy). Connection params default to the
     /// env vars the systemd unit sets.

@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/entry.ts",
+    "./worker": "./src/worker.ts",
     "./languages": "./src/languages/entry.ts",
     "./components": "./src/catalog/entry.ts",
     "./fonts": "./src/fonts/entry.ts",

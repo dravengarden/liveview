@@ -103,6 +103,12 @@ fn main() {
         .unwrap_or_else(|| tokio::runtime::Runtime::new().expect("Failed to create tokio runtime"));
 
     match cli.command.clone() {
+        Some(Command::Render { files, lang, jobs }) => {
+            let success = rt.block_on(content::document::run(files, lang, jobs.get()));
+            if !success {
+                std::process::exit(1);
+            }
+        }
         // `liveview sync` — reconcile the corpus into pg + rustfs.
         Some(Command::Dir(args)) => {
             if let Err(error) = rt.block_on(run_dir(args)) {

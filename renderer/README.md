@@ -26,6 +26,14 @@ The same source, version and language give the same bytes. Relative links stay r
 
 To learn what a document needs, render it without `files` and read `resources`. With `files`, a file that is not in it is an error.
 
+### Offline worker
+
+`liveview-renderer/worker` exports `worker(lines, version, catalog?)`, an async generator of JSON lines. The host supplies the package version and an optional catalog. LiveView's entry in `web/worker` uses the default catalog. The first line is `{"version":"0.1.0","contract":4}`. Each subsequent line answers one `{source, lang, files?}` request in order. The reply is exactly `JSON.stringify(await render(source, options))`. An invalid request or thrown exception gives `{error: string}`. Document problems stay on the returned page.
+
+`liveview render [--lang en] [--jobs 4] chapter.md ...` writes one result per successful file in input order. Errors name the file on stderr and cause a nonzero exit after the remaining files finish. Language defaults to `zh` in a `zh` directory and `en` elsewhere. No content is published. Nix provides the bundle and Bun. For Cargo builds, `just build` puts a standalone worker beside the binary. Linux uses `setpriv` from util-linux to terminate even a busy worker on parent exit.
+
+Rust checks both version fields before sending source. Limits are 8 MiB of source, 16 MiB per request, 64 MiB per reply and 15 seconds per exchange including startup. The pool starts workers on demand, up to eight, capped by available cores and one worker per 768 MiB of available memory, with a minimum of one. A failed exchange discards its worker.
+
 ### Diagrams
 
 A `mermaid` fence selects `diagram@1` from the default catalog. Import `catalog` from `liveview-renderer/components` to reuse its reader and lookup in a larger catalog. The `catalog` option replaces the default.

@@ -183,6 +183,22 @@
         dontFixup = true;
       };
 
+      # One offline bundle, separate from the reader assets embedded in Rust.
+      rendererWorker = pkgs.stdenvNoCC.mkDerivation {
+        pname = "liveview-renderer";
+        inherit version;
+        src = webBuildSrc;
+        nativeBuildInputs = [ bun ];
+        dontConfigure = true;
+        buildPhase = ''
+          export HOME=$TMPDIR
+          cp -R ${webDeps}/. .
+          chmod -R u+w .
+          bun build web/worker/main.ts --minify --target=bun --outfile worker.js
+        '';
+        installPhase = "install -Dm644 worker.js $out/worker.js";
+      };
+
       # Compile the locked dependency graph independently from application
       # source. Ordinary Rust edits reuse this derivation; Cargo graph changes
       # invalidate it. The final package below supplies compile-time data and
@@ -216,11 +232,18 @@
         # Keep only provider-neutral runtime media tooling on PATH.
         postInstall = ''
           wrapProgram $out/bin/liveview --prefix PATH : ${lib.makeBinPath [ pkgs.ffmpeg ]}
+          # Exercise the installed runtime, bundle and Rust handshake together.
+          echo '# Example' > "$TMPDIR/example.md"
+          env -i $out/bin/liveview render "$TMPDIR/example.md" > "$TMPDIR/page.json"
+          grep -q '"title":"Example"' "$TMPDIR/page.json"
         '';
 
         # include_dir!("$CARGO_MANIFEST_DIR/web/dist") is a compile-time
         # lookup — drop the prebuilt SPA there before cargo runs.
         preBuild = ''
+          export LIVEVIEW_BUN=${bun}/bin/bun
+          export LIVEVIEW_WORKER=${rendererWorker}/worker.js
+          export LIVEVIEW_SETPRIV=${pkgs.util-linux}/bin/setpriv
           mkdir -p web/dist
           cp -r ${liveview-web}/. web/dist/
         '';
@@ -290,6 +313,7 @@
             pkgs.cargo-machete
             pkgs.rust-analyzer
             pkgs.just
+            pkgs.util-linux
             vasco.packages.${system}.default
             pkgs.jq
             pkgs.nixfmt
