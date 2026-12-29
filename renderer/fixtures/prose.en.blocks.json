@@ -1,0 +1,166 @@
+{
+  "contract": 1,
+  "lang": "en",
+  "blocks": [
+    {
+      "id": "01vqctcjz6z",
+      "hash": "01vqctcjz6z",
+      "kind": "prose",
+      "tag": "h1",
+      "text": "Keeping a paper map",
+      "formulas": [],
+      "targets": [],
+      "line": 1
+    },
+    {
+      "id": "28h9pxibpfo",
+      "hash": "28h9pxibpfo",
+      "kind": "prose",
+      "tag": "p",
+      "text": "A map is a claim about a place. It says “you are here”, and it can’t say when. Lines wrapped in the source become one paragraph.",
+      "formulas": [],
+      "targets": [],
+      "line": 3
+    },
+    {
+      "id": "13vn6o68ofz",
+      "hash": "13vn6o68ofz",
+      "kind": "prose",
+      "tag": "h2",
+      "text": "Before you leave",
+      "formulas": [],
+      "targets": [],
+      "line": 7
+    },
+    {
+      "id": "25bcuj9a9mx",
+      "hash": "25bcuj9a9mx",
+      "kind": "prose",
+      "tag": "li",
+      "text": "Fold it so that north faces up.",
+      "formulas": [],
+      "targets": [],
+      "line": 9
+    },
+    {
+      "id": "0353tuwkd2t",
+      "hash": "0353tuwkd2t",
+      "kind": "prose",
+      "tag": "li",
+      "text": "Mark the start:",
+      "formulas": [],
+      "targets": [],
+      "line": 10
+    },
+    {
+      "id": "04z6qse0ng5",
+      "hash": "04z6qse0ng5",
+      "kind": "prose",
+      "tag": "li",
+      "text": "the gate, 6\" from the edge",
+      "formulas": [],
+      "targets": [],
+      "line": 11
+    },
+    {
+      "id": "1lq9jpx9t01",
+      "hash": "1lq9jpx9t01",
+      "kind": "prose",
+      "tag": "li",
+      "text": "the well, which some call ‘the old pump’",
+      "formulas": [],
+      "targets": [],
+      "line": 12
+    },
+    {
+      "id": "16qor05n7hr",
+      "hash": "16qor05n7hr",
+      "kind": "prose",
+      "tag": "li",
+      "text": "Tell someone where you’re going.",
+      "formulas": [],
+      "targets": [],
+      "line": 13
+    },
+    {
+      "id": "0q32tz9rw4c",
+      "hash": "0q32tz9rw4c",
+      "kind": "prose",
+      "tag": "li",
+      "text": "Pencil",
+      "formulas": [],
+      "targets": [],
+      "line": 15
+    },
+    {
+      "id": "0ksjttntxj0",
+      "hash": "0ksjttntxj0",
+      "kind": "prose",
+      "tag": "li",
+      "text": "Pen Rain makes ink run",
+      "formulas": [],
+      "targets": [],
+      "line": 16
+    },
+    {
+      "id": "13vn6o68ofz.2",
+      "hash": "13vn6o68ofz",
+      "kind": "prose",
+      "tag": "h2",
+      "text": "Before you leave",
+      "formulas": [],
+      "targets": [],
+      "line": 18
+    },
+    {
+      "id": "1wii4uwcw6o",
+      "hash": "1wii4uwcw6o",
+      "kind": "prose",
+      "tag": "p",
+      "text": "Paper does not run out of power.",
+      "formulas": [],
+      "targets": [],
+      "line": 20
+    },
+    {
+      "id": "29snr5iognv",
+      "hash": "29snr5iognv",
+      "kind": "prose",
+      "tag": "p",
+      "text": "It does get wet, though.",
+      "formulas": [],
+      "targets": [],
+      "line": 22
+    },
+    {
+      "id": "11ywbnhu00r",
+      "hash": "11ywbnhu00r",
+      "kind": "prose",
+      "tag": "p",
+      "text": "Read the guide, then https://example.com/maps. One line, then another.",
+      "formulas": [],
+      "targets": [],
+      "line": 24
+    },
+    {
+      "id": "1q48u3d56ax",
+      "hash": "1q48u3d56ax",
+      "kind": "prose",
+      "tag": "p",
+      "text": "A list may start late.",
+      "formulas": [],
+      "targets": [],
+      "line": 30
+    },
+    {
+      "id": "02migm7emfi",
+      "hash": "02migm7emfi",
+      "kind": "prose",
+      "tag": "p",
+      "text": "Its items may hold paragraphs.",
+      "formulas": [],
+      "targets": [],
+      "line": 32
+    }
+  ]
+}

@@ -1,0 +1,119 @@
+import { isCjk } from "./cjk.domain.ts";
+import type { Inline } from "./model.domain.ts";
+
+/** Stands for a unit whose text stays as typed: code, or a bare address. */
+const OPAQUE = "\uFFFC";
+/** Stands for a line break the author asked for; it matches `\s`. */
+const BREAK = "\u2028";
+
+const OPENS = /^[\s([{（［｛【《〈「『“‘—–]$/u;
+const CLOSES = /^[\s)\]}）］｝】》〉」』”’,.;:!?，。、；：！？…]$/u;
+const WORD = /^[\p{L}\p{N}\uFFFC]$/u;
+const DIGIT = /^\p{N}$/u;
+
+/**
+ * Text as it will be shown. A line break in the source disappears between two
+ * characters of a script without spaces and is a space elsewhere; straight
+ * quotes become curly. Both look through emphasis and links. Dashes stay as typed.
+ */
+export function settleText(content: readonly Inline[]): readonly Inline[] {
+  const shown = settle(flatten(content));
+  let at = 0;
+  const rebuild = (inlines: readonly Inline[]): readonly Inline[] =>
+    inlines.map((inline): Inline => {
+      switch (inline.kind) {
+        case "text": {
+          const from = at;
+          at += inline.text.length;
+          return { kind: "text", text: shown.slice(from, at).join("") };
+        }
+        case "code":
+        case "break":
+          at += 1;
+          return inline;
+        case "link":
+          if (inline.bare) {
+            at += 1;
+            return inline;
+          }
+          return { ...inline, children: rebuild(inline.children) };
+        case "strong":
+        case "emphasis":
+        case "strike":
+          return { ...inline, children: rebuild(inline.children) };
+      }
+    });
+  return rebuild(content);
+}
+
+/** The whole run as one string, so that a rule can look past the end of a unit. */
+function flatten(content: readonly Inline[]): string {
+  return content.map((inline): string => {
+    switch (inline.kind) {
+      case "text":
+        return inline.text;
+      case "code":
+        return OPAQUE;
+      case "break":
+        return BREAK;
+      case "link":
+        return inline.bare ? OPAQUE : flatten(inline.children);
+      case "strong":
+      case "emphasis":
+      case "strike":
+        return flatten(inline.children);
+    }
+  }).join("");
+}
+
+/** What to show for each UTF-16 unit of `flat`. */
+function settle(flat: string): readonly string[] {
+  const shown = flat.split("");
+  let double = false;
+  let single = false;
+  for (let i = 0; i < flat.length; i++) {
+    const unit = flat[i];
+    if (unit !== "\n" && unit !== '"' && unit !== "'") continue;
+    // A quote before this one is already curly, and so tells which way it faces.
+    const before = characterBefore(shown, i);
+    const after = characterAt(flat, i + 1);
+    if (unit === "\n") {
+      shown[i] = isCjk(before) && isCjk(after) ? "" : " ";
+      continue;
+    }
+    const opens = before === "" || OPENS.test(before);
+    const closes = after === "" || CLOSES.test(after);
+    if (unit === '"') {
+      // Inches, as in 6" of rain, unless a quotation is open.
+      if (!double && closes && DIGIT.test(before)) continue;
+      double = opens === closes ? !double : opens;
+      shown[i] = double ? "“" : "”";
+      continue;
+    }
+    const inWord = WORD.test(before) && WORD.test(after) && !isCjk(before) && !isCjk(after);
+    if (inWord || (opens && !closes && !quotationFollows(flat.slice(i + 1)))) {
+      shown[i] = "’";
+      continue;
+    }
+    single = opens === closes ? !single : opens;
+    shown[i] = single ? "‘" : "’";
+  }
+  return shown;
+}
+
+/** Whether `'` opens a quotation rather than shortening a word, as in ’90s or ’tis. */
+function quotationFollows(rest: string): boolean {
+  return !DIGIT.test(rest[0] ?? "") && /'(?![\p{Script=Latin}\p{N}])/u.test(rest);
+}
+
+/** The character that starts at `index`, or nothing at the end. */
+function characterAt(text: string, index: number): string {
+  const point = text.codePointAt(index);
+  return point === undefined ? "" : String.fromCodePoint(point);
+}
+
+/** The character that ends before `index`, which may take two units. */
+function characterBefore(units: readonly string[], index: number): string {
+  const last = units[index - 1] ?? "";
+  return /^[\uDC00-\uDFFF]$/.test(last) ? `${units[index - 2] ?? ""}${last}` : last;
+}

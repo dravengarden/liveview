@@ -83,8 +83,15 @@
             relative = lib.removePrefix "${root}/" pathString;
             inWeb = relative == "web" || lib.hasPrefix "web/" relative;
             inTools = relative == "tools" || lib.hasPrefix "tools/" relative;
+            # The Bun workspace: the reader and the renderer it imports.
+            inRenderer = relative == "renderer" || lib.hasPrefix "renderer/" relative;
+            isWorkspace = builtins.elem relative [
+              "package.json"
+              "bun.lock"
+              "bunfig.toml"
+            ];
           in
-          pathString == root || inWeb || inTools;
+          pathString == root || inWeb || inTools || inRenderer || isWorkspace;
         name = "liveview-web-source";
       };
 
@@ -124,9 +131,8 @@
         pname = "liveview-web-deps";
         inherit version;
         src = pkgs.runCommandLocal "liveview-web-deps-src" { } ''
-          mkdir -p $out
-          for f in package.json bun.lock bunfig.toml; do
-            if [ -e "${webBuildSrc}/web/$f" ]; then cp "${webBuildSrc}/web/$f" "$out/$f"; fi
+          for f in package.json bun.lock bunfig.toml web/package.json renderer/package.json; do
+            install -D "${webBuildSrc}/$f" "$out/$f"
           done
         '';
         nativeBuildInputs = [ bun ];
@@ -143,13 +149,14 @@
           # tree free of cache hardlinks and store references.
           bun install --frozen-lockfile --ignore-scripts --linker=hoisted --backend=copyfile --no-progress
           mkdir -p $out
-          cp -R node_modules $out/node_modules
+          # A version that only one package of the workspace needs lies beside it.
+          cp -R --parents $(find . -maxdepth 2 -name node_modules) $out
         '';
         dontInstall = true;
         dontFixup = true;
         outputHashMode = "recursive";
         outputHashAlgo = "sha256";
-        outputHash = "sha256-DwO9SSwlxcSX58RZ0WSnsgFvjBMg/R7zFqgTYYtWnmY=";
+        outputHash = "sha256-T2A95svWWtw6Ovnl9LCXzsR3Bo60kdgmqbn/KXX2ADg=";
       };
 
       liveview-web = pkgs.stdenvNoCC.mkDerivation {
@@ -160,9 +167,8 @@
         dontConfigure = true;
         buildPhase = ''
           export HOME=$TMPDIR
-          cd web
-          cp -R ${webDeps}/node_modules node_modules
-          chmod -R u+w node_modules
+          cp -R ${webDeps}/. .
+          chmod -R u+w .
           # Package bins carry a `/usr/bin/env node` shebang, and the sandbox
           # has neither /usr/bin/env nor node. Point them at the pinned Bun
           # under node's name, which is how Bun selects its node mode.
@@ -170,6 +176,7 @@
           ln -s ${bun}/bin/bun $TMPDIR/bin/node
           export PATH=$TMPDIR/bin:$PATH
           patchShebangs node_modules
+          cd web
           bun run build
         '';
         installPhase = "cp -R dist $out";

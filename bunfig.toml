@@ -1,0 +1,3 @@
+[install]
+# One flat tree at the root, so that web and renderer share one copy of React.
+linker = "hoisted"

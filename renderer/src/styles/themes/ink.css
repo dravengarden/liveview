@@ -1,0 +1,40 @@
+/* A host whose look is far from the default: warm paper, serif text, ink outlines
+   and uneven corners. It sets tokens and nothing else, as every host does. */
+
+[data-theme="ink"] {
+  --doc-page: #fff9ec;
+  --doc-text: #2a1d0e;
+  --doc-muted: #6a5f51;
+  --doc-line: #e1dacd;
+  --doc-surface: #ffffff;
+  --doc-accent: #c25e00;
+  --doc-mark: #ffb62773;
+
+  --doc-font: "Newsreader Variable", Newsreader, "Iowan Old Style", Georgia, "Songti SC",
+    "Noto Serif SC", "Noto Serif CJK SC", serif;
+  --doc-font-mono: "JetBrains Mono", Menlo, Consolas, ui-monospace, monospace;
+  --doc-title-weight: 500;
+  --doc-size: 1.1875rem;
+  --doc-leading: 1.7;
+
+  --doc-edge: 1.5px solid var(--doc-text);
+  --doc-corner: 16px 13px 17px 12px;
+  --doc-corner-s: 14px 12px 15px 11px;
+  --doc-corner-xs: 8px 7px 9px 6px;
+}
+
+[data-theme="ink"][data-color-scheme="dark"] {
+  --doc-page: #28231c;
+  --doc-text: #eeeadf;
+  --doc-muted: #a7aaa1;
+  --doc-line: #4f4b45;
+  --doc-surface: #37322c;
+  --doc-accent: #dc9b5e;
+  --doc-mark: #ffb6274d;
+}
+
+@media (max-width: 599px) {
+  [data-theme="ink"] {
+    --doc-size: 1.125rem;
+  }
+}
