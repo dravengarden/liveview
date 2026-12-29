@@ -185,7 +185,7 @@ When more than 20 lists are missing, the download worker MUST ask for them in on
 
 Each line MUST be checked by itself, against its digest and against the shape of its kind, and only a body that the manifest lists and the device lacks is stored. It is stored as soon as its line is complete, by the same short transactions as any other download, and the transfer waits for the storage. Wherever the answer ends, what arrived before stays. A transfer that stands still for a minute has ended.
 
-A pack is a shortcut and never a condition. What a pack did not bring, for whatever reason, is asked for by its own address in the same batch, and so is a body that failed before. A pack that failed waits like any other address (req-cn0011), but the reader is not told of it. Three packs refused in a row mean a server without packs, and end their use for the batch. The fallback on the main thread asks for no packs, because reading one would hold up the page.
+A pack is a shortcut and never a condition. What a pack did not bring, for whatever reason, is asked for by its own address in the same batch, and so is a body that failed before. A pack that failed waits like any other address (req-cn0011), but the reader is not told of it. Three packs refused in a row mean a server without packs, and end their use for the batch. The fallback on the main thread asks for no packs, because reading one would hold up the page. `just library-gate` updates a library with 41 packs and holds it to the limits of req-rp0016.
 
 - Verified-by: `test:web/src/replica/packs.test.ts::one answer fills a book, and each body is reported once`
 - Verified-by: `test:web/src/replica/packs.test.ts::whatever arrived before the connection broke is kept, at any byte`
@@ -199,7 +199,6 @@ A pack is a shortcut and never a condition. What a pack did not bring, for whate
 - Verified-by: `test:web/src/replica/packs.test.ts::what failed before, and a pack that has to wait, are asked for one by one`
 - Verified-by: `test:web/src/replica/packs.test.ts::the way into the books comes first, large pictures last`
 
-`just library-gate` updates a library with 41 packs and holds it to the limits of req-rp0016.
 
 ## Known Implementation Deviations
 
