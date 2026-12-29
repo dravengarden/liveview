@@ -1,6 +1,6 @@
 // The replica's path records in memory: what every synchronous lookup reads.
 
-import type { BodyVersion, PathRecord } from "./schema.domain.ts";
+import type { BodyVersion, PathRecord, Recording } from "./schema.domain.ts";
 
 let pathIndex = new Map<string, PathRecord>();
 let urlIndex = new Map<string, PathRecord>();
@@ -9,6 +9,26 @@ let hashIndex = new Map<string, PathRecord>();
 /** How many path versions name a hash; its body is garbage at zero. */
 let references = new Map<string, number>();
 let root: string | null = null;
+const recordings = new Map<string, Map<string, Recording>>();
+
+export function recordedDocuments(book: string): ReadonlyMap<string, Recording> | undefined {
+  return recordings.get(book);
+}
+
+const formats = new Map<string, number>();
+
+export function listedAudioTypes(): string[] {
+  return [...formats.keys()];
+}
+
+function countFormat(rec: PathRecord, delta: number): void {
+  const listed = rec.next ?? rec;
+  if (rec.unlisted || listed.kind !== "audio") return;
+  const type = listed.mime ?? "audio/x-caf";
+  const count = (formats.get(type) ?? 0) + delta;
+  if (count > 0) formats.set(type, count);
+  else formats.delete(type);
+}
 
 /** Percent-decode so encodeURIComponent reads match DAG URLs. */
 export function percentDecode(url: string): string {
@@ -48,6 +68,13 @@ export function normalizeReplicaUrl(url: string): string {
 const versions = (rec: PathRecord): BodyVersion[] => rec.next ? [rec, rec.next] : [rec];
 
 function addRecord(rec: PathRecord): void {
+  countFormat(rec, 1);
+  if (rec.recording && !rec.unlisted) {
+    const book = rec.path.split("/", 1)[0]!;
+    const pages = recordings.get(book) ?? new Map<string, Recording>();
+    pages.set(rec.path.slice(0, -"#document".length), rec.recording);
+    recordings.set(book, pages);
+  }
   pathIndex.set(rec.path, rec);
   for (const { hash, kind, bytes, url, mime } of versions(rec)) {
     references.set(hash, (references.get(hash) ?? 0) + 1);
@@ -59,6 +86,8 @@ function addRecord(rec: PathRecord): void {
 }
 
 function removeRecord(rec: PathRecord): void {
+  countFormat(rec, -1);
+  if (rec.recording) recordings.get(rec.path.split("/", 1)[0]!)?.delete(rec.path.slice(0, -"#document".length));
   pathIndex.delete(rec.path);
   for (const { hash, url } of versions(rec)) {
     const left = (references.get(hash) ?? 1) - 1;
@@ -100,6 +129,8 @@ export function indexedRoot(): string | null {
 }
 
 export function resetPathIndex(): void {
+  recordings.clear();
+  formats.clear();
   pathIndex = new Map();
   urlIndex = new Map();
   hashIndex = new Map();

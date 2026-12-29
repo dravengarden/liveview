@@ -235,13 +235,13 @@ test("a burst of download progress commits only the gauge, once, and not the pan
     const progress = memoryStore(at(0));
     let watchers = 0;
     const downloads = Layer.succeed(Downloads, {
-      capabilities: {
+      capabilities: memoryStore({
         downloads: true,
         inBrowser: false,
         browserAudio: false,
         installed: false,
         canKeepStorage: false,
-      },
+      }),
       progress,
       watch: watching(() => {
         watchers++;

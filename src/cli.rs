@@ -363,7 +363,7 @@ pub struct SyncArgs {
     pub body_v2: Vec<String>,
 
     /// Import finished <book>/text/<lang>/<chapter>.md.{json,mp3} pairs for
-    /// --body-v2 books. No speech jobs are queued by this run.
+    /// --body-v2 books. Ordinary speech generation is independent.
     #[arg(long, requires = "body_v2")]
     pub narration_dir: Option<PathBuf>,
 

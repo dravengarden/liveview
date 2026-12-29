@@ -79,7 +79,6 @@ pub struct Changes {
     /// (book, rendition, language, label, order)
     pub editions: Vec<(String, String, String, String, i32)>,
     pub chapters: Vec<ChapterRow>,
-    pub recordings: Vec<(ChapterKey, String, String)>,
     pub documents: Vec<(ChapterKey, std::collections::BTreeMap<String, String>)>,
     pub drop_books: Vec<String>,
     pub drop_renditions: Vec<(String, String)>,
@@ -149,11 +148,6 @@ impl Changes {
             .chain(chapters)
             .chain([&target.text_tree, &target.audio_tree])
             .flatten()
-            .chain(
-                self.recordings
-                    .iter()
-                    .flat_map(|(_, audio, marks)| [audio, marks]),
-            )
             .chain(self.documents.iter().flat_map(|(_, refs)| refs.values()))
             .cloned()
             .collect()
@@ -193,8 +187,6 @@ impl Changes {
         send("publish_drop_variants", each(&self.drop_variants));
         send("publish_clear_audio", each(&self.clear_audio));
         send("publish_remake_audio", each(&self.remake_audio));
-        send("publish_recordings", each(&self.recordings));
-        send("publish_cancel_recorded", each(&self.recordings));
         all.push(statement("publish_drop_policies"));
         all.extend(enqueue_rows(self.revoiced.clone(), revision, true));
         all

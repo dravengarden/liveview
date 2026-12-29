@@ -9,31 +9,32 @@ import { Article, ReadAlong, ReaderNavigation } from "./reader.service.ts";
 export const article = serviceAtom("article", Article);
 export const readAlong = serviceAtom("read-along", ReadAlong);
 
-const location = storeAtom("article location", Effect.map(ReaderNavigation, (s) => s.location));
 const chapter = storeAtom("article chapter", Effect.map(ReaderNavigation, (s) => s.chapter));
 const transport = storeAtom("article transport", Effect.map(Playback, (s) => s.transport));
 
-const path = Atom.make((get) => get(location).path);
+const owner = Atom.make((get) => get(chapter).owner);
 const body = Atom.make((get) => get(chapter).content ?? "");
 /** The open chapter's HTML, with its Interactive View fences taken out. */
 export const articleHtml = Atom.make((get) => {
   const { published } = get(chapter);
-  return published ? { html: get(body), fences: [], published } : splitFences(get(body));
+  const page = get(owner);
+  const documentKey = JSON.stringify([page?.path, page?.lang, page?.rendition, published?.hash]);
+  return { documentKey, ...(published ? { html: get(body), fences: [], published } : splitFences(get(body))) };
 });
 
 /** Attaches enrichment, scroll restoration and read-along to the rendered
  *  chapter. A new function only when the chapter changes. */
 export const articleMount = Atom.make((get) => {
   const { html, fences, published } = get(articleHtml);
-  const open = get(path);
-  const shownIn = get(location);
+  const shownIn = get(owner);
+  const open = shownIn?.path ?? null;
   return get(article).mount({
     html,
     fences,
     published,
     path: open ?? "",
-    edition: { lang: shownIn.lang, rendition: shownIn.rendition },
-    section: shownIn.section,
+    edition: shownIn ?? { lang: "", rendition: "text" },
+    section: shownIn?.section,
     // As of this chapter: starting or stopping playback must not mount it again.
     narrated: narrates(get.once(transport).nowPlaying, open),
   });

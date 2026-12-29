@@ -9,7 +9,7 @@ import { type KeptAudio, type KeptBook, NOTHING_KEPT } from "./kept-audio.domain
  *  for a book without any, which is the usual case. */
 export async function keptBookAudio(slug: string): Promise<KeptBook> {
   const held = allPathRecords().filter((rec) =>
-    rec.kind === "audio" && (rec.next || rec.unlisted) && rec.path.startsWith(`${slug}/`)
+    rec.kind === "audio" && !rec.path.endsWith("#audio@recording") && (rec.next || rec.unlisted) && rec.path.startsWith(`${slug}/`)
   );
   if (held.length === 0 || !replicaUsable()) return NOTHING_KEPT;
   try {

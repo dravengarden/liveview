@@ -51,7 +51,7 @@ export interface DownloadProgress {
   readonly keptAudioBytes: number;
 }
 
-/** What this installation can do. Fixed for the life of the page. */
+/** What this installation can do with the formats in the current library. */
 export interface DownloadCapabilities {
   /** Whether anything can be kept for offline reading at all. */
   readonly downloads: boolean;

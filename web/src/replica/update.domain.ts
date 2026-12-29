@@ -12,7 +12,7 @@ export function listedVersion(rec: PathRecord): BodyVersion {
   return rec.next ?? rec;
 }
 
-const isMedia = (kind: string): boolean => kind === "audio" || kind === "marks";
+const isMedia = (kind: string): boolean => kind === "audio" || kind === "marks" || kind === "bundle";
 const isChapterText = (kind: string): boolean =>
   kind === "document" || kind === "text" || kind === "spoken" || kind === "units";
 /** What a reader opens a book and a chapter through. */
@@ -57,7 +57,7 @@ function groupMembers(
 /** Whether losing the group would lose something: marks without their recording
  *  are worth nothing. */
 function groupStored(members: readonly PathRecord[], stored: Stored): boolean {
-  return members.some((rec) => rec.kind !== "marks" && stored(rec.hash));
+  return members.some((rec) => rec.kind !== "marks" && rec.kind !== "bundle" && stored(rec.hash));
 }
 
 /** Servers have listed a transcript and units for HTML chapters, and answer 400
@@ -144,7 +144,7 @@ export function applied(
 function served(previous: ReadonlyMap<string, PathRecord>, old: PathRecord): PathRecord {
   const { path, hash, kind, bytes, url } = old;
   const madeFor = isMedia(kind) ? old.madeFor ?? transcriptHash(previous, path) : undefined;
-  return { path, hash, kind, bytes, url, ...(old.mime ? { mime: old.mime } : {}), ...(old.dependencies ? { dependencies: old.dependencies } : {}), ...(madeFor === undefined ? {} : { madeFor }) };
+  return { path, hash, kind, bytes, url, ...(old.recording ? { recording: old.recording } : {}), ...(old.mime ? { mime: old.mime } : {}), ...(old.dependencies ? { dependencies: old.dependencies } : {}), ...(madeFor === undefined ? {} : { madeFor }) };
 }
 
 export interface PathChange {
@@ -235,7 +235,7 @@ export function settle(
   for (const rec of records.values()) {
     if (!rec.unlisted) continue;
     const chapter = records.get(chapterOf(rec.path));
-    if (isMedia(rec.kind) && chapter && !chapter.unlisted) continue;
+    if (isMedia(rec.kind) && !rec.path.endsWith("@recording") && chapter && !chapter.unlisted) continue;
     if (playing(groupMembers(records, rec))) continue;
     changes.push({ path: rec.path, record: undefined });
   }

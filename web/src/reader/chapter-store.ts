@@ -49,8 +49,6 @@ export function createChapterStore(redirect: (req: ChapterRequest) => void): Cha
   const shown = memoryStore<ChapterState>(NO_CHAPTER);
   const patch = (next: Partial<ChapterState>): void =>
     shown.set((prev) => ({ ...prev, ...next }));
-  // The edition actually shown, for matching live pushes.
-  let shownLang = "";
   let release = (): void => undefined;
 
   return {
@@ -66,8 +64,7 @@ export function createChapterStore(redirect: (req: ChapterRequest) => void): Cha
       if (ready) {
         release();
         release = ready.dispose;
-        shownLang = req.lang;
-        patch({ fileType: "markdown", content: ready.html, published: ready.page, untranslated: null });
+        patch({ owner: req, fileType: "markdown", content: ready.html, published: ready.page, untranslated: null });
         return;
       }
       const outcome = await loadChapter(req, {
@@ -88,11 +85,11 @@ export function createChapterStore(redirect: (req: ChapterRequest) => void): Cha
           patch({ error: outcome.error });
           return;
         case "loaded":
-          shownLang = outcome.data.lang;
           crossFade(() => {
             if (!current()) return;
             release();
             patch({
+              owner: { ...req, lang: outcome.data.lang },
               published: undefined,
               fileType: outcome.data.file_type,
               content: outcome.data.content,
@@ -101,10 +98,10 @@ export function createChapterStore(redirect: (req: ChapterRequest) => void): Cha
           });
       }
     },
-    reset: () => { release(); patch({ content: null, published: undefined, untranslated: null }); },
+    reset: () => { release(); patch({ owner: undefined, content: null, published: undefined, untranslated: null }); },
     clearUntranslated: () => patch({ untranslated: null }),
     applyLive: (lang, fileType, content) => {
-      if (lang === shownLang && !shown.get().published) patch({ fileType, content });
+      if (lang === shown.get().owner?.lang && !shown.get().published) patch({ fileType, content });
     },
   };
 }

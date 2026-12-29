@@ -67,7 +67,7 @@ export function selectPreferredVoice(chapter: ChapterVoices, preference: string 
   const choice = chapter.voices.find(v => v.id === id);
   // A saved preference from another chapter must not start synthesis
   // when a published recording is already available.
-  if (chapter.recording && (id === chapter.default_voice || choice?.status !== "ready")) {
+  if (chapter.recording && (!explicit || choice?.status !== "ready")) {
     return chapter.recording;
   }
   return choice ?? chapter.voices.find(v => v.id === chapter.default_voice);

@@ -99,7 +99,7 @@ function offline(run: (world: World) => Promise<void>): Promise<void> {
     let mounted = "";
     let detach = (): void => undefined;
     const render = (): void => {
-      const { path, lang, rendition, section } = navigation.location.get();
+      const { path, lang, rendition, section } = navigation.chapter.get().owner ?? { path: null };
       const { content } = navigation.chapter.get();
       const next = path === null || content === null ? "" : `${path} ${content}`;
       if (next === mounted) return;

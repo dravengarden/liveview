@@ -139,3 +139,74 @@ test("a small quota keeps both versions of text and their renderer before pictur
     await device.close();
   }
 });
+
+test("a published bundle travels with audio and never with the text fill", async () => {
+  const { missingTextArt } = await import("./sync.ts");
+  const { aggKindOf } = await import("./schema.domain.ts");
+  const device = await startDevice();
+  try {
+    const legacy = object("legacy", "text");
+    const page = object("new", "document");
+    const sound = object("sound", "audio");
+    const bundle = object("timeline", "bundle");
+    const recording = {
+      duration_ms: 1200,
+      sound: { ...sound.address, mime: "audio/x-caf" },
+      bundle: { ...bundle.address, mime: "application/vnd.narrakit.bundle+json" },
+    };
+    await applyDag(parseManifest(JSON.stringify({ root: "recorded", resources: [{
+      ...page.address, path, kind: "text", v: 2, resources: [], recording,
+      legacy: { ...legacy.address, url: "/api/file?path=bay/a.md" },
+    }] })));
+    const timeline = pathRecord(path + "#marks@recording");
+    assert.equal(timeline?.hash, bundle.address.hash);
+    assert.equal(aggKindOf(timeline!.kind), "audio");
+    assert.deepEqual((await missingTextArt()).map(r => r.kind).sort(), ["document", "text"]);
+    assert.equal(pathRecord(path + "#audio@recording")?.hash, sound.address.hash);
+    const { recordedCatalog, recordedContents } = await import("../audio/recordings.ts");
+    const { contentsAudio } = await import("../audio/contents.domain.ts");
+    const { bookAudioPlan } = await import("../audio/book-plan.domain.ts");
+    const { replicaAudioIndex } = await import("./resolve.ts");
+    const { selectPreferredVoice } = await import("../audio/voice-model.domain.ts");
+    const id = "text/en/a.md";
+    const article = "bay/a.md";
+    const tree = [{ path: article, name: "Bay", is_dir: false, children: [] }];
+    const rows = contentsAudio(recordedContents("bay", tree), "en", null);
+    const plan = bookAudioPlan([article], rows, article);
+    assert.deepEqual(plan.jobs.map(job => [job.hash, job.marksHash]), [[sound.address.hash, bundle.address.hash]]);
+    assert.equal(rows.get(article)?.seconds, 1.2);
+    assert.deepEqual(replicaAudioIndex(), [], "legacy media index remains independent");
+    assert.equal((await recordedCatalog("bay", null, id))?.chapters.length ?? 0, 0);
+    await page.write();
+    await legacy.write();
+    device.server.publish("recorded", [{ ...timeline!, body: "timeline" }]);
+    assert.ok((await replicaContentFetch(bundle.address.url, { cacheFirst: true })).ok);
+    assert.ok(await getBlob(bundle.address.hash), "the preloader can start the sound immediately");
+    await device.relaunch();
+    const current = await recordedCatalog("bay", null, id);
+    assert.equal(selectPreferredVoice(current!.chapters[0]!, "other")?.audio_hash, sound.address.hash);
+    assert.ok(await getBlob(bundle.address.hash));
+    await applyDag(edition("rollback").dag(false));
+    assert.equal(await recordedCatalog("bay", null, id), null);
+  } finally {
+    await device.close();
+  }
+});
+
+test("the available library formats determine browser download support", async () => {
+  const { withDocument } = await import("../testing/dom.ts");
+  const { adoptPathIndex, resetPathIndex } = await import("./path-index.ts");
+  const { pwaAudioSupported } = await import("../pwa.ts");
+  await withDocument(async () => {
+    HTMLMediaElement.prototype.canPlayType = type => type === "audio/mpeg" ? "probably" : "";
+    const audio = { path: path + "#audio", hash: "one", url: "/api/audio", bytes: 1, kind: "audio" };
+    try {
+      adoptPathIndex([audio], "caf");
+      assert.equal(pwaAudioSupported(), false);
+      adoptPathIndex([audio, { ...audio, path: "other", hash: "two", mime: "audio/mpeg" }], "mixed");
+      assert.equal(pwaAudioSupported(), true);
+    } finally {
+      resetPathIndex();
+    }
+  });
+});

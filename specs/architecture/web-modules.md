@@ -176,7 +176,9 @@ before loading a module. A chapter uses the renderer's CSS and client from
 its own publication. Opening it MUST NOT fetch the optional block index or
 run legacy enrichment.
 
-The reader MUST save outgoing positions before removing the chapter. Conversion
+The displayed chapter MUST own its edition, position and read-along target
+until the replacement body commits. Save pending progress against the
+outgoing layout before removing either representation. Conversion
 and persistence of scroll shares MUST wait for final block heights. Back owns
 navigation until the restored page arrives, even if narration advances.
 The reader MUST retain scroll share alongside local block positions and
@@ -189,12 +191,18 @@ A stored chapter change at 390 px MUST have a laid-out first view within
 block offset, retain searchable text and navigation targets in document
 order, and finish before printing.
 
+Only a version 2 chapter may prefer a published recording over ordinary
+speech. Both sound and bundle MUST follow the audio download policy.
+The browser MUST test support against the audio formats in the library.
+
 The web or native transport owns time. Only playback on a stored page
 with a bundle loads the follower. It MUST release the previous binding
 when the page goes away, respect manual scrolling and allow the existing
 follow control to restore tracking. An incompatible bundle MUST NOT stop
 the recording.
 
+- Verified-by: `test:web/src/replica/document.test.ts::a published bundle travels with audio and never with the text fill`
+- Verified-by: `test:web/src/replica/document.test.ts::the available library formats determine browser download support`
 - Verified-by: `test:web/src/replica/document.test.ts::a small quota keeps both versions of text and their renderer before pictures`
 - Verified-by: `test:web/src/reader/article-host.test.ts::a saved share is converted only at the final height`
 - Verified-by: `test:web/src/reader/navigation.test.ts::Back owns navigation until a stored page replaces the narrated page`

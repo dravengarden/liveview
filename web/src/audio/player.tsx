@@ -2,6 +2,7 @@ import { isBundle } from "@/playback/narration.domain.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReadableStore } from "@/_store/store.domain.ts";
 import type { Mark, SpokenContent } from "@/types/content.domain";
+import { RECORDED, recordedCatalog } from "./recordings.ts";
 import { chapterMedia } from "@/audioHash";
 import { contentFetch } from "@/native-sync";
 import { REMOTE } from "@/apiBase";
@@ -360,7 +361,7 @@ export function AudioPlayerProvider(
   const stageNativeQueue = useCallback(async (id: string, np: NowPlaying, q: Track[], qi: number, snapshot?: SpeechCatalog | null) => {
     const build = ++queueBuildRef.current;
     const current = (): boolean => nativeQueueIdRef.current === id && queueBuildRef.current === build;
-    const catalog = snapshot ?? await speechCatalog(np).catch(() => null);
+    const catalog = snapshot ?? await recordedCatalog(np.bookSlug, await speechCatalog(np).catch(() => null));
     if (!catalog || !current()) return;
     const chapters = new Map(catalog.chapters.map(chapter => [chapter.id, chapter]));
     const kept = await keptBookAudio(np.bookSlug);
@@ -588,19 +589,24 @@ export function AudioPlayerProvider(
         const chapterId = `${np.rendition}/${np.lang}/${rel}`;
         let own = ready ? undefined : keptFor(kept, { chapter: chapterId, media });
         try {
-          catalog = await speechCatalog(np).catch(() => null);
+          catalog = await recordedCatalog(np.bookSlug, await speechCatalog(np).catch(() => null), chapterId);
           if (!ready) {
             const find = (): ChapterVoices | undefined => catalog?.chapters.find(c => c.id === chapterId);
             let chapter = find();
             if (loadSeq.current !== seq) return;
-            if (!chapter && np.voice) throw new Error("Voice choices are unavailable. Reconnect to load this voice.");
-            if (chapter) {
+            if (!chapter && np.voice && np.voice !== RECORDED) throw new Error("Voice choices are unavailable. Reconnect to load this voice.");
+            if (chapter?.recording && (!np.voice || np.voice === RECORDED || !chapter.voices.some(v => v.id === np.voice && v.status === "ready"))) {
+              selected = chapter.recording;
+              selectedMarks = [];
+              own = undefined;
+              setVoices(chapter.voices);
+            } else if (chapter) {
               let preferred = await preferredVoice(np, chapter);
               own = keptFor(kept, { chapter: chapterId, standardVoice: chapter.default_voice, ...(preferred ? { voice: preferred } : {}) });
               if (!own && preferred?.audio_hash && !await hasBlob(preferred.audio_hash).catch(() => false)) {
                 // This recording is streamed, so the catalog has to be the
                 // server's: a stored one may name a file it has deleted.
-                const newer = await speechCatalog(np, "listed").catch(() => null);
+                const newer = await recordedCatalog(np.bookSlug, await speechCatalog(np, "listed").catch(() => null), chapterId);
                 if (loadSeq.current !== seq) return;
                 catalog = newer ?? catalog;
                 chapter = find() ?? chapter;

@@ -288,6 +288,7 @@ test("the root renders neither for the clock, nor for generation progress, nor f
       rendition: "text",
     });
     const chapter = memoryStore({
+      owner: { path: CHAPTER_PATH, lang: "en", rendition: "text" },
       content: "<h1>Reading the tides</h1>",
       fileType: "markdown" as const,
       error: null,
@@ -375,3 +376,74 @@ test("the root renders neither for the clock, nor for generation progress, nor f
       },
     );
   }));
+
+for (const from of [1, 2]) for (const to of [1, 2]) {
+  for (const stored of [false, true]) for (const pathFirst of [false, true]) {
+    test(`position v${from} to v${to}, stored=${stored}, path first=${pathFirst}`, () =>
+      withDocument(async () => {
+        const { ContentConnector } = await import("./content.connector.tsx");
+        const { createArticleHost } = await import("./article-host.ts");
+        const { stageBlocks } = await import("./paint.ts");
+        const owner = (path: string) => ({ path, lang: "en", rendition: "text" });
+        const next = "field-guide/shore/sand.md";
+        const location = memoryStore<ReaderLocation>(owner(CHAPTER_PATH));
+        const page = (path: string, version: number) => ({
+          owner: owner(path), fileType: "markdown" as const, error: null, untranslated: null,
+          content: `<p data-block="${path}">Wave</p>`,
+          published: version === 2 ? { hash: path, lang: "en", staged: true, outline: [] } : undefined,
+        });
+        const chapter = memoryStore(page(CHAPTER_PATH, from));
+        const none = (): void => undefined;
+        const navigation = Layer.succeed(ReaderNavigation, {
+          location, chapter, openFile: none, openChapter: none, retry: none, enterBook: none,
+          openAudiobook: none, backToLanding: none, switchLang: none, switchRendition: none,
+          followAudioChapter: none, applyLive: none, start: () => none,
+        });
+        const saved: [string, number][] = [];
+        const watched: string[] = [];
+        const frames: NarrationFrame[] = [];
+        const voice = { following: memoryStore(true), toggleFollow: none, attach: () => none,
+          narrate: (frame: NarrationFrame) => void frames.push(frame) };
+        const article = createArticleHost({
+          savedScroll: () => stored ? 0.5 : undefined,
+          watchPosition: (path) => { watched.push(path); return none; },
+          saveScroll: (path, ratio) => void saved.push([path, ratio]),
+          openChapter: none, readAlong: voice,
+        });
+        const service = Layer.succeed(Article, {
+          ...article,
+          mountDocument: (node) => {
+            if (node?.classList.contains("doc")) {
+              const template = document.createElement("template");
+              template.innerHTML = '<p data-block="wave">Wave</p>'.repeat(80);
+              stageBlocks(template.content);
+              node.append(template.content);
+            }
+            return article.mountDocument(node);
+          },
+        });
+        await mounted(
+          <ContentConnector playbackBar={() => null} scrollToTop={() => null} navbarAtBottom={false} />,
+          [OpenChapter, English, aloud().layer, Layer.succeed(ReadAlong, voice), service, navigation],
+          async (host, act) => {
+            const el = host.querySelector<HTMLElement>('[data-lv-scroller="reader"]')!;
+            const first = el.querySelector(".doc,.markdown-body")!;
+            Object.defineProperty(el, "scrollHeight", { get: () => first.isConnected
+              ? first.querySelector("[data-paint]") ? 3000 : 5000 : 9000 });
+            Object.defineProperty(el, "clientHeight", { value: 1000 });
+            el.scrollTop = 1000;
+            el.dispatchEvent(new Event("scroll"));
+            const move = () => act(async () => location.set(owner(next)));
+            if (pathFirst) await move();
+            const interim = [watched.at(-1), frames.at(-1)?.path, el.scrollTop];
+            await act(async () => chapter.set(page(next, to)));
+            if (!pathFirst) await move();
+            assert.deepEqual(saved, [[CHAPTER_PATH, 0.25]]);
+            assert.deepEqual(interim, [CHAPTER_PATH, CHAPTER_PATH, 1000]);
+            assert.equal(watched.at(-1), next);
+            assert.equal(el.scrollTop, stored ? 4000 : 0);
+          },
+        );
+      }));
+  }
+}

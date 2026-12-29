@@ -6,7 +6,7 @@ import { blake3 } from "@noble/hashes/blake3.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 
 /** Kinds whose hash is the digest of the bytes themselves. */
-const DIGESTED = new Set(["marks", "asset", "cover", "backdrop", "card-backdrop"]);
+const DIGESTED = new Set(["bundle", "marks", "asset", "cover", "backdrop", "card-backdrop"]);
 
 interface Named {
   readonly hash: string;

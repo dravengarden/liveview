@@ -49,7 +49,6 @@ impl LibraryStore {
                 rendition: "text".into(),
                 lang: "en".into(),
                 rel_path: rel_path.into(),
-                marks_mime: None,
                 audio_voice: chapter.audio.map(|_| VOICE.into()),
                 audio_hash: chapter.audio.map(Into::into),
                 marks_hash: chapter.audio.map(|hash| format!("{hash}-marks")),
@@ -186,7 +185,6 @@ impl ContentStore for LibraryStore {
                 audio_size: None,
                 marks_hash: None,
                 marks_size: None,
-                marks_mime: None,
                 asset_hash: None,
                 asset_size: None,
             })

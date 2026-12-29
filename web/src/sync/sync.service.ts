@@ -26,7 +26,7 @@ export class StorageDeclined extends Data.TaggedError("StorageDeclined") {}
  *  replica downloads on its own; nothing here has to stay mounted for that.
  *  Writing a preference applies it at once. */
 export class Downloads extends Context.Service<Downloads, {
-  readonly capabilities: DownloadCapabilities;
+  readonly capabilities: ReadableStore<DownloadCapabilities>;
   readonly progress: ReadableStore<DownloadProgress>;
   /** Measure `progress` repeatedly, for as long as someone looks at it. */
   readonly watch: Watch;

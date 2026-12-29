@@ -1,3 +1,4 @@
+import { onPathIndexAdopted } from "@/replica/path-index.ts";
 // The Downloads service of this device: the replica, the browser's storage and
 // the stored preferences behind one interface.
 
@@ -45,7 +46,7 @@ const TOTAL_KEY = "lv.offline.audioTotalBytes";
 /** The precomputed totals, a tiny response; the DAG itself is megabytes.
  *  Network first, so a deploy's new totals show. */
 async function librarySize(): Promise<LibrarySize> {
-  const response = await contentFetch("/api/sizes");
+  const response = await contentFetch("/api/sizes?body=2");
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const sizes = await response.json() as {
     audio_bytes?: number;
@@ -97,13 +98,19 @@ export function deviceDownloads(): Context.Service.Shape<typeof Downloads> {
   });
   const preferences = preferenceStores();
   const browserStorage = createBrowserStorage(() => navigator.storage);
+  const capabilities = {
+    downloads: offlineDownloadsAvailable(),
+    inBrowser,
+    installed: installedPwa(),
+    canKeepStorage: typeof navigator.storage?.persist === "function",
+  };
+  // The service can start before the first manifest arrives.
+  const supported = { ...capabilities, browserAudio: true };
+  const unsupported = { ...capabilities, browserAudio: false };
   return {
     capabilities: {
-      downloads: offlineDownloadsAvailable(),
-      inBrowser,
-      browserAudio: pwaAudioSupported(),
-      installed: installedPwa(),
-      canKeepStorage: typeof navigator.storage?.persist === "function",
+      get: () => inBrowser && pwaAudioSupported() ? supported : unsupported,
+      subscribe: onPathIndexAdopted,
     },
     progress: monitor.progress,
     watch: watching(() => {

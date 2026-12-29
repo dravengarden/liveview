@@ -367,7 +367,7 @@ async function missingBodies(): Promise<MissingBodies> {
   for (const rec of allPathRecords()) {
     if (rec.unlisted) continue;
     const { hash, kind, url, bytes } = listedVersion(rec);
-    if (isAudioKind(kind) || seen.has(hash)) continue;
+    if (kind === "bundle" || isAudioKind(kind) || seen.has(hash)) continue;
     if (!persistBodyForKind(kind)) continue;
     seen.add(hash);
     const book = kind === "list" ? undefined : rec.path.slice(0, rec.path.indexOf("/"));

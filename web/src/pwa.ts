@@ -1,3 +1,4 @@
+import { listedAudioTypes } from "@/replica/path-index.ts";
 import { downloadPolicy } from "@/signals.ts";
 
 /** Browser capabilities, deliberately separate from native host availability. */
@@ -30,7 +31,7 @@ export function pwaDownloadsEnabled(): boolean {
 
 export function pwaAudioSupported(mime?: string): boolean {
   return typeof document !== "undefined" &&
-    (mime ? [mime] : ["audio/x-caf", "audio/mpeg"]).some((type) =>
+    (mime ? [mime] : listedAudioTypes()).some((type) =>
       document.createElement("audio").canPlayType(type) !== "");
 }
 

@@ -94,6 +94,17 @@ async fn documents(state: &AppState, book: Option<&str>) -> Result<Documents, St
             page["blocks"] = serde_json::json!({
                 "hash":row.hash,"bytes":row.bytes,"url":format!("{url}?body=2")
             });
+        } else if let Some(name) = row.name.strip_prefix("recording:") {
+            let recording = &mut page["recording"];
+            let part = if let Some(ms) = name.strip_prefix("bundle:") {
+                recording["duration_ms"] = ms.parse::<u64>().map_err(|e| e.to_string())?.into();
+                "bundle"
+            } else {
+                "sound"
+            };
+            recording[part] = serde_json::json!({
+                "hash":row.hash, "bytes":row.bytes, "mime":row.mime, "url":url
+            });
         } else {
             page["resources"]
                 .as_array_mut()
@@ -145,14 +156,9 @@ pub(crate) async fn api_manifest_book(
             Ok(value) => value,
             Err(error) => return store_unavailable("documents", error),
         };
-        for (entry, c) in arr.iter_mut().zip(&chapters) {
+        for entry in &mut arr {
             if let Some(page) = pages.remove(&format!("{slug}/{}", entry["id"].as_str().unwrap())) {
                 entry["document"] = page;
-                if c.marks_mime.as_deref() == Some(bodies::BUNDLE_MIME) {
-                    entry["audio"]["bundle"] = serde_json::json!({
-                        "hash": c.marks_hash, "bytes": c.marks_size, "mime": bodies::BUNDLE_MIME,
-                    });
-                }
             }
         }
     }
@@ -400,25 +406,19 @@ pub(crate) async fn api_dag(
             }
         }
         if let Some(h) = &c.audio_hash {
-            // Canonical audio makes the manifest hash, stored object, served bytes,
+            // Canonical CAF makes the manifest hash, stored object, served bytes,
             // native cache key, and integrity identity the SAME value.
             resources.push(serde_json::json!({
                 "path": format!("{doc}#audio"), "hash": h, "kind": "audio",
                 "bytes": c.audio_size.unwrap_or(0),
                 "url": format!("/api/audio?{q}"),
             }));
-            if c.marks_mime.as_deref() == Some(bodies::BUNDLE_MIME) {
-                resources.last_mut().unwrap()["mime"] = "audio/mpeg".into();
-            }
         }
         if let Some(h) = &c.marks_hash {
             resources.push(serde_json::json!({
                 "path": format!("{doc}#marks"), "hash": h, "kind": "marks",
                 "bytes": c.marks_size.unwrap_or(0), "url": format!("/api/blob/{h}"),
             }));
-            if c.marks_mime.as_deref() == Some(bodies::BUNDLE_MIME) {
-                resources.last_mut().unwrap()["mime"] = bodies::BUNDLE_MIME.into();
-            }
         }
         if let Some(h) = &c.asset_hash {
             resources.push(serde_json::json!({
@@ -674,11 +674,19 @@ pub(crate) async fn api_sizes(
             if row.name == "body" {
                 published.insert((row.book_slug.clone(), row.rendition, row.lang, row.rel_path));
             }
+            let add = |agg: &mut Agg| {
+                if row.name.starts_with("recording:") {
+                    agg.audio_bytes += row.bytes;
+                    agg.audio_count += 1;
+                } else {
+                    agg.text_bytes += row.bytes;
+                }
+            };
             if all.insert(row.hash.clone()) {
-                total.text_bytes += row.bytes;
+                add(&mut total);
             }
             if within.insert((row.book_slug, row.hash)) {
-                e.text_bytes += row.bytes;
+                add(e);
             }
         }
     }

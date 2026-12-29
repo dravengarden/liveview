@@ -1,89 +1,157 @@
-//! Optional handoff of finished narration. The bundle is the timing object.
-//! Sound and timings are registered before either reference becomes visible.
+//! An optional pair of document resources. Neither is a speech job result.
 use super::*;
-use crate::store::bodies::BUNDLE_MIME;
-
-pub(super) struct Recording {
-    pub audio: String,
-    pub bundle: String,
-}
+use crate::server::encoding::{AUDIO_VARIANT, remux_recording};
+use crate::store::bodies::{BUNDLE_MIME, gunzip};
 
 pub(super) async fn import(
     store: &SqliteStore,
-    dir: &Path,
+    dir: Option<&Path>,
     corpus: &mut Corpus,
 ) -> Result<(), String> {
-    if !dir.is_dir() {
+    if let Some(dir) = dir
+        && !dir.is_dir()
+    {
         return Err(format!("{}: expected a narration directory", dir.display()));
     }
     for ((book, rendition, lang), files) in &corpus.files {
         if rendition != "text" {
             continue;
         }
+        let root = dir.map(|d| d.join(book).join(rendition).join(lang));
         for file in files {
             let path = leaf_path(book, rendition, lang, &file.rel);
-            if corpus.documents.hash(&path).is_none() {
+            let Some(index) = corpus.documents.after.get(&path) else {
                 continue;
-            }
-            let root = dir.join(book).join(rendition).join(lang);
-            let bundle = root.join(format!("{}.json", file.rel));
-            let track = root.join(format!("{}.mp3", file.rel));
-            match read_pair(store, &bundle, &track, lang).await {
-                Ok(Some(recording)) => {
-                    corpus.recordings.insert(path, recording);
+            };
+            let chapter = || format!("{book}/{rendition}/{lang}/{}", file.rel);
+            let current = index
+                .get("blocks")
+                .ok_or_else(|| format!("{}: missing block index", chapter()))?;
+            let pair = if let Some(root) = &root {
+                read_pair(store, root, &file.rel, lang, current).await
+            } else {
+                // A normal publish keeps the recording. A new block index
+                // requires checking even if no new recording was supplied.
+                if index.contains_key("recording:sound") {
+                    continue;
                 }
-                Ok(None) => {}
+                let Some(pair) = corpus.documents.previous_recording(&path) else {
+                    continue;
+                };
+                let data = store.files().get(&pair.bundle).await?;
+                let bundle = decode(&data, lang).map_err(|e| format!("{}: {e}", chapter()))?;
+                Ok(if matches_blocks(store, current, &bundle).await? {
+                    Import::Ready(pair)
+                } else {
+                    Import::Stale
+                })
+            };
+            let index = corpus.documents.after.get_mut(&path).unwrap();
+            index.retain(|name, _| !name.starts_with("recording:"));
+            match pair {
+                Ok(Import::Ready(pair)) => {
+                    index.insert("recording:sound".into(), pair.sound);
+                    index.insert(
+                        format!("recording:bundle:{}", pair.duration_ms),
+                        pair.bundle,
+                    );
+                }
+                Ok(Import::Stale) => {
+                    tracing::warn!(
+                        "{}: recording omitted because a block or its hash changed",
+                        chapter()
+                    );
+                    corpus.check_warnings += 1;
+                }
+                Ok(Import::Absent) => {}
                 Err(error) => corpus
                     .documents
                     .failures
                     .entry(book.clone())
                     .or_default()
-                    .push(error),
+                    .push(format!("{}: {error}", chapter())),
             }
         }
     }
     Ok(())
 }
 
+pub(super) struct Pair {
+    pub sound: String,
+    pub bundle: String,
+    pub duration_ms: u64,
+}
+
+enum Import {
+    Ready(Pair),
+    Absent,
+    Stale,
+}
+
+fn decode(data: &[u8], lang: &str) -> Result<serde_json::Value, String> {
+    let bundle: serde_json::Value = serde_json::from_slice(data).map_err(|e| e.to_string())?;
+    if bundle["schema"] != 1
+        || bundle["lang"] != lang
+        || bundle["units"].as_array().is_none_or(Vec::is_empty)
+        || bundle["audio"]["durationMs"].as_u64().unwrap_or_default() == 0
+    {
+        return Err(format!("invalid narration bundle for {lang}"));
+    }
+    Ok(bundle)
+}
+
+async fn matches_blocks(
+    store: &SqliteStore,
+    hash: &str,
+    bundle: &serde_json::Value,
+) -> Result<bool, String> {
+    #[derive(serde::Deserialize)]
+    struct Block {
+        id: String,
+        hash: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Index {
+        contract: u64,
+        blocks: Vec<Block>,
+    }
+    let data = store.files().get(hash).await?;
+    let index: Index = serde_json::from_slice(&gunzip(&data)?).map_err(|e| e.to_string())?;
+    let blocks: HashMap<_, _> = index.blocks.into_iter().map(|b| (b.id, b.hash)).collect();
+    Ok(bundle["contract"] == index.contract
+        && bundle["units"].as_array().unwrap().iter().all(|unit| {
+            unit["block"]
+                .as_str()
+                .and_then(|id| blocks.get(id))
+                .is_some_and(|hash| unit["blockHash"] == *hash)
+        }))
+}
+
 async fn read_pair(
     store: &SqliteStore,
-    bundle: &Path,
-    track: &Path,
+    root: &Path,
+    rel: &str,
     lang: &str,
-) -> Result<Option<Recording>, String> {
-    if !bundle
-        .try_exists()
-        .map_err(|e| format!("{}: {e}", bundle.display()))?
-        && !track
-            .try_exists()
-            .map_err(|e| format!("{}: {e}", track.display()))?
+    blocks: &str,
+) -> Result<Import, String> {
+    let bundle = root.join(format!("{rel}.json"));
+    let track = root.join(format!("{rel}.mp3"));
+    if !bundle.try_exists().map_err(|e| e.to_string())?
+        && !track.try_exists().map_err(|e| e.to_string())?
     {
-        return Ok(None);
+        return Ok(Import::Absent);
     }
-    let bytes = read(bundle)?;
-    let data: serde_json::Value =
-        serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", bundle.display()))?;
-    if data["schema"] != 1
-        || data["lang"] != lang
-        || data["contract"] != 4
-        || data["units"].as_array().is_none_or(Vec::is_empty)
-        || !data["audio"]["durationMs"]
-            .as_f64()
-            .is_some_and(|n| n > 0.0)
-    {
-        return Err(format!(
-            "{}: invalid narration bundle for {lang}",
-            bundle.display()
-        ));
+    let bytes = read(&bundle)?;
+    let data = decode(&bytes, lang).map_err(|e| format!("{}: {e}", bundle.display()))?;
+    if !matches_blocks(store, blocks, &data).await? {
+        return Ok(Import::Stale);
     }
-    let sound = read(track)?;
-    if !sound.starts_with(b"ID3") && !matches!(sound.as_slice(), [0xff, b, ..] if b & 0xe0 == 0xe0)
-    {
-        return Err(format!("{}: expected an MP3 recording", track.display()));
-    }
-    let recording = Recording {
-        audio: store.put_blob(sound, "audio/mpeg").await?,
+    let sound = remux_recording(read(&track)?)
+        .await
+        .map_err(|e| format!("{}: {e}", track.display()))?;
+    Ok(Import::Ready(Pair {
+        sound: store.put_blob(sound, AUDIO_VARIANT.mime).await?,
         bundle: store.put_blob(bytes, BUNDLE_MIME).await?,
-    };
-    Ok(Some(recording))
+        duration_ms: data["audio"]["durationMs"].as_u64().unwrap(),
+    }))
 }

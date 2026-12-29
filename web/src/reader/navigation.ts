@@ -77,11 +77,11 @@ export function createReaderNavigation(
   // Load the body of a text chapter in `lang`. A page missing in that edition
   // falls back to the book's default edition with an "untranslated" notice;
   // `lang` stays the selected edition regardless.
-  const loadBody = (path: string, lang: string, rendition: string, arrive?: () => void): void => {
+  const loadBody = (path: string, lang: string, rendition: string, arrive?: () => void, section?: string): void => {
     const pendingBack = arrive && leaving();
     const claimed = ++epoch;
     if (pendingBack) restoring = claimed;
-    void chapter.load({ path, lang, rendition }, () => claimed === epoch, () => {
+    void chapter.load({ path, lang, rendition, section }, () => claimed === epoch, () => {
       if (restoring === claimed) restoring = -1;
       arrive?.();
     });
@@ -94,7 +94,7 @@ export function createReaderNavigation(
     // Commit a stored page and its navigation together. Updating the shell
     // first would make WebKit lay out the outgoing chapter a second time.
     if (rendition !== "audio" && chapter.shown.get().published && hasPublished(path, rendition, lang)) {
-      loadBody(path, lang, rendition, arrive);
+      loadBody(path, lang, rendition, arrive, section);
       return;
     }
     arrive();
@@ -104,7 +104,7 @@ export function createReaderNavigation(
     if (rendition === "audio") {
       epoch += 1;
       chapter.reset();
-    } else loadBody(path, lang, rendition);
+    } else loadBody(path, lang, rendition, undefined, section);
   };
 
   const open = (
@@ -359,7 +359,7 @@ export function createReaderNavigation(
       writeHash(path, tokens.lang, tokens.rendition, true);
     },
     applyLive: (path, lang, fileType, content) => {
-      if (path === location.get().path) chapter.applyLive(lang, fileType, content);
+      if (path === chapter.shown.get().owner?.path) chapter.applyLive(lang, fileType, content);
     },
     start: (env) => {
       uiLanguage = env.uiLanguage;

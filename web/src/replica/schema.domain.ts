@@ -64,6 +64,7 @@ export type AggKind = typeof AGG_ALL | typeof AGG_AUDIO | typeof AGG_TEXT | type
 
 /** One content resource — same fields as protocol v1 `Resource`. */
 export interface Resource {
+  readonly recording?: Recording;
   readonly mime?: string;
   readonly dependencies?: readonly string[];
   path: string;
@@ -92,7 +93,15 @@ export interface BlobRecord {
 }
 
 /** One version of a path's body. */
+export interface Recording {
+  readonly durationMs: number;
+  readonly sound: string;
+  readonly bundle: string;
+  readonly bytes: number;
+}
+
 export interface BodyVersion {
+  readonly recording?: Recording;
   readonly mime?: string;
   readonly dependencies?: readonly string[];
   hash: string;
@@ -194,7 +203,7 @@ export function isCompactArtworkKind(kind: string): boolean {
 }
 
 export function aggKindOf(kind: string): Exclude<AggKind, typeof AGG_ALL> {
-  if (isAudioKind(kind)) return AGG_AUDIO;
+  if (isAudioKind(kind) || kind === "bundle") return AGG_AUDIO;
   if (isArtworkKind(kind)) return AGG_ARTWORK;
   return AGG_TEXT;
 }

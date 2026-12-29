@@ -18,7 +18,7 @@ const ROOM_DELAY_MS = 5_000;
 
 const full = memoryStore(false);
 let waitUntil = 0;
-let waitingForPicture = false;
+let waitingForOptional = false;
 /** Large pictures are not stored until there may be room again. */
 let withoutPictures = false;
 
@@ -35,7 +35,7 @@ export const storageFull: ReadableStore<boolean> = full;
  *  pictures are tried again as well. */
 export function waitForRoomMs(now: number, scope: "all" | "text" = "all"): number {
   if (now >= waitUntil) storePictures();
-  if (scope === "text" && waitingForPicture) return 0;
+  if (scope === "text" && waitingForOptional) return 0;
   return Math.max(0, waitUntil - now);
 }
 
@@ -49,13 +49,13 @@ export function noteStored(now: number): void {
 
 /** Make room for a body of this kind. False when nothing could be given up. */
 export async function makeRoom(kind: string, now: number): Promise<boolean> {
-  waitingForPicture = false;
+  waitingForOptional = false;
   if (await freeAudio(ROOM_BYTES) > 0) {
     waitUntil = now + ROOM_DELAY_MS;
     return true;
   }
-  waitingForPicture = isArtworkKind(kind);
-  if (waitingForPicture && kind !== "card-backdrop") {
+  waitingForOptional = isArtworkKind(kind) || kind === "bundle";
+  if (isArtworkKind(kind) && kind !== "card-backdrop") {
     // The text that does fit is worth more than a large picture.
     withoutPictures = true;
     setPersistFullSizeArtwork(false);
