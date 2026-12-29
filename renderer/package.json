@@ -9,6 +9,7 @@
     "./contract": "./src/contract/entry.ts",
     "./expression": "./src/expression/entry.ts",
     "./base.css": "./src/styles/base.css",
+    "./katex.css": "./src/styles/katex.css",
     "./theme.css": "./src/styles/theme.css",
     "./ink.css": "./src/styles/ink.css"
   },

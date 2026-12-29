@@ -1,15 +1,16 @@
 import { element } from "./html.ts";
-import { imageView, inlineView } from "./inline.view.ts";
+import { type Formulas, imageView, inlineView } from "./inline.view.ts";
 import type { Block, ListItem, TableRow, TaskState } from "./model.domain.ts";
 import type { RootAttributes } from "./placement.domain.ts";
 import type { Child, Element } from "./tree.domain.ts";
 
 /** Words for what the page shows without words, in the document's language. */
-export type Labels = Readonly<Record<TaskState | "table" | "drawing", string>>;
+export type Labels = Readonly<Record<TaskState | "table" | "drawing" | "math", string>>;
 
 export interface PageContext {
   /** Attributes of every block and list item that has some. */
   readonly roots: ReadonlyMap<Block | ListItem, RootAttributes>;
+  readonly formulas: Formulas;
   readonly labels: Labels;
 }
 
@@ -17,10 +18,12 @@ export function blockView(block: Block, page: PageContext): Element {
   const root = page.roots.get(block);
   const inner = (blocks: readonly Block[]): Child => blocks.map((child) => blockView(child, page));
   switch (block.kind) {
+    case "math":
+      return element("div", { ...root, ...scrolls(page.labels.math) }, page.formulas.get(block)!);
     case "paragraph":
-      return element("p", { ...root }, inlineView(block.content));
+      return element("p", { ...root }, inlineView(block.content, page.formulas));
     case "heading":
-      return element(`h${block.depth}`, { ...root }, inlineView(block.content));
+      return element(`h${block.depth}`, { ...root }, inlineView(block.content, page.formulas));
     case "quote":
       return element("blockquote", { ...root }, inner(block.blocks));
     case "rule":
@@ -33,7 +36,7 @@ export function blockView(block: Block, page: PageContext): Element {
       return element(
         block.tag,
         { ...root, "data-align": block.align, open: block.open },
-        inlineView(block.content),
+        inlineView(block.content, page.formulas),
         inner(block.blocks),
       );
     case "table": {
@@ -46,7 +49,7 @@ export function blockView(block: Block, page: PageContext): Element {
               colspan: columns === 1 ? undefined : columns,
               rowspan: rows === 1 ? undefined : rows,
             },
-            inlineView(content),
+            inlineView(content, page.formulas),
             inner(blocks),
           )
         ));
@@ -75,7 +78,7 @@ export function blockView(block: Block, page: PageContext): Element {
               checked: item.task === "done",
               "aria-label": page.labels[item.task],
             }),
-            inlineView(item.content),
+            inlineView(item.content, page.formulas),
             inner(item.blocks),
           )
         ),

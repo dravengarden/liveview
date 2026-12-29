@@ -1,0 +1,64 @@
+{
+  "contract": 2,
+  "lang": "en",
+  "blocks": [
+    {
+      "id": "11pd4rfj6wj",
+      "hash": "11pd4rfj6wj",
+      "kind": "prose",
+      "tag": "h1",
+      "text": "Two steps",
+      "formulas": [],
+      "targets": [],
+      "line": 1
+    },
+    {
+      "id": "03yttbostno",
+      "hash": "03yttbostno",
+      "kind": "prose",
+      "tag": "p",
+      "text": "Start at ￼ and add ￼ twice.",
+      "formulas": [
+        {
+          "at": 9,
+          "tex": "x_0"
+        },
+        {
+          "at": 19,
+          "tex": "d"
+        }
+      ],
+      "targets": [],
+      "line": 3
+    },
+    {
+      "id": "0atqxj1xl7w",
+      "hash": "0atqxj1xl7w",
+      "kind": "math",
+      "tag": "div",
+      "text": "x_2 = x_0 + 2d",
+      "formulas": [],
+      "targets": [],
+      "line": 5
+    },
+    {
+      "id": "27tkrvwakvk",
+      "hash": "27tkrvwakvk",
+      "kind": "table",
+      "tag": "table",
+      "text": "Step\tPosition\n1\t￼\n2\t￼",
+      "formulas": [
+        {
+          "at": 16,
+          "tex": "x_0 + d"
+        },
+        {
+          "at": 20,
+          "tex": "x_2"
+        }
+      ],
+      "targets": [],
+      "line": 7
+    }
+  ]
+}

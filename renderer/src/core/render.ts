@@ -1,6 +1,7 @@
 import type { BlockList } from "../contract/blocks.domain.ts";
 import { blockView, type Labels } from "./block.view.ts";
 import { text, toHtml } from "./html.ts";
+import type { Formulas } from "./inline.view.ts";
 import { parseMarkdown } from "./parse-markdown.ts";
 import { type OutlineEntry, placeBlocks } from "./placement.domain.ts";
 import type { Problem } from "./problem.domain.ts";
@@ -33,8 +34,8 @@ export interface RenderResult {
 }
 
 const LABELS = {
-  en: { open: "To do", done: "Done", table: "Table", drawing: "Drawing" },
-  zh: { open: "未完成", done: "已完成", table: "表格", drawing: "图" },
+  en: { open: "To do", done: "Done", table: "Table", drawing: "Drawing", math: "Formula" },
+  zh: { open: "未完成", done: "已完成", table: "表格", drawing: "图", math: "公式" },
 } satisfies Record<string, Labels>;
 
 /** The page as a tree, for a host that builds it with something else than HTML text. */
@@ -49,12 +50,13 @@ export async function render(source: string, options: RenderOptions): Promise<Re
 }
 
 export async function renderTree(source: string, { lang, files }: RenderOptions): Promise<TreeResult> {
-  const { blocks, problems, resources, frontMatter } = parseMarkdown(source, files);
+  const { blocks, equations, report, problems, resources, frontMatter } = parseMarkdown(source, files);
   const { title, outline, list, roots } = placeBlocks(blocks, lang);
+  const formulas: Formulas = equations.length ? (await import("./typeset.ts")).typeset(equations, report) : new Map();
   const labels = /^zh(?:-|$)/i.test(lang) ? LABELS.zh : LABELS.en;
   const children = blocks.flatMap((block, index): readonly Node[] => {
-    const view = blockView(block, { roots, labels });
+    const view = blockView(block, { roots, labels, formulas });
     return index === 0 ? [view] : [text("\n"), view];
   });
-  return { tree: { type: "root", children }, title, outline, blocks: list, resources, frontMatter, problems };
+  return { tree: { type: "root", children }, title, outline, blocks: list, resources, frontMatter, problems: problems() };
 }

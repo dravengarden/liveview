@@ -21,7 +21,7 @@ type Node = DefaultTreeAdapterTypes.ChildNode;
 export type Piece =
   | { readonly kind: "html"; readonly html: string; readonly placeOf: (offset: number) => Place }
   | { readonly kind: "blocks"; readonly read: () => readonly Block[] }
-  | { readonly kind: "content"; readonly read: () => readonly Inline[] };
+  | { readonly kind: "content"; readonly literal?: string; readonly read: () => readonly Inline[] };
 
 export interface HtmlReader {
   /** What stands among blocks. */
@@ -171,6 +171,11 @@ export function createHtmlReader(units: Units, report: Report): HtmlReader {
       if ("value" in node) return [{ kind: "text", text: node.value.replace(/(?<![ \t\f])[ \t\f]*\n\s*/g, "\n") }];
       if (!("tagName" in node)) return [];
       const piece = standing(node);
+      if (piece?.kind === "content" && piece.literal !== undefined) {
+        for (let parent = node.parentNode; parent && "tagName" in parent; parent = parent.parentNode) {
+          if (parent.tagName === "code" || parent.tagName === "tt") return [{ kind: "text", text: piece.literal }];
+        }
+      }
       if (piece) return piece.kind === "content" ? piece.read() : [];
       const { tagName } = node;
       const place = placeOfNode(node);

@@ -1,4 +1,4 @@
-import { type BlockKind, type BlockList, type BlockRecord, CONTRACT } from "../contract/blocks.domain.ts";
+import { type BlockKind, type BlockList, type BlockRecord, type Formula, CONTRACT } from "../contract/blocks.domain.ts";
 import { blockDigest, blockIds } from "../contract/digest.domain.ts";
 import { createAnchors } from "./anchor.domain.ts";
 import { canonicalText, tableText } from "./canonical-text.domain.ts";
@@ -76,6 +76,8 @@ export function placeBlocks(blocks: readonly Block[], lang: string): Placement {
 /** What a block says itself, then what the blocks inside it say, in reading order. */
 function recordsOf(block: Block): readonly Found[] {
   switch (block.kind) {
+    case "math":
+      return recordOf(block, "math", "div", block.tex);
     case "paragraph":
       return prose(block, "p", block.content);
     case "heading":
@@ -89,11 +91,13 @@ function recordsOf(block: Block): readonly Found[] {
       return block.blocks.flatMap(recordsOf);
     case "container":
       return [...prose(block, block.tag, block.content), ...block.blocks.flatMap(recordsOf)];
-    case "table":
+    case "table": {
+      const formulas: Formula[] = [];
       return [
-        ...recordOf(block, "table", "table", tableText(block)),
+        ...recordOf(block, "table", "table", tableText(block, formulas), formulas),
         ...[...block.head, ...block.rows].flat().flatMap((cell) => cell.blocks.flatMap(recordsOf)),
       ];
+    }
     case "image":
       return recordOf(block, "image", "img", canonicalText([{ kind: "text", text: block.image.alt }]));
     case "drawing":
@@ -107,12 +111,14 @@ function recordsOf(block: Block): readonly Found[] {
 const withAligned = (block: Block): readonly Block[] =>
   block.kind === "container" && block.tag === "div" ? [block, ...block.blocks.flatMap(withAligned)] : [block];
 
-const prose = (node: Found["node"], tag: string, content: readonly Inline[]): readonly Found[] =>
-  recordOf(node, "prose", tag, canonicalText(content));
+const prose = (node: Found["node"], tag: string, content: readonly Inline[]): readonly Found[] => {
+  const formulas: Formula[] = [];
+  return recordOf(node, "prose", tag, canonicalText(content, formulas), formulas);
+};
 
 /** A block that says nothing, such as an empty list item, has no record. */
-function recordOf(node: Found["node"], kind: BlockKind, tag: string, text: string): readonly Found[] {
+function recordOf(node: Found["node"], kind: BlockKind, tag: string, text: string, formulas: readonly Formula[] = []): readonly Found[] {
   if (text === "") return [];
-  const hash = blockDigest(kind, text);
-  return [{ node, record: { hash, kind, tag, text, formulas: [], targets: [], line: node.line } }];
+  const hash = blockDigest(kind, text, formulas);
+  return [{ node, record: { hash, kind, tag, text, formulas, targets: [], line: node.line } }];
 }

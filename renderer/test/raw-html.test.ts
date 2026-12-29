@@ -181,10 +181,12 @@ test("pieces of hostile HTML in any order stay harmless and fast", async () => {
   // A small generator with a fixed seed, so that a failure can be repeated.
   let seed = 7;
   const next = (below: number): number => (seed = (seed * 1103515245 + 12345) % 2147483648) % below;
+  // Only the exact markup of the generated formula may use KaTeX elements and styles.
+  const formula = (await clean("$x$")).slice(3, -4);
   const parts = [...HOSTILE.flatMap((source) => source.split(/(?=<)|(?<=>)/)), "\n\n", "\n", " ", "\n> ", "\n- ", "`", "**", "| a |\n|---|\n", "$x$"];
   for (let round = 0; round < 3000; round++) {
     const source = Array.from({ length: 2 + next(14) }, () => parts[next(parts.length)] ?? "").join("");
-    assert.deepEqual(dangers((await load(source)).html), [], source);
+    assert.deepEqual(dangers((await load(source)).html.replaceAll(formula, "x")), [], source);
   }
 });
 

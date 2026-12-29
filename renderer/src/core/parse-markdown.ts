@@ -12,19 +12,21 @@ import { gfmStrikethroughCjkFriendly } from "micromark-extension-cjk-friendly-gf
 import { gfmTable } from "micromark-extension-gfm-table";
 import { gfmTaskListItem } from "micromark-extension-gfm-task-list-item";
 import { addressSyntax, addressTree, linkAddresses } from "./bare-addresses.ts";
-import { findFormula } from "./formula-syntax.domain.ts";
+import { formulaSyntax, formulaTree } from "./formula.ts";
 import { splitFrontMatter } from "./front-matter.domain.ts";
 import { limits } from "./limits.ts";
-import type { Block, Inline, ListItem, TableCell } from "./model.domain.ts";
+import type { Block, Equation, Inline, ListItem, TableCell } from "./model.domain.ts";
 import { createHtmlReader, type Piece, paragraph } from "./parse-html.ts";
-import { createProblems, type Place, type Problem } from "./problem.domain.ts";
+import { createProblems, type Place, type Problem, type Report } from "./problem.domain.ts";
 import { settleText } from "./settle-text.domain.ts";
 import { lastUpTo, lineStarts } from "./sorted.domain.ts";
 import { createUnits, type Files, type Resource } from "./units.ts";
 
 export interface ParsedDocument {
   readonly blocks: readonly Block[];
-  readonly problems: readonly Problem[];
+  readonly problems: () => readonly Problem[];
+  readonly equations: readonly Equation[];
+  readonly report: Report;
   readonly resources: readonly Resource[];
   readonly frontMatter: string | null;
 }
@@ -36,6 +38,7 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
   const { report, all } = createProblems();
   const tree = fromMarkdown(source, {
     extensions: [
+      ...formulaSyntax(source),
       ...addressSyntax(source),
       gfmTable(),
       gfmTaskListItem(),
@@ -44,6 +47,7 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
       limits(report),
     ],
     mdastExtensions: [
+      formulaTree,
       addressTree,
       gfmTableFromMarkdown(),
       gfmTaskListItemFromMarkdown(),
@@ -97,14 +101,31 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
   const inlines = (nodes: readonly PhrasingContent[]): readonly Inline[] =>
     nodes.some(({ type }) => type === "html")
       ? html.content(nodes.map((node) =>
-        node.type === "html" ? htmlPiece(node, node.value) : { kind: "content", read: () => inline(node) }
+        node.type === "html" ? htmlPiece(node, node.value) : {
+          kind: "content",
+          ...(node.type === "formula" ? { literal: node.value } : {}),
+          read: () => inline(node),
+        }
       ))
       : nodes.flatMap(inline);
+
+  const equations: Equation[] = [];
+  const equation = (node: Extract<Nodes, { type: "formula" | "display" }>): Equation => {
+    const source = node.value;
+    const display = source.startsWith("$$");
+    const raw = display ? source.slice(2, -2).trim() : source.slice(1, -1);
+    const tex = node.type === "formula" && node.inCell ? raw.replaceAll("\\|", "|") : raw;
+    const value: Equation = { kind: "math", tex, display, source, ...placeOf(node) };
+    equations.push(value);
+    return value;
+  };
 
   const inline = (node: PhrasingContent): readonly Inline[] => {
     switch (node.type) {
       case "text":
         return [{ kind: "text", text: node.value }];
+      case "formula":
+        return [equation(node)];
       case "inlineCode":
         return [{ kind: "code", text: node.value }];
       case "break":
@@ -133,44 +154,8 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
     }
   };
 
-  /** All text of a block, where formulas are looked for as well. */
-  const textOf = (node: Nodes & { readonly children: readonly PhrasingContent[] }): readonly Inline[] => {
-    const typedText = typed(node);
-    const formula = typedText.includes("$") ? findFormula(withoutUnits(node)) : null;
-    if (formula !== null) {
-      const { line, column } = placeOf(node);
-      const starts = lineStarts(typedText);
-      const down = lastUpTo(starts, formula);
-      const place = { line: line + down, column: formula - (starts[down] ?? 0) + (down === 0 ? column : 1) };
-      report("unsupported", place, "A formula is not supported, so it is shown as typed.", "Write `\\$` for a dollar sign.");
-    }
-    return settleText(inlines(node.children));
-  };
-
-  /** The source of a block with code, HTML, addresses and the marks of emphasis crossed out. */
-  const withoutUnits = (node: Nodes & { readonly children: readonly PhrasingContent[] }): string => {
-    let left = "";
-    let at = startOf(node);
-    /** Keeps what is before `start`, and writes `sign` over what is before `end`. */
-    const crossOut = (start: number, end: number, sign: string): void => {
-      left += source.slice(at, start) + sign.repeat(end - start);
-      at = end;
-    };
-    const visit = (child: PhrasingContent): void => {
-      if (child.type === "text" || child.type === "break") return;
-      const first = "children" in child ? child.children[0] : undefined;
-      const last = "children" in child ? child.children.at(-1) : undefined;
-      if (!("children" in child) || !first || !last) crossOut(startOf(child), endOf(child), "x");
-      else {
-        // No formula ends with this sign, so `**$5** or **$6**` holds none.
-        crossOut(startOf(child), startOf(first), "~");
-        child.children.forEach(visit);
-        crossOut(endOf(last), endOf(child), "~");
-      }
-    };
-    node.children.forEach(visit);
-    return left + source.slice(at, endOf(node));
-  };
+  const textOf = (node: Nodes & { readonly children: readonly PhrasingContent[] }): readonly Inline[] =>
+    settleText(inlines(node.children));
 
   const list = (node: List): Block => {
     const loose = node.spread === true || node.children.some((item) => item.spread === true);
@@ -224,6 +209,8 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
       return [{ kind: "paragraph", line, content: [unsupported(node, `Nesting of more than ${DEEPEST} levels`)] }];
     }
     switch (node.type) {
+      case "display":
+        return [equation(node)];
       case "paragraph":
         return [paragraph(line, textOf(node))];
       case "heading":
@@ -277,7 +264,7 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
     return first?.type === "html" && /^<svg[\s>]/i.test(first.value);
   };
 
-  return { blocks: blocks(tree.children), problems: all(), resources: units.resources(), frontMatter };
+  return { blocks: blocks(tree.children), equations, report, problems: all, resources: units.resources(), frontMatter };
 }
 
 const DEEPEST = 100;

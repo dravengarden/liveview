@@ -5,6 +5,7 @@ export type {
   Align,
   Block,
   ContainerTag,
+  Equation,
   Image,
   Inline,
   InlineTag,
@@ -19,3 +20,4 @@ export { type RenderOptions, type RenderResult, render, renderTree, type TreeRes
 export { toHtml } from "./core/html.ts";
 export type { Attributes, Element, Node, Root, Text } from "./core/tree.domain.ts";
 export type { Files, Resource } from "./core/units.ts";
+export { mathResources } from "./core/math-resources.ts";

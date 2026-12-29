@@ -26,7 +26,7 @@ The same source, version and language give the same bytes. Relative links stay r
 
 To learn what a document needs, render it without `files` and read `resources`. With `files`, a file that is not in it is an error.
 
-**So far** code blocks and formulas are shown as typed, with an error.
+**So far** code blocks are shown as typed, with an error.
 
 ## Reading rules
 
@@ -39,6 +39,13 @@ CommonMark, with GitHub's tables, strikethrough, task items and bare addresses, 
 
 - An image comes from a relative address. One that stands alone in its paragraph is a block, and its `alt` is the text.
 - Front matter is `---` on the first line, keys, and `---` again. It is taken off and returned as text: the renderer needs none of it, and which keys exist is for the host to decide. A document that starts with a rule keeps it.
+
+### Formulas
+
+- Write `$x^2$` in prose. An opening sign touches the next character and a closing sign normally touches the last. `$x $`, `$10–$20`, `$HOME/$USER` and a closing sign followed by a digit stay text. A TeX command also allows a final equals sign or space, as in `$2 \times 3 = $ **6**`. Escape a literal dollar as `\$`.
+- Write `$$x = 2$$` on its own for a display. It may span lines, including blank lines. The opening line can hold TeX. An unmatched opener leaves the rest of the page alone. Between words, double dollars use display layout within the paragraph.
+- TeX keeps its quotes, stars and backslashes. In a Markdown table only, write `\|` for a pipe inside a formula.
+- KaTeX runs at publish time, once the document contains formulas. It supplies both MathML and the visual layout. A preview shows unreadable TeX as typed. No macros carry over between formulas.
 
 ### Raw HTML
 
@@ -55,7 +62,8 @@ Each has a `level`, a stable `code`, a `message`, `line` and `column` from 1, an
 
 | Code | Level | Meaning |
 |---|---|---|
-| `unsupported` | error | A code block or a formula, until they are supported. Write `\$` for a dollar sign that is taken for a formula. Also what goes beyond a [limit](#performance) |
+| `unsupported` | error | A code block, until supported. Also what goes beyond a [limit](#performance) |
+| `invalid-formula` | error | KaTeX could not read a formula. The location is its opening dollar sign |
 | `unsafe-link` | error | The link goes to another scheme than the four above |
 | `remote-file` | error | An image that is not beside the document |
 | `missing-file` | error | An image that is not in `files` |
@@ -72,18 +80,22 @@ Each has a `level`, a stable `code`, a `message`, `line` and `column` from 1, an
 - A block is a heading, a paragraph, or the text of a list item. Quotes and lists hold blocks and are none themselves; a block that says nothing has no record.
 - A table is one block: a tab between cells, a line break between rows. An image or drawing is a block if it has words. Its element, `tag`, may be inside the element with `data-block`.
 - Canonical text is what the page shows, with every run of spaces collapsed. A forced line break counts as a space.
-- The id is the digest of kind and text, then `.2`, `.3` for repeated content. Moving a block keeps its id.
+- In contract 2 each inline formula occupies one U+FFFC. Its entry in `formulas` has the UTF-16 offset `at` in the final text and the original `tex` without delimiters. A display block has kind `math`, tag `div` and the TeX itself as text, trimmed at both ends.
+- The id is the digest of kind, text and inline formulas, then `.2`, `.3` for repeated content. Moving a block keeps its id.
 - In the page, `data-block`, `data-kind` and `data-line` are on the element. Text inside a nested `data-block`, such as a list in a list item, belongs to that block alone.
 - A change of ids, text or grammar raises `CONTRACT` and is a breaking release.
 
 ## Styles
 
-The page is complete semantic HTML without any stylesheet. Two files build on it, and both are optional:
+The page is complete semantic HTML without any stylesheet. The following styles are optional:
 
 | File | What it does |
 |---|---|
 | `liveview-renderer/base.css` | Keeps a document from breaking the page: wide tables and drawings scroll in their own box, images stay in the column, long words wrap. No colour, font or spacing |
 | `liveview-renderer/theme.css` | The look, on top of `base.css` |
+| `liveview-renderer/katex.css` | KaTeX layout and fonts for pages with formulas. Bundle its import and font URLs locally |
+
+For offline storage, `mathResources` from `liveview-renderer` lists the installed package paths of the KaTeX stylesheet and all its fonts. Resolve them from the renderer, keeping the relative `fonts/` directory beside the stylesheet. These are shared style assets, separate from document-relative `resources`. The preview embeds the WOFF2 fonts.
 
 Put the blocks in an element with the class `doc`, and `data-color-scheme="light"` or `"dark"` above it. Three ways to change the look:
 
@@ -95,8 +107,9 @@ These attributes are a public contract, like the block ids. Everything else is p
 
 | Attribute | On | Meaning |
 |---|---|---|
-| `data-block`, `data-kind`, `data-line` | Every block | Its id, its kind (`prose`, `table`, `image`), and its line in the source |
+| `data-block`, `data-kind`, `data-line` | Every block | Its id, its kind (`prose`, `table`, `image`, `math`), and its line in the source |
 | `data-sourcepos` | Every top-level block | Its first line, as `12:1-12:1` |
+| `data-formula` | `span` or `code` | A formula or its fallback. Use the block record for its text instead of reading two copies from the visual and MathML trees |
 | `data-scroll` | `div` | A box that may scroll sideways. The keyboard can reach it |
 | `data-table`, `data-drawing` | The same `div` | What is in it: one `table`, or one `svg` |
 | `data-align` | `th`, `td`, `div` | `left`, `center` or `right`, if the author chose it |
@@ -108,13 +121,15 @@ Speed is part of the contract. `just renderer-check` fails when one of these doe
 
 | What | Limit | Now |
 |---|---|---|
-| Time for ordinary documents, as a multiple of a [reference loop](test/bench.ts) over 10,000 characters | English 1.3, Chinese 1.9, mixed 1.5 | 0.8, 1.2, 0.9 |
-| Time for four times the length, for ordinary documents and about 35 hostile ones. In step it is 4, with the square of the length 16 | 8 | 1 to 6.5 |
+| Time for ordinary documents, as a multiple of a [reference loop](test/bench.ts) over 10,000 characters | English 1.3, Chinese 1.9, mixed 1.5 | 0.47, 0.89, 0.75 |
+| Time for four times the length, for ordinary documents and about 40 hostile ones. In step it is 4, with the square of the length 16 | 8 | 1 to 7.1 |
 | `base.css` after gzip | 700 bytes | 650 |
 | `theme.css` after gzip | 2,300 bytes | 2,254 |
-| The package's own code, minified, after gzip | 14,000 bytes | 13,478 |
+| The package's own code, minified, after gzip | 15,000 bytes | 14,824 |
 
-`bun run bench` prints the numbers. On a workstation the generated documents, which are dense with marks, take 5 to 9 ms for 10,000 characters; real chapters take about 3 ms, and 2 ms is the median for a whole one. More than nine tenths of that is Markdown parsing.
+The own-code limit grew by 1,000 bytes for the two dollar rules, formula placement, the KaTeX tree adapter and the list of font files. The time limits for prose are unchanged.
+
+`bun run bench` prints the numbers, including the time per formula (about 0.09 ms for a fraction and a power on a workstation). The generated documents, which are dense with marks, take 4 to 7 ms for 10,000 characters; real chapters take about 3 ms, and 2 ms is the median for a whole one. More than nine tenths of that is Markdown parsing.
 
 **Limits.** The Markdown parser compares some marks with every other one of a paragraph. Beyond these numbers, which are far above what a person writes, a mark is text and the document gets an `unsupported` error: in one paragraph, heading or cell, 2,000 marks for emphasis, 5,000 links, 5,000 images and 100 comments; 100 backticks in a row; 200 columns before a quote or a list item; 100 blocks inside each other; and 100,000 missing table cells in a document.
 

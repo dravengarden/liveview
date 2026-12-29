@@ -1,12 +1,17 @@
 import { element } from "./html.ts";
-import type { Image, Inline } from "./model.domain.ts";
+import type { Equation, Image, Inline } from "./model.domain.ts";
 import type { Child, Element } from "./tree.domain.ts";
 
-/** A run of text and the units inside it. */
-export const inlineView = (content: readonly Inline[]): readonly Child[] => content.map(unitView);
+export type Formulas = ReadonlyMap<Equation, Element>;
 
-function unitView(inline: Inline): Child {
+/** A run of text and the units inside it. */
+export const inlineView = (content: readonly Inline[], formulas: Formulas): readonly Child[] =>
+  content.map((inline) => unitView(inline, formulas));
+
+function unitView(inline: Inline, formulas: Formulas): Child {
   switch (inline.kind) {
+    case "math":
+      return formulas.get(inline)!;
     case "text":
       return inline.text;
     case "code":
@@ -15,17 +20,17 @@ function unitView(inline: Inline): Child {
       // The newline makes the page's text agree with the canonical text.
       return [element("br", {}), "\n"];
     case "strong":
-      return element("strong", {}, inlineView(inline.children));
+      return element("strong", {}, inlineView(inline.children, formulas));
     case "emphasis":
-      return element("em", {}, inlineView(inline.children));
+      return element("em", {}, inlineView(inline.children, formulas));
     case "strike":
-      return element("del", {}, inlineView(inline.children));
+      return element("del", {}, inlineView(inline.children, formulas));
     case "element":
-      return element(inline.tag, { title: inline.title }, inlineView(inline.children));
+      return element(inline.tag, { title: inline.title }, inlineView(inline.children, formulas));
     case "image":
       return imageView(inline);
     case "link":
-      return element("a", { href: inline.href, title: inline.title }, inlineView(inline.children));
+      return element("a", { href: inline.href, title: inline.title }, inlineView(inline.children, formulas));
   }
 }
 

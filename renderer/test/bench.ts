@@ -94,6 +94,11 @@ export const HOSTILE: Readonly<Record<string, (size: number) => string>> = {
   "definitions": deeper((depth) => `[a${depth}]: b\n`),
   "longer backticks": deeper((depth) => `${"`".repeat(depth)} `),
   "dollars": repeat("$a "),
+  "dollar runs": repeat("$"),
+  "escaped dollars": repeat("\\$"),
+  "unpaired displays": repeat("$$x$ "),
+  "open display": (size) => "$$" + repeat("x\n")(size),
+  "many displays": repeat("$$a+b$$\n\n" + "plain ".repeat(40) + "\n\n"),
   "bare addresses": repeat("www.a.b c@d.e https://f.g/h "),
   "open comments": repeat("a <!-- "),
   "comments in a block": repeat("<!--"),
@@ -197,6 +202,9 @@ export async function sizes(): Promise<Readonly<Record<string, number>>> {
 }
 
 if (import.meta.main) {
+  const formulas = "$\\frac{a}{b} + x^2$ ".repeat(200);
+  const { time: perTenThousand } = await speed(formulas);
+  console.log(`Formula: ${(perTenThousand * formulas.length / 10_000 / 200).toFixed(3)} ms each`);
   for (const [name, make] of Object.entries(ORDINARY)) {
     const { time, relative } = await speed(make(50_000));
     console.log(`${name}: ${time.toFixed(2)} ms for 10,000 characters, ${relative.toFixed(2)} × the reference`);

@@ -14,6 +14,7 @@ const pageOf = ({ html }: RenderResult): Element => {
 
 /** A block's own text, read from the page the way a player does. */
 function ownText(root: Element): string {
+  if (root.getAttribute("data-kind") === "math") return root.querySelector("annotation")?.textContent ?? "";
   if (root.getAttribute("data-kind") === "image") {
     const shown = root.querySelector("img, svg");
     return shown?.getAttribute("alt") ?? shown?.getAttribute("aria-label") ?? "";
@@ -33,7 +34,8 @@ function proseText(root: Element): string {
       else if (node.nodeType === 1) {
         const child = node as unknown as Element;
         if (child.matches("[data-block], [data-chrome]")) continue;
-        visit(child);
+        if (child.hasAttribute("data-formula")) text += "\uFFFC";
+        else visit(child);
       }
     }
   };
@@ -41,7 +43,7 @@ function proseText(root: Element): string {
   return text.replace(/\s+/gu, " ").trim();
 }
 
-for (const [name, lang] of [["prose", "en"], ["prose", "zh"], ["parts", "en"], ["parts", "zh"]] as const) {
+for (const [name, lang] of [["math", "en"], ["prose", "en"], ["prose", "zh"], ["parts", "en"], ["parts", "zh"]] as const) {
   const options = { lang, files: { "leaf.svg": "hash-of-leaf" } };
   const source = (): Promise<string> => readFile(fixture(`${name}.${lang}.md`), "utf8");
   const load = async (): Promise<RenderResult> => render(await source(), options);
