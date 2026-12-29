@@ -60,6 +60,17 @@ test("the switch tells what is made of the shown edition, and what can be done",
   assert.equal(bookAudio({ ...catalog(false, ["available"]), speech_engine: false }, null), null);
 });
 
+test("a book that names no voices tells how far each chapter is", () => {
+  const kind = (...statuses: VoiceChoice["status"][]) => {
+    const { chapters, ...book } = catalog(true, statuses);
+    const unnamed = chapters.map((chapter, i) => ({ ...chapter, voices: [], status: statuses[i]! }));
+    return bookAudioState(bookAudio({ ...book, chapters: unnamed }, null), "text", "en");
+  };
+  assert.deepEqual(kind("ready", "queued"), { kind: "making", total: 2, done: 1 });
+  assert.deepEqual(kind("ready", "failed"), { kind: "failed", failed: 1 });
+  assert.deepEqual(kind("ready", "ready"), { kind: "made", total: 2, done: 2 });
+});
+
 test("a tap without a network shows at once, and reaches the server later", () =>
   withDocument(async () => {
     installMemoryIndexedDB();

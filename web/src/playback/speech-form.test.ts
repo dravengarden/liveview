@@ -124,11 +124,12 @@ test("a book plan keeps the whole spine but downloads only finished files", () =
     id: "v", label: "V", status, audio_hash, marks_hash: audio_hash && "m", bytes: null,
   });
   const plan = bookAudioPlan(
+    ["0", "1", "2"],
     new Map([["1", { voice: voice("ready", "h") }], ["2", { voice: voice("running", null) }]]),
     "2",
   );
   assert.deepEqual(plan, {
-    paths: ["1", "2"],
+    paths: ["0", "1", "2"],
     jobs: [{ path: "1", hash: "h", marksHash: "m", bytes: 0, voice: "v" }],
     focus: "2",
   });

@@ -15,6 +15,11 @@ export function contentsSnapshotScope(initial: TreeNode[], next: TreeNode[], boo
   return initial.some(node => node.path === book) ? [root] : root.children;
 }
 
+/** Every chapter of a contents tree in reading order, with audio or without. */
+export function contentsSpine(tree: readonly TreeNode[]): string[] {
+  return tree.flatMap((node) => [...(node.is_dir ? [] : [node.path]), ...contentsSpine(node.children)]);
+}
+
 /** Synchronous projection: opening contents never fetches or clears row details. */
 export function contentsAudio(
   tree: TreeNode[],
