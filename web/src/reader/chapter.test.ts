@@ -1,6 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { type ChapterDeps, loadChapter } from "./chapter.ts";
+import { UNREADABLE_HEADER } from "@/replica/schema.domain.ts";
 import { chapterUrl } from "./chapter.domain.ts";
 
 const req = { path: "book/README.md", lang: "zh", rendition: "text" };
@@ -49,6 +50,14 @@ test("an online 404 redirects to the first chapter unless it is the same path", 
     await loadChapter(req, { ...missing, firstChapter: async () => null }),
     { kind: "error", error: "failed" },
   );
+});
+
+test("storage that does not answer is told from a chapter that is not downloaded", async () => {
+  const silent = deps({
+    fetch: async () => new Response(null, { status: 504, headers: { [UNREADABLE_HEADER]: "1" } }),
+    offline: () => true,
+  });
+  assert.deepEqual(await loadChapter(req, silent), { kind: "error", error: "unreadable" });
 });
 
 test("offline or transient failures never redirect", async () => {

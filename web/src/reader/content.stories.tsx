@@ -9,6 +9,7 @@ import {
   BrokenJson,
   ChapterFailed,
   ChapterOffline,
+  ChapterUnreadable,
   CsvDocument,
   EmptyChapter,
   EmptyCsv,
@@ -58,7 +59,7 @@ export const Chapter = meta.story({
   ...scene({
     fixtureName: "chapter",
     fixtures: OpenChapter,
-    failures: { offline: ChapterOffline, failed: ChapterFailed },
+    failures: { offline: ChapterOffline, failed: ChapterFailed, unreadable: ChapterUnreadable },
   }),
 });
 export const ChapterEmpty = meta.story({
@@ -76,6 +77,9 @@ export const Offline = meta.story({
 });
 export const LoadFailed = meta.story({
   ...scene({ fixtureName: "failed", fixtures: ChapterFailed }),
+});
+export const Unreadable = meta.story({
+  ...scene({ fixtureName: "unreadable", fixtures: ChapterUnreadable }),
 });
 export const LoadFailedLongText = meta.story({
   ...scene({ fixtureName: "verbose-failed", fixtures: composeFixtures([ChapterFailed, Verbose]) }),

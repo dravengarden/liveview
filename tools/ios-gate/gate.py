@@ -34,6 +34,7 @@ import mac  # noqa: E402
 import netlib  # noqa: E402
 import perf  # noqa: E402
 import prompt  # noqa: E402
+from large import large_library  # noqa: E402
 from page import Missing, Page  # noqa: E402
 from proc import Children, OutOfBudget  # noqa: E402
 
@@ -45,6 +46,7 @@ CHECK = 75  # least time worth starting one function check for
 LONG_CHECKS = {
     "tap_window": 230, "offline": 200, "offline_audio": 200, "cold_resume": 110,
     "background_audio": 90, "cold_start": 230, "keyboard": 160, "chapter_switch": 100,
+    "large_library": 420,
 }  # fmt: skip
 SILENCE = 3600  # seconds to believe that this Mac cannot play sound
 SOUND_TRY = 75  # seconds the first playback of a call may need, with its prompt
@@ -342,6 +344,11 @@ class Gate:
             os.path.join(self.cache, "backend"), self.built["server"], tools,
             self.out, self.children,
         )  # fmt: skip
+        # From the tree of the web build, which has the packages it needs.
+        self.backend.large_library = [
+            os.path.join(self.cache, "tools", "bun", "bun"),
+            os.path.join(self.cache, "src", "web-new", "tools", "large-library", "serve.ts"),
+        ]
         self.backend.start()
         self.backend.prepare_library()
         books = {book["slug"]: book["label"] for book in self.backend.books()}
@@ -677,6 +684,9 @@ class Gate:
         """(device, check, bundle); the old bundle shows what the checks can tell."""
         plan = [("iphone", c, "new") for c in checks.ALL]
         plan += [("iphone", c, "old") for c in COMPARED + CONTROLS]
+        # Last on its device: it replaces the library that the others read. The old
+        # bundle shows the defect.
+        plan += [("iphone", large_library, side) for side in ("new", "old")]
         return plan + [("ipad", c, "new") for c in checks.ALL]
 
     def functional_names(self):

@@ -113,6 +113,11 @@ stories:
   cd web && bun install --frozen-lockfile && bun run stories:build
   cd web && bun run stories:check --chromium "${CHROMIUM:?run just through nix develop}"
 
+# Open chapters of a large made-up library during an update, in WebKit, with the
+# built web/dist or another bundle. Needs `nix develop .#webkit` and a quiet machine.
+library-gate *flags:
+  bun tools/large-library/gate.ts {{flags}}
+
 # Run the PostgreSQL-backed store tests. Unlike `just test`, a missing
 # DATABASE_URL fails instead of skipping.
 test-db:

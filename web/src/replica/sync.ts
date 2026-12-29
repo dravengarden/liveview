@@ -6,10 +6,9 @@ import { pwaDownloadsEnabled, pwaNetworkAvailable, pwaOfflineAvailable } from ".
 import { downloadLimits } from "../retry-limits.ts";
 import { serverGate } from "../server-gate.ts";
 import { resetAdoption, scheduleAdoption } from "./adopt.ts";
-import { deleteBlob, getBlobRecord, hasBlob } from "./blobs.ts";
+import { audioRows, deleteBlob, getBlobRecord, hasBlob } from "./blobs.ts";
 import { fetchBody } from "./fetch-body.ts";
 import { bodyKnownPresent, noteBodyPresent, seedKnownBodies } from "./known-bodies.ts";
-import { forEachCursor, withTxn } from "./idb.ts";
 import {
   enqueueCacheDelete,
   enqueueCacheFromUrl,
@@ -30,6 +29,7 @@ import {
   storeBody,
   waitForRoomMs,
 } from "./storage.ts";
+import { storedHashes } from "./stored-hashes.ts";
 import { listedVersion } from "./update.domain.ts";
 import {
   getWorklist,
@@ -38,13 +38,7 @@ import {
   removeFetches,
   withWorklistLock,
 } from "./worklist.ts";
-import {
-  AGG_AUDIO,
-  type BlobRecord,
-  INDEX_BY_KIND,
-  isAudioKind,
-  STORE_BLOBS,
-} from "./schema.domain.ts";
+import { AGG_AUDIO, isAudioKind } from "./schema.domain.ts";
 import {
   joinRemoteUrl,
   type ReplicaWorkerFill,
@@ -355,38 +349,22 @@ function fillRank(kind: string): number {
 export async function missingTextArt(): Promise<ReplicaWorkerFillItem[]> {
   const out: ReplicaWorkerFillItem[] = [];
   const seen = new Set<string>();
+  // What tells the older versions in the statistics.
   await seedKnownBodies();
+  const { present } = await storedHashes();
   for (const rec of allPathRecords()) {
     if (rec.unlisted) continue;
     const { hash, kind, url, bytes } = listedVersion(rec);
     if (isAudioKind(kind) || seen.has(hash)) continue;
     if (!persistBodyForKind(kind)) continue;
     seen.add(hash);
-    // Skip the body read for hashes already confirmed local this session.
-    if (bodyKnownPresent(hash)) continue;
-    const row = await getBlobRecord(hash);
-    if (row?.present === 1 && row.data) {
-      noteBodyPresent(hash);
-      continue;
-    }
-    out.push({ hash, url, kind, bytes });
+    if (!present.has(hash)) out.push({ hash, url, kind, bytes });
   }
   return out.sort((a, b) => fillRank(a.kind) - fillRank(b.kind));
 }
 
 async function presentAudioHashes(): Promise<Set<string>> {
-  return withTxn([STORE_BLOBS], "readonly", async (txn) => {
-    const present = new Set<string>();
-    const index = txn.objectStore(STORE_BLOBS).index(INDEX_BY_KIND);
-    await forEachCursor<BlobRecord>(
-      index,
-      IDBKeyRange.only("audio"),
-      (value) => {
-        if (value.present === 1) present.add(value.hash);
-      },
-    );
-    return present;
-  });
+  return new Set((await audioRows()).flatMap((row) => row.present === 1 ? [row.hash] : []));
 }
 
 /** Bound automatic fill to remaining cap (pinned + LRU headroom). One worklist

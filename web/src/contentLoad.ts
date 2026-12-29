@@ -1,3 +1,5 @@
+import { UNREADABLE_HEADER } from "./replica/schema.domain.ts";
+
 export interface ChapterFetchOptions {
   readonly cacheFirst?: boolean;
   readonly connectMs?: number;
@@ -45,6 +47,8 @@ export async function fetchChapterResponse(
     });
   }
 
+  // Storage that did not answer twice will not answer a third time at once.
+  if (first.headers.has(UNREADABLE_HEADER)) return first;
   if (!transientStatus(first.status) || isOffline()) return first;
   await delay(TRANSIENT_RETRY_MS);
   return fetcher(url, {

@@ -59,6 +59,7 @@ export {
   loadPolicy,
   persistBodyForKind,
   persistPolicy,
+  replicaInUse,
   replicaUsable,
   setPersistFullSizeArtwork,
 } from "./policy.ts";
@@ -130,13 +131,8 @@ export async function drainApmEvents(limit: number): Promise<unknown[]> {
   const cap = Math.max(1, Math.min(limit, 500));
   return withTxn([STORE_APM], "readonly", async (txn) => {
     const index = txn.objectStore(STORE_APM).index(INDEX_APM_TS);
-    const out: unknown[] = [];
-    await forEachCursor<ApmRecord>(index, null, (value) => {
-      if (out.length >= cap) return false;
-      out.push(value.body);
-      return true;
-    });
-    return out;
+    const rows = await idbRequest(index.getAll(null, cap) as IDBRequest<ApmRecord[]>);
+    return rows.map((row) => row.body);
   });
 }
 
@@ -158,10 +154,7 @@ export async function putApmEvent(event: ApmRecord): Promise<boolean> {
     );
     if (existing) return false;
     await idbRequest(store.put(event));
-    let count = 0;
-    await forEachCursor<ApmRecord>(store, null, () => {
-      count += 1;
-    });
+    const count = await idbRequest(store.count());
     if (count <= APM_MAX_ROWS) return true;
     const extra = count - APM_MAX_ROWS;
     let dropped = 0;

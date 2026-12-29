@@ -147,7 +147,7 @@ async function workerFill(
   items: ReplicaWorkerFillItem[],
   persistFullSizeArtwork: boolean | undefined,
 ): Promise<void> {
-  const { hasBlob, putBlob } = await import("./blobs.ts");
+  const { blobWriter, hasBlob } = await import("./blobs.ts");
   const { isQuotaExceeded } = await import("./idb.ts");
   const { fetchBody } = await import("./fetch-body.ts");
   const { createServerGate } = await import("../server-gate.ts");
@@ -170,6 +170,7 @@ async function workerFill(
     });
   }
   const gate = createServerGate();
+  const store = blobWriter();
   let stopped: "full" | "sign-in" | "fallback" | undefined;
   const failed = (hash: string, failure: FailureKind, retryAfterMs?: number): void =>
     report({ type: "failed", hash, failure, ...(retryAfterMs === undefined ? {} : { retryAfterMs }) });
@@ -190,7 +191,7 @@ async function workerFill(
       switch (answer.kind) {
         case "body":
           gate.answered();
-          await putBlob({
+          await store({
             hash: item.hash,
             kind: item.kind,
             bytes: item.bytes || answer.data.byteLength,

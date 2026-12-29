@@ -1,36 +1,29 @@
-import { applyCachedDelta, readAgg } from "./agg.ts";
-import { forEachCursor, idbRequest, withTxn } from "./idb.ts";
+import { applyCachedChanges, readAgg } from "./agg.ts";
+import { audioRows } from "./blobs.ts";
+import { dropBodies } from "./drop-bodies.ts";
+import { idbRequest, withTxn } from "./idb.ts";
+import { hydratePathIndex } from "./manifest.ts";
 import { enqueueCacheDelete } from "./media-bridge.ts";
-import { updatePathIndex } from "./path-index.ts";
+import { indexedRoot, pathRecordForHash, pathRecords, updatePathIndex } from "./path-index.ts";
+import { readPaths, steps, writeStep } from "./path-store.ts";
 import { currentReplicaPolicy } from "./policy.ts";
 import {
   AGG_AUDIO,
   type BlobRecord,
-  INDEX_LRU,
   isAudioKind,
   type PathRecord,
   STORE_AGG,
   STORE_BLOBS,
-  STORE_META,
   STORE_PATHS,
 } from "./schema.domain.ts";
-import { postEvictions } from "./worklist-evictions.ts";
-import { mutateWorklistInTxn, withWorklistLock } from "./worklist.ts";
-
-function unpinnedLruRange(): IDBKeyRange {
-  return IDBKeyRange.bound([0, 0], [0, Number.MAX_SAFE_INTEGER]);
-}
+import { withWorklistLock } from "./worklist.ts";
 
 /** Audio the server lists no more. Nothing could bring it back, so no limit
- *  removes it; only the reader does (`removeKeptAudio`). Read in the transaction
- *  that decides, because another tab may know more than this one's index. */
-async function keptAudioHashes(txn: IDBTransaction): Promise<Set<string>> {
-  const kept = new Set<string>();
-  await forEachCursor<PathRecord>(txn.objectStore(STORE_PATHS), null, (rec) => {
-    if (rec.unlisted && isAudioKind(rec.kind)) kept.add(rec.hash);
-  });
-  return kept;
-}
+ *  removes it; only the reader does (`removeKeptAudio`). */
+const isKept = (rec: PathRecord): boolean => rec.unlisted === 1 && isAudioKind(rec.kind);
+
+/** Rows per transaction. A chapter read waits for the one that is running. */
+const STEP = 40;
 
 /** Remove stored audio, least recently played first, until `bytes` are free.
  *  Pinned and unlisted audio stays. Native only deletes files when TS calls
@@ -40,33 +33,49 @@ async function keptAudioHashes(txn: IDBTransaction): Promise<Set<string>> {
  *  as a present=0 placeholder so a later re-download's cacheProgress can flip
  *  it back through setPresent. */
 export async function freeAudio(bytes: number): Promise<number> {
-  const pending: BlobRecord[] = [];
+  if (bytes <= 0) return 0;
+  // From the store: another tab may know more than this one's index.
+  const pathsOf = new Map<string, string[]>();
+  const kept = new Set<string>();
+  for (const rec of (await readPaths()).records.values()) {
+    if (isKept(rec)) kept.add(rec.hash);
+    else if (isAudioKind(rec.kind)) pathsOf.set(rec.hash, [...pathsOf.get(rec.hash) ?? [], rec.path]);
+  }
+  const candidates = (await audioRows())
+    .filter((row) => row.pinned === 0 && row.present === 1 && !kept.has(row.hash))
+    .sort((a, b) => a.mtime - b.mtime);
   let over = bytes;
-  if (over <= 0) return 0;
-  await withTxn(
-    [STORE_BLOBS, STORE_PATHS, STORE_AGG],
-    "readwrite",
-    async (txn) => {
-      const kept = await keptAudioHashes(txn);
-      const store = txn.objectStore(STORE_BLOBS);
-      const index = store.index(INDEX_LRU);
-      await forEachCursor<BlobRecord>(index, unpinnedLruRange(), (value) => {
-        if (over <= 0) return false;
-        if (value.pinned === 1 || !isAudioKind(value.kind) || kept.has(value.hash)) return true;
-        if (value.present !== 1) return true;
-        pending.push(value);
-        over -= value.bytes;
-        return true;
-      });
-      for (const rec of pending) {
-        const next: BlobRecord = { ...rec, present: 0 };
-        await idbRequest(store.put(next));
-        await applyCachedDelta(txn, rec, next);
+  let freed = 0;
+  for (let from = 0; from < candidates.length && over > 0; from += STEP) {
+    const step = candidates.slice(from, from + STEP);
+    const evicted = await withTxn([STORE_BLOBS, STORE_PATHS, STORE_AGG], "readwrite", async (txn) => {
+      const blobs = txn.objectStore(STORE_BLOBS);
+      const paths = txn.objectStore(STORE_PATHS);
+      const out: BlobRecord[] = [];
+      let left = over;
+      for (const { hash } of step) {
+        if (left <= 0) break;
+        const [row, ...records] = await Promise.all([
+          idbRequest(blobs.get(hash) as IDBRequest<BlobRecord | undefined>),
+          ...(pathsOf.get(hash) ?? []).map((path) =>
+            idbRequest(paths.get(path) as IDBRequest<PathRecord | undefined>)),
+        ]);
+        if (row?.pinned !== 0 || row.present !== 1) continue;
+        if (records.some((rec) => rec?.hash === hash && isKept(rec))) continue;
+        void blobs.put({ ...row, present: 0 } satisfies BlobRecord);
+        out.push(row);
+        left -= row.bytes;
       }
-    },
-  );
-  for (const rec of pending) enqueueCacheDelete(rec.hash);
-  return pending.length;
+      await applyCachedChanges(txn, out.map((row) => [row, { ...row, present: 0 }]));
+      return out;
+    });
+    for (const row of evicted) {
+      over -= row.bytes;
+      freed += 1;
+      enqueueCacheDelete(row.hash);
+    }
+  }
+  return freed;
 }
 
 /** User-facing audio cap. */
@@ -77,50 +86,27 @@ export async function evictUnpinnedAudioToFit(capBytes: number): Promise<number>
 
 /** Bytes of audio that only this device still has. */
 export async function keptAudioBytes(): Promise<number> {
-  return await withTxn([STORE_BLOBS, STORE_PATHS], "readonly", async (txn) => {
-    let bytes = 0;
-    for (const hash of await keptAudioHashes(txn)) {
-      const row = await idbRequest(
-        txn.objectStore(STORE_BLOBS).get(hash) as IDBRequest<BlobRecord | undefined>,
-      );
-      if (row?.present === 1) bytes += row.bytes;
-    }
-    return bytes;
-  });
+  const kept = new Set<string>();
+  for (const rec of (await readPaths()).records.values()) if (isKept(rec)) kept.add(rec.hash);
+  if (kept.size === 0) return 0;
+  return (await audioRows()).reduce(
+    (bytes, row) => row.present === 1 && kept.has(row.hash) ? bytes + row.bytes : bytes,
+    0,
+  );
 }
 
 /** The reader gives up the audio that the server lists no more. */
 export async function removeKeptAudio(): Promise<void> {
   await withWorklistLock(async () => {
-    const audio: string[] = [];
-    const dropped: PathRecord[] = [];
-    await withTxn([STORE_BLOBS, STORE_PATHS, STORE_AGG, STORE_META], "readwrite", async (txn) => {
-      const blobs = txn.objectStore(STORE_BLOBS);
-      const others = new Set<string>();
-      await forEachCursor<PathRecord>(txn.objectStore(STORE_PATHS), null, (rec) => {
-        if (rec.unlisted && (rec.kind === "audio" || rec.kind === "marks")) {
-          dropped.push(rec);
-          return;
-        }
-        others.add(rec.hash);
-        if (rec.next) others.add(rec.next.hash);
-      });
-      if (dropped.length === 0) return;
-      for (const rec of dropped) {
-        void txn.objectStore(STORE_PATHS).delete(rec.path);
-        if (others.has(rec.hash)) continue;
-        const row = await idbRequest(blobs.get(rec.hash) as IDBRequest<BlobRecord | undefined>);
-        if (!row) continue;
-        void blobs.delete(rec.hash);
-        await applyCachedDelta(txn, row, undefined);
-        if (isAudioKind(rec.kind)) audio.push(rec.hash);
-      }
-      await mutateWorklistInTxn(txn, (wl) => {
-        wl.evict.push(...audio.filter((hash) => !wl.evict.includes(hash)));
-      });
-    });
-    updatePathIndex(dropped.map(({ path }) => ({ path, record: undefined })));
-    await postEvictions(audio);
+    await hydratePathIndex();
+    const root = indexedRoot();
+    const dropped = [...pathRecords().values()].filter((rec) =>
+      rec.unlisted && (rec.kind === "audio" || rec.kind === "marks"));
+    for (const step of steps(dropped.map(({ path }) => ({ path, record: undefined })))) {
+      if (!await writeStep(step, pathRecords(), root)) break;
+      updatePathIndex(step);
+    }
+    await dropBodies(dropped.map(({ hash }) => hash).filter((hash) => !pathRecordForHash(hash)), root);
   });
 }
 
