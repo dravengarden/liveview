@@ -111,3 +111,14 @@ belongs in tag normalization. See
   (`src/check/gate.rs`, `src/main.rs`); callers must run it externally before
   publication to enforce production policy. This repository's sync command
   does not invoke it or establish that an external deployment did so.
+
+### req-pb0010: Offline document rendering
+
+`liveview render` MUST return the same page and block list as the workspace
+renderer, without publishing. Rust MUST check the package version and block
+contract before sending a document, bound worker count, request size and
+duration, and isolate a failed exchange to its named document. A document
+problem remains part of a successful preview.
+
+- Verified-by: `test:src/content/document.rs::mismatch_refuses_input`
+- Verified-by: `test:src/content/document.rs::a_failed_document_does_not_lose_the_next_one`

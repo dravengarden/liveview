@@ -40,5 +40,5 @@
       "@/*": ["src/*"]
     }
   },
-  "include": ["src", ".construct", "vite.config.ts", "scripts"]
+  "include": ["worker", "src", ".construct", "vite.config.ts", "scripts"]
 }
