@@ -16,6 +16,7 @@ Run `nix develop -c just spec-check` to validate the specification and documenta
 - [Content replica](architecture/content-replica.md) — Content identity, manifest ingestion and offline resolution for browser and native readers.
 - [Native host](architecture/native-host.md) — Stable local document origin, thin native v1 interface and backward-compatible deployment integration.
 - [Server and storage](architecture/server-storage.md) — Server delivery, persistence, preview, and HTTP request policy.
+- [TypeScript](architecture/typescript.md) — How reader TypeScript expresses failures, parsing, dependencies, resources and time, with Effect as the default and its limits.
 - [Web modules](architecture/web-modules.md) — Dependency direction, shared domain modules and acyclic imports across the web reader sources.
 
 ## specs/decisions
