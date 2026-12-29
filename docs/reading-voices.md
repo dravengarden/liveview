@@ -56,8 +56,8 @@ JSON body `{ "rendition": "text", "speech": { "voices": [...],
 "default_voice": "kokoro:af_heart" } }`. Omit `rendition` for book defaults;
 add `chapter: "en/22-practice-dialogues.md"` for an article override. Library
 defaults use `GET/PUT /api/speech-defaults` with the policy itself as the body.
-The server makes audio only for books whose audio is on. The switch is on the
-playback sheet, and `PUT /api/audio/<slug>` with `{"on": true}` sets it. On makes
+The server makes audio only for books whose audio is on. The switch is in the
+contents of a book and on the playback sheet, and `PUT /api/audio/<slug>` with `{"on": true}` sets it. On makes
 what is missing, beginning with the chapter that is open. Off stops the work and
 keeps every recording: it still plays, online and offline. A new book is on
 unless its manifest says `generation = "on_demand"` under `[speech]`; later

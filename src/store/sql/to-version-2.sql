@@ -9,6 +9,8 @@ SELECT s.book_slug, s.rendition, s.lang, s.rel_path, s.profile, s.recipe, c.spee
 FROM speech_audio s JOIN chapters c USING (book_slug, rendition, lang, rel_path)
 WHERE s.status = 'ready' AND s.content_hash = c.content_hash AND c.speech_hash IS NOT NULL;
 
+ALTER TABLE books ADD COLUMN audio_set_at INTEGER NOT NULL DEFAULT 0;
+
 -- The lists of voices name the switch now.
 UPDATE server_state SET content_epoch = content_epoch + 1 WHERE id = 1;
 

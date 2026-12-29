@@ -7,7 +7,8 @@ import { audioCacheWake, downloadPolicy } from "@/signals.ts";
 import type { BookAudioPlan } from "./book-plan.domain";
 import { audioCacheAvailable, audioPreloader } from "./cache";
 import { type AudioPreloader, audioPreloadStrategy } from "./preload";
-import { type AudioDownloadEnvironment, audioPreloadOrder } from "./preload.domain";
+import { mobileDataAllowed } from "./mobile-data";
+import { type AudioDownloadEnvironment, audioPreloadPlan } from "./preload.domain";
 
 type Preloader = Pick<
   AudioPreloader,
@@ -32,9 +33,10 @@ export function bookPreloadDriver(preloader: Preloader, available: () => boolean
     owner = self;
     const configure = (): void => {
       const jobs = plan.jobs.map(job => ({ ...job, bytes: job.bytes || pathRecordForHash(job.hash)?.bytes || 0 }));
-      preloader.configure(jobs, audioPreloadOrder(plan.paths, plan.focus, audioPreloadStrategy()), {
-        blocked: downloadsBlocked(), capBytes: capBytesPref(),
-      });
+      const book = plan.paths[0]?.split("/", 1)[0] ?? "";
+      const onRequest = nativeNetworkClass() === "cell" && !mobileDataAllowed(book);
+      const { order, later } = audioPreloadPlan(plan.paths, plan.focus, audioPreloadStrategy(), onRequest);
+      preloader.configure(jobs, order, { blocked: downloadsBlocked(), capBytes: capBytesPref(), later });
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = (): void => {

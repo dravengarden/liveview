@@ -394,8 +394,11 @@ WHERE profile <> '' AND (?1 IS NULL OR book_slug = ?1) AND (?2 IS NULL OR rendit
 -- name: audio_on  (?1 book)
 SELECT audio_on FROM books WHERE slug = ?1;
 
--- name: audio_switch  (?1 book, ?2 on)
-UPDATE books SET audio_on = ?2 WHERE slug = ?1 AND audio_on <> ?2;
+-- name: audio_switched_after  (?1 book, ?2 when)
+SELECT audio_set_at FROM books WHERE slug = ?1 AND audio_set_at > ?2;
+
+-- name: audio_switch  (?1 book, ?2 on, ?3 when)
+UPDATE books SET audio_on = ?2, audio_set_at = ?3 WHERE slug = ?1 AND audio_set_at <= ?3;
 
 -- Switching off ends the work and keeps what it made.
 -- name: audio_drop_unfinished  (?1 book)
@@ -458,7 +461,7 @@ WHERE b.audio_on = 1 AND c.file_type = 'markdown' AND c.speech_hash IS NOT NULL;
 
 -- name: speech_sources  (?1 book)
 SELECT c.rendition, c.lang, c.rel_path, c.audio_voice, c.audio_hash, c.marks_hash,
-    a.size AS audio_size, j.status AS job_status
+    a.size AS audio_size, j.status AS job_status, c.speech_hash IS NULL AS silent
 FROM chapters c
 LEFT JOIN assets a ON a.content_hash = c.audio_hash
 LEFT JOIN speech_jobs j ON j.book_slug = c.book_slug AND j.rendition = c.rendition

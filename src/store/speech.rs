@@ -41,6 +41,8 @@ pub struct SpeechSource {
     pub audio_size: Option<i64>,
     /// The state of the work on the default voice, while there is some.
     pub job_status: Option<String>,
+    /// Nothing in it is spoken, so it never gets audio.
+    pub silent: bool,
 }
 
 /// The settings that apply to one rendition, and when they were read.

@@ -106,16 +106,23 @@ pub(crate) async fn speech_book(state: &AppState, slug: &str) -> Result<serde_js
             } else {
                 options.bitrate_kbps.unwrap_or(96)
             };
-            chapters.push(serde_json::json!({"id":format!("{rendition}/{}/{}",source.lang,source.rel_path),"default_voice":default,"voices":choices,"effective":{"default_voice":default,"bitrate_kbps":bitrate,"speed_percent":options.speed_percent.unwrap_or(100),"sources":effective.sources},"encoding":{"container":"caf","codec":"mp3","sample_rate_hz":24000,"channels":1,"bitrate_kbps":bitrate,"speed_percent":options.speed_percent.unwrap_or(100)}}));
+            let mut chapter = serde_json::json!({"id":format!("{rendition}/{}/{}",source.lang,source.rel_path),"default_voice":default,"voices":choices,"effective":{"default_voice":default,"bitrate_kbps":bitrate,"speed_percent":options.speed_percent.unwrap_or(100),"sources":effective.sources},"encoding":{"container":"caf","codec":"mp3","sample_rate_hz":24000,"channels":1,"bitrate_kbps":bitrate,"speed_percent":options.speed_percent.unwrap_or(100)}});
+            if source.silent {
+                chapter["silent"] = true.into();
+            }
+            chapters.push(chapter);
         }
     }
     let mut installed = Vec::new();
     if std::env::var_os("LIVEVIEW_KOKORO_TTS_CMD").is_some() {
         installed.extend(["kokoro:af_heart", "kokoro:af_bella"]);
     }
-    Ok(
-        serde_json::json!({"audio_on":audio_on,"chapters":chapters,"policies":policies,"installed_voices":installed,"bitrates_kbps":[32,48,64,96,128,160]}),
-    )
+    let mut book = serde_json::json!({"audio_on":audio_on,"chapters":chapters,"policies":policies,"installed_voices":installed,"bitrates_kbps":[32,48,64,96,128,160]});
+    if state.tts_cmd.is_none() {
+        // A reader then offers no audio that nobody would make.
+        book["speech_engine"] = false.into();
+    }
+    Ok(book)
 }
 
 #[derive(serde::Deserialize)]
@@ -195,7 +202,7 @@ pub(crate) async fn api_set_speech(
         && let Some(generation) = request.speech.options.generation
         && let Err(error) = state
             .store
-            .set_audio(&slug, generation == speech::Generation::All, None)
+            .set_audio(&slug, generation == speech::Generation::All, None, None)
             .await
     {
         return store_unavailable("audio switch", error);
@@ -232,10 +239,15 @@ pub(crate) struct AudioSwitch {
     /// The chapter to begin with, as `<rendition>/<language>/<path>`.
     #[serde(default)]
     first: Option<String>,
+    /// When the reader chose, for a request that waited on the device.
+    #[serde(default)]
+    ts: Option<i64>,
 }
 
 /// `PUT /api/audio/<slug>`: whether the server makes audio for this book. On
-/// queues what is missing; off ends the work and keeps every recording.
+/// queues what is missing and what failed; off ends the work and keeps every
+/// recording. Like the other writes of a reader it answers 204 whether it was
+/// stored or lost to a newer choice.
 pub(crate) async fn api_set_audio(
     State(state): State<SharedState>,
     axum::extract::Path(slug): axum::extract::Path<String>,
@@ -249,7 +261,11 @@ pub(crate) async fn api_set_audio(
         (Some(rendition), Some(lang), Some(path)) => Some((rendition, lang, path)),
         _ => None,
     };
-    if let Err(error) = state.store.set_audio(&slug, request.on, first).await {
+    if let Err(error) = state
+        .store
+        .set_audio(&slug, request.on, first, request.ts)
+        .await
+    {
         return store_unavailable("audio switch", error);
     }
     let changed = WsMessage::ChapterReady {
@@ -259,7 +275,7 @@ pub(crate) async fn api_set_audio(
         path: None,
     };
     let _ = state.tx.send(changed.to_frame());
-    Json(serde_json::json!({ "on": request.on })).into_response()
+    StatusCode::NO_CONTENT.into_response()
 }
 
 #[derive(serde::Deserialize)]

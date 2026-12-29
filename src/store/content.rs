@@ -161,12 +161,14 @@ pub trait ContentStore: Send + Sync {
     }
 
     /// Switch the audio of a book, beginning with one chapter (rendition,
-    /// language, path).
+    /// language, path). `ts` is when the reader chose; an older choice than the
+    /// last one changes nothing.
     async fn set_audio(
         &self,
         _book: &str,
         _on: bool,
         _first: Option<super::jobs::ChapterOf<'_>>,
+        _ts: Option<i64>,
     ) -> Result<(), String> {
         Err("Audio cannot be switched in preview".into())
     }

@@ -58,7 +58,8 @@ export interface SpeechSettingsViewProps {
     readonly onChange: (scope: string) => void;
   };
   readonly inheritHint: string;
-  readonly generation: OverrideField;
+  /** Only for a server without an audio switch for each book. */
+  readonly generation: OverrideField | undefined;
   readonly voice: OverrideField;
   readonly bitrate: OverrideField;
   readonly currentBitrate: string;
@@ -168,7 +169,14 @@ export function SpeechSettingsView(props: SpeechSettingsViewProps): React.JSX.El
         </Select>
       </FormControl>
       <Typography variant="caption" color="text.secondary">{props.inheritHint}</Typography>
-      <OverrideSelect name="generation" testId="speech-generation" field={props.generation} disabled={disabled} />
+      {props.generation && (
+        <OverrideSelect
+          name="generation"
+          testId="speech-generation"
+          field={props.generation}
+          disabled={disabled}
+        />
+      )}
       <OverrideSelect name="default" testId="speech-default-voice" field={props.voice} disabled={disabled} />
       <OverrideSelect name="bitrate" testId="speech-bitrate" field={props.bitrate} disabled={disabled} />
       <Typography variant="caption" color="text.secondary">{props.currentBitrate}</Typography>

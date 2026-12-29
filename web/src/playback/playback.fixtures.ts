@@ -1,6 +1,7 @@
 import { mergeFixtures, valueFixture } from "@construct/core";
 import { type Context, Effect, Stream } from "effect";
 import { memoryStore } from "@/_store/store.domain.ts";
+import type { BookAudio } from "@/audio/book-audio.domain.ts";
 import type { AudioReadAlong, AudioTime, NowPlaying, Track } from "@/audio/playback.domain.ts";
 import type {
   SpeechCatalog,
@@ -12,6 +13,7 @@ import { Reachability } from "@/sync/sync.service.ts";
 import type { PlaybackCommands, PlaybackTransport } from "./playback.domain.ts";
 import {
   Artwork,
+  BookNarration,
   OfflineAudio,
   Playback,
   SpeechPolicies,
@@ -143,12 +145,17 @@ export const Covers = valueFixture(Artwork, {
 
 const Noon = valueFixture(WaitingClock, { now: memoryStore(NOON) });
 
+/** A server without the audio switch: the everyday case has nothing to tell. */
+export const narrating = (audio: BookAudio | null) =>
+  valueFixture(BookNarration, { audio: () => memoryStore(audio), request: () => Effect.void });
+
 export const Offline = valueFixture(OfflineAudio, {
   available: false,
   cacheStates: memoryStore(new Map()),
   contents: () => Stream.empty,
   voicePreference: () => memoryStore(null),
   retryFailed: Effect.void,
+  allowMobileData: () => Effect.void,
   preload: () => Effect.never,
   syncLibrary: Effect.never,
 });
@@ -182,7 +189,7 @@ const Online = valueFixture(Reachability, {
   downloadedText: memoryStore(null),
 });
 /** What every playback surface reads besides the engine. */
-export const Around = mergeFixtures(mergeFixtures(Covers, Noon), Online);
+export const Around = mergeFixtures(mergeFixtures(Covers, Noon), mergeFixtures(Online, narrating(null)));
 const Surroundings = mergeFixtures(Around, mergeFixtures(Offline, Policies));
 const showing = (state: Partial<EngineState>) =>
   mergeFixtures(engine({ ...PLAYING_STATE, ...state }).fixture, Surroundings);
@@ -198,6 +205,15 @@ const NO_TIMELINE: AudioTime = { currentTime: 0, duration: 0, currentProgress: 0
 
 /** The everyday case: the second chapter of twelve, a quarter in. */
 export const Playing = showing({});
+/** The server makes the audio of the book meanwhile. */
+export const MakingAudio = mergeFixtures(
+  Playing,
+  narrating({
+    on: true,
+    waiting: false,
+    editions: { "audio/en": { total: 45, done: 3, working: 42, failed: 0 } },
+  }),
+);
 export const Paused = showing({ transport: PAUSED });
 /** Nothing was opened yet. */
 export const Nothing = showing(IDLE_STATE);

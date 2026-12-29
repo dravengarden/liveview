@@ -5,6 +5,7 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Exit } from "effect";
 import { type ReactNode, type RefObject, useCallback, useRef, useState } from "react";
+import { bookAudioState } from "@/audio/book-audio.domain.ts";
 import { fmtTime, type NowPlaying, RATES } from "@/audio/playback.domain.ts";
 import { fmtSleep, SLEEP_MINUTES } from "@/audio/sleep-timer.domain.ts";
 import type { SpeechOptions } from "@/audio/voice-model.domain.ts";
@@ -25,6 +26,8 @@ import {
 } from "@/ui/SelectChip.view.tsx";
 import { useAudioTime, useWaitingTime } from "./audio-time.ts";
 import { AudiobookPlayerView } from "./audiobook-player.view.tsx";
+import { bookAudioTexts } from "./book-audio-texts.domain.ts";
+import { BookAudioView } from "./book-audio.view.tsx";
 import { useBookCover } from "./book-cover.ts";
 import { useFollowScroll } from "./follow-scroll.ts";
 import { PlaybackBarView, type PlaybackFollow } from "./playback-bar.view.tsx";
@@ -32,12 +35,14 @@ import { CLOSED_SHEET } from "./playback-sheet.domain.ts";
 import { PlaybackSheetView } from "./playback-sheet.view.tsx";
 import type { PlaybackTransport } from "./playback.domain.ts";
 import {
+  bookAudio,
   openPlaybackSheet,
   playbackCommands,
   playbackPreparation,
   playbackReadAlong,
   playbackSheet,
   playbackTransport,
+  requestBookAudio,
 } from "./playback.model.ts";
 import { preparationStatus } from "./preparation.domain.ts";
 import { ElapsedLabel, PlaybackPreparationView } from "./playback-preparation.view.tsx";
@@ -307,7 +312,7 @@ function SpeechSettings({ np }: { readonly np: NowPlaying }): ReactNode {
         onChange: (value) => chooseScope(value as SpeechScope),
       }}
       inheritHint={t("speech.inheritanceHint")}
-      generation={{
+      generation={catalog?.audio_on === undefined ? {
         label: t("speech.automatic"),
         value: options.generation ?? "",
         choices: [
@@ -317,7 +322,7 @@ function SpeechSettings({ np }: { readonly np: NowPlaying }): ReactNode {
         ],
         onChange: (value) =>
           set("generation", (value || undefined) as SpeechOptions["generation"]),
-      }}
+      } : undefined}
       voice={{
         label: t("speech.defaultVoice"),
         value: options.default_voice ?? "",
@@ -406,6 +411,27 @@ function SpeechSettings({ np }: { readonly np: NowPlaying }): ReactNode {
   );
 }
 
+/** The audio switch of the playing book. */
+function BookAudio({ np }: { readonly np: NowPlaying }): ReactNode {
+  const { t } = useAtomValue(i18n);
+  const audio = useAtomValue(bookAudio(np.bookSlug));
+  const request = useAtomSet(requestBookAudio);
+  const state = bookAudioState(audio, np.rendition, np.lang);
+  if (!state) return null;
+  const { text, failed, actions } = bookAudioTexts(state, t);
+  const first = `${np.rendition}/${np.lang}/${np.chapterPath.replace(`${np.bookSlug}/`, "")}`;
+  return (
+    <BookAudioView
+      text={text}
+      failed={failed}
+      actions={actions.map(({ label, on }) => ({
+        label,
+        onClick: () => request({ slug: np.bookSlug, request: { on, first } }),
+      }))}
+    />
+  );
+}
+
 function SheetCover({ slug }: { readonly slug: string }): ReactNode {
   return <CoverTileView {...useBookCover(slug)} size={56} />;
 }
@@ -487,6 +513,7 @@ export function PlaybackSheetConnector(
             onReplay={replaySentence}
           />
         )}
+        bookAudio={open && <BookAudio np={nowPlaying} />}
         settings={settingsOpen && (
           <SpeechSettings
             key={`${nowPlaying.chapterPath}:${nowPlaying.rendition}:${nowPlaying.lang}`}

@@ -9,6 +9,7 @@ import {
   failures,
   Generating,
   Huge,
+  MakingAudio,
   Nothing,
   Paused,
   Playing,
@@ -84,6 +85,10 @@ export const Sheet = meta.story({
 });
 export const SheetPaused = meta.story({
   ...scene({ fixtureName: "paused", fixtures: Paused, atoms: opened() }),
+  render: () => <PlaybackSheetConnector onGoToNowPlaying={nothing} />,
+});
+export const SheetMakingAudio = meta.story({
+  ...scene({ fixtureName: "making-audio", fixtures: MakingAudio, atoms: opened() }),
   render: () => <PlaybackSheetConnector onGoToNowPlaying={nothing} />,
 });
 export const SheetHuge = meta.story({

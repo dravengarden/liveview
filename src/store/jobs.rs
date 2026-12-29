@@ -244,24 +244,29 @@ impl SqliteStore {
     }
 
     /// Switch the audio of `book`. On queues every chapter without audio, `first`
-    /// at the head; off drops the work that is not finished. Ready audio stays
-    /// either way. The devices learn of the switch with the next manifest.
+    /// at the head, and what failed once more; off drops the work that is not
+    /// finished. Ready audio stays either way. The devices learn of the switch with
+    /// the next manifest. A choice older than the last one is dropped: it waited on
+    /// a device without a network.
     pub(super) async fn switch_audio(
         &self,
         book: &str,
         on: bool,
         first: Option<ChapterOf<'_>>,
+        at: i64,
     ) -> Result<(), String> {
-        if self.is_audio_on(book).await? != on {
-            self.db
-                .batch(vec![
-                    statement("audio_switch").bind(book).bind(on),
-                    statement("audio_drop_unfinished").bind(book),
-                    statement("epoch_move"),
-                ])
-                .await?;
+        let later = statement("audio_switched_after").bind(book).bind(at);
+        if self.db.row::<(i64,)>(later).await?.is_some() {
+            return Ok(());
         }
+        let mut batch = vec![statement("audio_switch").bind(book).bind(on).bind(at)];
+        if self.is_audio_on(book).await? != on {
+            batch.push(statement("audio_drop_unfinished").bind(book));
+            batch.push(statement("epoch_move"));
+        }
+        self.db.batch(batch).await?;
         if on {
+            self.retry_jobs(Some(book)).await?;
             self.queue_from(Some(book), first).await?;
         }
         Ok(())
@@ -1033,7 +1038,7 @@ mod tests {
         assert!(finish(&store, &job, "good").await);
         let running = claim(&store).await.unwrap();
         let before = root(&store).await;
-        store.set_audio("b", false, None).await.unwrap();
+        store.set_audio("b", false, None, None).await.unwrap();
         assert_ne!(root(&store).await, before, "devices learn of the switch");
         assert!(jobs(&store).await.is_empty());
         assert!(!finish(&store, &running, "late").await);
@@ -1049,18 +1054,30 @@ mod tests {
         assert!(jobs(&store).await.is_empty());
         // The same again is no change.
         let before = root(&store).await;
-        store.set_audio("b", false, None).await.unwrap();
+        store.set_audio("b", false, None, None).await.unwrap();
         assert_eq!(root(&store).await, before);
         // On again: from the chapter that the reader has open.
         let first = ("text", "en", "02.md");
-        store.set_audio("b", true, Some(first)).await.unwrap();
+        store.set_audio("b", true, Some(first), None).await.unwrap();
         let order: Vec<_> = jobs(&store).await.into_iter().map(|j| (j.0, j.3)).collect();
         let want = [("01.md", EARLIER), ("02.md", ASKED), ("03.md", NEXT)];
         assert_eq!(order, want.map(|(path, n)| (path.to_owned(), n)));
         assert_eq!(claim(&store).await.unwrap().rel_path, "02.md");
         // An unknown book is not switched on.
-        store.set_audio("none", true, None).await.unwrap();
+        store.set_audio("none", true, None, None).await.unwrap();
         assert!(!store.audio_on("none").await.unwrap());
+        // A choice that waited on a device loses to a later one.
+        let earlier = Some(now_millis() - 60_000);
+        store.set_audio("b", false, None, earlier).await.unwrap();
+        assert!(store.audio_on("b").await.unwrap());
+        // Asked for again: what failed gets another try.
+        let failed = "UPDATE speech_jobs SET status = 'failed', attempts = 4";
+        sqlx::query(failed)
+            .execute(store.db().pool())
+            .await
+            .unwrap();
+        store.set_audio("b", true, None, None).await.unwrap();
+        assert!(jobs(&store).await.iter().all(|job| job.2 == "queued"));
     }
 
     #[tokio::test]

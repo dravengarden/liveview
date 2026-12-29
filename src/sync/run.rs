@@ -1599,7 +1599,7 @@ mod tests {
         assert!(!site.store.audio_on("ebb").await.unwrap());
         declare("ebb", "generation = \"all\"");
         assert_eq!(site.sync().await.enqueued, 0, "readers own it afterwards");
-        site.store.set_audio("ebb", true, None).await.unwrap();
+        site.store.set_audio("ebb", true, None, None).await.unwrap();
         let audio = site.store.put_blob(vec![1], "audio/x-caf").await.unwrap();
         while let Some(job) = site.store.claim_job(false).await.unwrap() {
             assert!(site.store.finish_job(&job, &audio, &audio).await.unwrap());

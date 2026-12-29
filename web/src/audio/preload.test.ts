@@ -4,6 +4,7 @@ import { createRetryLimits, RETRY_FIRST_MS, type RetryLimits } from "../retry-li
 import { AudioPreloader, audioPreloadStrategy, DownloadInterrupted } from "./preload";
 import {
   audioPreloadOrder,
+  audioPreloadPlan,
   type AudioDownload,
   type AudioDownloadEnvironment,
 } from "./preload.domain";
@@ -109,6 +110,35 @@ test("network policy blocks downloads, then resumes; cap reserves in-flight byte
   await settle();
   await h.loader.tick();
   assert.equal(h.loader.states.get("hash-c"), "storage-full");
+});
+
+test("on mobile data the rest of a book waits until the reader asks for it", async () => {
+  const spine = ["a", "b", "c", "d", "e"];
+  const jobs = spine.map(p => job(p));
+  const { order, later } = audioPreloadPlan(spine, "b", "book", true);
+  assert.deepEqual(order, ["b", "c", "d"]);
+  assert.deepEqual([...later], ["a", "e"]);
+  const h = harness();
+  h.loader.configure(jobs, order, { ...allowed, later });
+  for (const path of order) {
+    await h.loader.tick();
+    h.pending.get(path)?.resolve();
+    await settle();
+  }
+  await h.loader.tick();
+  assert.deepEqual(h.started, order);
+  assert.equal(h.loader.states.get("hash-e"), "waiting-consent");
+  assert.equal(h.loader.nextWakeDelay(), null);
+
+  // Asked for, or on Wi-Fi.
+  const whole = audioPreloadPlan(spine, "b", "book", false);
+  assert.deepEqual(whole.order, audioPreloadOrder(spine, "b", "book"));
+  h.loader.configure(jobs, whole.order, { ...allowed, later: whole.later });
+  await h.loader.tick();
+  assert.deepEqual(h.started.slice(3), ["a", "e"]);
+  // The reader's own strategy says less than that already.
+  assert.deepEqual(audioPreloadPlan(spine, "b", "ahead", true).order, ["b", "c", "d"]);
+  assert.deepEqual(audioPreloadPlan(spine, "b", "off", true).order, []);
 });
 
 test("failed downloads back off without starving the remaining chapters", async () => {

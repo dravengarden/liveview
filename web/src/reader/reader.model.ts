@@ -6,12 +6,13 @@ import { Effect, Stream } from "effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { AppRuntime } from "@/app-runtime.ts";
 import { serviceAtom, storeAtom, writableStoreAtom } from "@/app/store-atom.ts";
+import { type BookAudioState, bookAudioState } from "@/audio/book-audio.domain.ts";
 import { type BookAudioPlan, bookAudioPlan } from "@/audio/book-plan.domain.ts";
 import { contentsAudio } from "@/audio/contents.domain.ts";
 import type { NowPlaying, Track } from "@/audio/playback.domain.ts";
 import { I18n } from "@/i18n/i18n.service.ts";
 import { Shelf } from "@/library/library.service.ts";
-import { OfflineAudio, Playback } from "@/playback/playback.service.ts";
+import { BookNarration, OfflineAudio, Playback } from "@/playback/playback.service.ts";
 import { findNode, flattenTracks } from "@/readerTree.domain";
 import { DevicePreferences } from "@/settings/settings.service.ts";
 import { LiveUpdates, Reachability } from "@/sync/sync.service.ts";
@@ -261,6 +262,20 @@ export const chapterAudio = Atom.make((get) => {
     loaded?.chapterPath,
   );
 });
+
+const bookAudio = Atom.family((slug: string) =>
+  storeAtom("open book audio", Effect.map(BookNarration, (s) => s.audio(slug)))
+);
+/** Whether the server makes the audio of the open edition, and how far it is.
+ *  Reading it asks the server, so read it only where it is on screen. */
+export const openBookAudio: Atom.Atom<BookAudioState | null> = Atom.make((get) => {
+  const slug = get(openSlug);
+  return slug === null
+    ? null
+    : bookAudioState(get(bookAudio(slug)), get(shownRendition), get(shownLang));
+});
+/** In its place while the contents are off screen. */
+export const noBookAudio = Atom.make((): BookAudioState | null => null);
 
 /** Offline: whether a chapter of the open book is not on this device. Undefined
  *  while every chapter opens. */

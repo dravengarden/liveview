@@ -170,7 +170,8 @@ export class AudioPreloader {
       this.states.set(job.hash, this.environment.blocked ??
         (this.active.has(job.hash) ? "downloading"
           : this.retryAt(job.hash) > this.deps.now() ? "failed"
-          : wanted.has(job.path) ? "queued" : "not-cached"));
+          : wanted.has(job.path) ? "queued"
+          : this.environment.later?.has(job.path) ? "waiting-consent" : "not-cached"));
     }
     const candidates = this.order.flatMap(path => {
       const job = jobs.get(path);

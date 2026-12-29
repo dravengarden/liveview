@@ -406,8 +406,9 @@ impl ContentStore for SqliteStore {
         book: &str,
         on: bool,
         first: Option<ChapterOf<'_>>,
+        ts: Option<i64>,
     ) -> Result<(), String> {
-        self.switch_audio(book, on, first).await
+        self.switch_audio(book, on, first, write_time(ts)).await
     }
 
     async fn get_site_tree(&self, rendition: &str) -> Result<Option<String>, String> {

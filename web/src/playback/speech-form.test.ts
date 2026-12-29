@@ -36,6 +36,14 @@ test("a chapter stored as a bare voice is a default voice", () => {
   });
 });
 
+test("a server with a switch for each book is not told the old setting", () => {
+  const catalog = structuredClone(CATALOG);
+  catalog.policies["audio"]!.book.generation = "all";
+  assert.equal(speechForm(catalog, target, "book").options.generation, "all");
+  catalog.audio_on = true;
+  assert.equal("generation" in speechForm(catalog, target, "book").options, false);
+});
+
 test("an option is overridden or inherited, and a default voice stays available", () => {
   const form = { options: { voices: ["a"] }, words: "", speakers: "" };
   assert.deepEqual(withOption(form, "default_voice", "b").options, {

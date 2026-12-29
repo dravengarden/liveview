@@ -1,17 +1,28 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { i18n } from "@/i18n/i18n.model.ts";
-import { audioCache, playbackTransport, retryAudioDownloads } from "@/playback/playback.model.ts";
+import { bookAudioTexts } from "@/playback/book-audio-texts.domain.ts";
+import {
+  allowMobileAudio,
+  audioCache,
+  playbackTransport,
+  requestBookAudio,
+  retryAudioDownloads,
+} from "@/playback/playback.model.ts";
 import { allExpanded, bookAudioCache, clockText, contentsNodes, deployStamps } from "./contents.domain.ts";
 import { mountContents } from "./contents.model.ts";
 import { ContentsHeader } from "./ContentsHeader.view.tsx";
+import type { BookAudioViewProps } from "@/playback/book-audio.view.tsx";
 import { ContentsTree } from "./ContentsTree.view.tsx";
 import {
   chapterAudio,
   contentsTree,
   loadedHere,
+  noBookAudio,
   openBook,
+  openBookAudio,
   openLangs,
+  openSlug,
   playingPath,
   readerLocation,
   readerNavigation,
@@ -33,6 +44,26 @@ function RowClock({ visible }: { readonly visible: boolean }): ReactNode {
   return `${t(playing ? "sidebar.playing" : "sidebar.paused")} · ${clockText(currentTime)} / ${
     clockText(duration)
   } · ${remaining}`;
+}
+
+/** The switch of the book for the contents; nothing once all of it is made. */
+function useBookAudioSwitch(visible: boolean): BookAudioViewProps | null {
+  const { t } = useAtomValue(i18n);
+  const { path, rendition, lang } = useAtomValue(readerLocation);
+  const slug = useAtomValue(openSlug);
+  const state = useAtomValue(visible ? openBookAudio : noBookAudio);
+  const request = useAtomSet(requestBookAudio);
+  if (slug === null || path === null || state === null || state.kind === "made") return null;
+  const { text, failed, actions } = bookAudioTexts(state, t);
+  return {
+    text,
+    failed,
+    actions: actions.map(({ label, on }) => ({
+      label,
+      onClick: () =>
+        request({ slug, request: { on, first: `${rendition}/${lang}/${path.slice(slug.length + 1)}` } }),
+    })),
+  };
 }
 
 export interface ContentsConnectorProps {
@@ -60,6 +91,7 @@ export function ContentsConnector(
   const loadedPath = useAtomValue(loadedHere)?.chapterPath ?? null;
   const cache = useAtomValue(audioCache);
   const retryAudio = useAtomSet(retryAudioDownloads);
+  const allowMobile = useAtomSet(allowMobileAudio);
   const [atoms] = useState(mountContents);
   const pane = useAtomValue(atoms.pane);
   const expanded = useAtomValue(atoms.expanded);
@@ -82,6 +114,7 @@ export function ContentsConnector(
     selected.current();
   }, [openChapter]);
   const clock = useMemo(() => <RowClock visible={visible} />, [visible]);
+  const bookSwitch = useBookAudioSwitch(visible);
   const downloads = cache && audio.size > 0 ? bookAudioCache(audio, cache) : null;
 
   return (
@@ -105,6 +138,7 @@ export function ContentsConnector(
             reveal: t("sidebar.reveal"),
             language: t("sidebar.language"),
             retry: t("audioCache.retry"),
+            useMobileData: t("audioCache.useMobileData"),
           }}
           persistent={persistent}
           allExpanded={allExpanded(tree, expanded)}
@@ -117,8 +151,11 @@ export function ContentsConnector(
           audioCache={downloads && {
             summary: t("audioCache.book", { done: downloads.done, total: downloads.total }),
             failed: downloads.failed,
+            waiting: downloads.waiting,
           }}
           onRetryAudio={() => retryAudio()}
+          onUseMobileData={() => book && allowMobile(book.slug)}
+          bookAudio={bookSwitch}
         />
       }
     />

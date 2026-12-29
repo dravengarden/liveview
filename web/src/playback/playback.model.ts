@@ -8,7 +8,15 @@ import {
   openedSheet,
   type PlaybackSheetState,
 } from "./playback-sheet.domain.ts";
-import { Artwork, OfflineAudio, Playback, SleepDefault, WaitingClock } from "./playback.service.ts";
+import type { AudioRequest } from "@/audio/book-audio.domain.ts";
+import {
+  Artwork,
+  BookNarration,
+  OfflineAudio,
+  Playback,
+  SleepDefault,
+  WaitingClock,
+} from "./playback.service.ts";
 
 /** Loaded chapter, queue, play state, rate, sleep timer and voices. */
 export const playbackTransport = storeAtom(
@@ -82,6 +90,17 @@ export const audioCache = Atom.make((get) => get(keepsAudio) ? get(cacheStates) 
 export const retryAudioDownloads = AppRuntime.fn((_: void) =>
   tracked("retry audio downloads", Effect.flatMap(OfflineAudio, (s) => s.retryFailed))
 );
+export const allowMobileAudio = AppRuntime.fn((book: string) =>
+  tracked("allow audio on mobile data", Effect.flatMap(OfflineAudio, (s) => s.allowMobileData(book)))
+);
+
+/** The audio that the server makes for a book. */
+export const bookAudio = Atom.family((slug: string) =>
+  storeAtom("book audio", Effect.map(BookNarration, (s) => s.audio(slug)))
+);
+export const requestBookAudio = AppRuntime.fn((
+  { slug, request }: { readonly slug: string; readonly request: AudioRequest },
+) => tracked("request book audio", Effect.flatMap(BookNarration, (s) => s.request(slug, request))));
 
 /** Mounted once by the app: keeps the offline audio library in sync. */
 export const libraryAudioSync = persistent(AppRuntime.atom(

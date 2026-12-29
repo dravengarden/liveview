@@ -13,6 +13,7 @@ import {
   UnfoldLess as CollapseAllIcon,
   UnfoldMore as ExpandAllIcon,
 } from "@mui/icons-material";
+import { BookAudioView, type BookAudioViewProps } from "@/playback/book-audio.view.tsx";
 import type { LangInfo } from "@/types/content.domain";
 
 export interface ContentsHeaderProps {
@@ -23,6 +24,7 @@ export interface ContentsHeaderProps {
     readonly reveal: string;
     readonly language: string;
     readonly retry: string;
+    readonly useMobileData: string;
   };
   /** The persistent desktop pane owns the compact heading; temporary mobile
    *  navigation gets its labelled back/close header from NavShell instead. */
@@ -36,8 +38,17 @@ export interface ContentsHeaderProps {
   readonly currentLang: string;
   readonly onSwitchLang: (lang: string) => void;
   /** How much of the audio is on this device, or null where it is not tracked. */
-  readonly audioCache: { readonly summary: string; readonly failed: boolean } | null;
+  readonly audioCache: {
+    readonly summary: string;
+    readonly failed: boolean;
+    /** The rest waits for the reader's word to use mobile data. */
+    readonly waiting: boolean;
+  } | null;
   readonly onRetryAudio: () => void;
+  readonly onUseMobileData: () => void;
+  /** Whether the server makes audio for the book; null when there is nothing to
+   *  tell or to ask for. */
+  readonly bookAudio: BookAudioViewProps | null;
 }
 
 /** The controls above the contents: expand, reveal, the language switcher and
@@ -54,6 +65,8 @@ export function ContentsHeader({
   onSwitchLang,
   audioCache,
   onRetryAudio,
+  onUseMobileData,
+  bookAudio,
 }: ContentsHeaderProps): ReactNode {
   return (
     <>
@@ -153,6 +166,12 @@ export function ContentsHeader({
         </Box>
       )}
 
+      {bookAudio && (
+        <Box sx={{ px: 2.5, py: 0.75, borderBottom: 1, borderColor: "divider" }}>
+          <BookAudioView {...bookAudio} />
+        </Box>
+      )}
+
       {audioCache && (
         <Box
           data-testid="book-audio-cache"
@@ -174,6 +193,9 @@ export function ContentsHeader({
           </Typography>
           {audioCache.failed && (
             <Button size="small" onClick={onRetryAudio}>{labels.retry}</Button>
+          )}
+          {audioCache.waiting && (
+            <Button size="small" onClick={onUseMobileData}>{labels.useMobileData}</Button>
           )}
         </Box>
       )}

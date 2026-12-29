@@ -32,7 +32,8 @@ INSERT INTO server_state (id) VALUES (1);
 -- `subtree_hash` is the book's node in the deployed Merkle tree; a publish that
 -- changes it moves `updated_at`. `pack_hash` names one file with all texts of the
 -- book. The server makes audio only while `audio_on` is 1; a publish never changes
--- it for a book that exists. Times are unix milliseconds.
+-- it for a book that exists. `audio_set_at` is when a reader last chose it, so that
+-- an older choice that arrives late loses. Times are unix milliseconds.
 CREATE TABLE books (
     slug               TEXT PRIMARY KEY,
     label              TEXT NOT NULL,
@@ -49,7 +50,8 @@ CREATE TABLE books (
     pack_hash          TEXT,
     audio_on           INTEGER NOT NULL DEFAULT 1 CHECK (audio_on IN (0, 1)),
     created_at         INTEGER NOT NULL DEFAULT 0,
-    updated_at         INTEGER NOT NULL DEFAULT 0
+    updated_at         INTEGER NOT NULL DEFAULT 0,
+    audio_set_at       INTEGER NOT NULL DEFAULT 0
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE renditions (

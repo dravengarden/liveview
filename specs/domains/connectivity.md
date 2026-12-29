@@ -37,7 +37,7 @@ Render the shelf from cached metadata first and revalidate in background. Acknow
 
 ### req-cn0005: Queued user state
 
-Settings and scroll progress MUST be optimistic, with only the final pending value per namespaced key persisted along with the edit timestamp. The queue is kept in localStorage and in the replica database, so losing either copy loses no entry; on start the newer copy of a key wins. Both copies follow one rule, applied to the stored entry at the moment of writing: an entry is replaced only by a newer one, and removed only by the delivery of itself or of a newer one. Entries are ordered by timestamp, then by value; a new edit is always later than the one it follows in its tab. A tab therefore leaves the entries of other tabs alone. The localStorage form is the one earlier reader bundles read.
+Settings, scroll progress and the audio switch of a book MUST be optimistic, with only the final pending value per namespaced key persisted along with the edit timestamp. The queue is kept in localStorage and in the replica database, so losing either copy loses no entry; on start the newer copy of a key wins. Both copies follow one rule, applied to the stored entry at the moment of writing: an entry is replaced only by a newer one, and removed only by the delivery of itself or of a newer one. Entries are ordered by timestamp, then by value; a new edit is always later than the one it follows in its tab. A tab therefore leaves the entries of other tabs alone. The localStorage form is the one earlier reader bundles read.
 
 - Verified-by: `test:web/src/queue-survives.test.ts::the queue survives the loss of localStorage, and of the database`
 - Verified-by: `test:web/src/queue-survives.test.ts::the newer of two stored copies wins`
@@ -54,6 +54,7 @@ The server arbitrates last-write-wins using the original edit timestamp and answ
 - Verified-by: `test:web/src/session-clients.test.ts::a queued write outlives the session and is delivered with the next`
 - Verified-by: `test:web/src/queue-survives.test.ts::an acknowledgement removes no other edit, not even one of the same millisecond`
 - Verified-by: `test:src/store/sqlite.rs::the_newest_progress_and_setting_win`
+- Verified-by: `test:src/store/jobs.rs::a_book_that_is_off_gets_no_work_and_keeps_its_audio`
 
 ### req-cn0007: Retry on recovery
 

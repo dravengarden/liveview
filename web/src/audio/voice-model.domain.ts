@@ -28,6 +28,8 @@ export interface ChapterVoices {
   voices: VoiceChoice[];
   effective?: SpeechOptions & { sources: Record<string, string> };
   encoding?: { bitrate_kbps: number; speed_percent: number };
+  /** Nothing in this chapter is spoken, so it never gets audio. */
+  silent?: boolean;
 }
 
 export interface SpeechOptions {
@@ -46,6 +48,10 @@ export interface SpeechConfig extends SpeechOptions {
 }
 
 export interface SpeechCatalog {
+  /** Whether the server makes audio for this book; missing on older servers. */
+  audio_on?: boolean;
+  /** False on a server that cannot make audio at all. */
+  speech_engine?: false;
   chapters: ChapterVoices[];
   policies: Record<string, { global: SpeechConfig; book: SpeechConfig; rendition: SpeechConfig }>;
   installed_voices: string[];

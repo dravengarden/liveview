@@ -154,9 +154,11 @@ The server MUST make audio only for the books whose audio is on, whoever asks.
 Off ends the work that is not finished and refuses a running result. It never
 deletes a recording: what is there stays listed, stored and playable. On queues
 what is missing, the chapter that the reader has open first, the ones after it
-next. `PUT /api/audio/<slug>` with `{"on": bool, "first": "<rendition>/<lang>/<path>"}`
-sets it, and `/api/speech/<slug>` tells it as `audio_on`. It moves the epoch, so
-that every device learns of it.
+next, and gives what failed another try. `PUT /api/audio/<slug>` with
+`{"on": bool, "first": "<rendition>/<lang>/<path>", "ts": <ms>}` sets it, and
+`/api/speech/<slug>` tells it as `audio_on`. It moves the epoch, so that every
+device learns of it. `ts` is when the reader chose: a choice that waited on a
+device loses to a later one, and the answer is 204 either way.
 
 A publish never changes the switch of a book it already knows. A new book is on,
 unless it declares `generation = "on_demand"`. An import takes the books that are
@@ -168,6 +170,27 @@ what sets the switch when it is stored for the whole book.
 - Verified-by: `test:src/http/manifest_tests.rs::the_audio_of_a_book_is_switched`
 - Verified-by: `test:src/sync/run.rs::a_declared_voice_makes_the_audio_of_its_book_again`
 - Verified-by: `test:src/store/transfer.rs::an_import_writes_scripts_voices_switches_and_packs`
+
+### req-sp0012: The switch in the reader
+
+The contents of a book and the playback sheet MUST tell whether audio is made for
+the shown edition and offer the switch: "Make audio" with the number of chapters,
+the progress while it is made, "Stop making audio", and "Try again" for chapters
+that could not be made. Chapters in which nothing is spoken (`silent` in
+`/api/speech/<slug>`) do not count. The contents say nothing once all is made.
+Neither offers anything for a server that has no switch, or that cannot make audio
+(`speech_engine: false`).
+
+A tap shows at once and waits in the queue of reading progress
+([connectivity](connectivity.md)) until the server has it; until then the reader
+says that audio is requested. The book is asked about only while its switch is on
+screen: every ten seconds while audio is made, and when a chapter is announced.
+The setting `generation` is offered only for a server without the switch.
+
+- Verified-by: `test:web/src/audio/book-audio.test.ts::the switch tells what is made of the shown edition, and what can be done`
+- Verified-by: `test:web/src/audio/book-audio.test.ts::a tap without a network shows at once, and reaches the server later`
+- Verified-by: `test:web/src/playback/speech-form.test.ts::a server with a switch for each book is not told the old setting`
+- Verified-by: `test:src/http/manifest_tests.rs::the_audio_of_a_book_is_switched`
 
 ### req-sp0011: Narration scripts
 

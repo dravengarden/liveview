@@ -223,6 +223,7 @@ mod tests {
         DELETE FROM speech_jobs;
         UPDATE chapters SET speech_hash = NULL, audio_speech_hash = NULL;
         UPDATE books SET audio_on = 1, pack_hash = NULL;
+        ALTER TABLE books DROP COLUMN audio_set_at;
         PRAGMA user_version = 1;";
 
     #[tokio::test]

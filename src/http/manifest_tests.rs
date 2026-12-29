@@ -45,6 +45,7 @@ impl LibraryStore {
         let mut rows: Vec<_> = ["01.md", "02.md"]
             .into_iter()
             .map(|rel_path| SpeechSource {
+                silent: false,
                 rendition: "text".into(),
                 lang: "en".into(),
                 rel_path: rel_path.into(),
@@ -589,6 +590,7 @@ mod on_a_real_store {
         for path in ["01.md", "02.md", "03.md"] {
             store.chapter(&chapter("tide", path, path, path)).await;
         }
+        store.chapter(&chapter("tide", "04.md", "h", "---\n")).await;
         store.queue_missing(None).await.unwrap();
         let job = store.claim_job(false).await.unwrap().unwrap();
         let audio = store.put_blob(vec![1], "audio/x-caf").await.unwrap();
@@ -615,9 +617,14 @@ mod on_a_real_store {
         };
         let before = addresses(&app).await;
         assert_eq!(voices().await["audio_on"], true);
+        assert_eq!(voices().await["speech_engine"], false);
+        // A chapter in which nothing is spoken counts for nobody.
+        let chapters = voices().await["chapters"].as_array().unwrap().clone();
+        let silent = chapters.iter().map(|chapter| chapter["silent"] == true);
+        assert_eq!(silent.collect::<Vec<_>>(), [false, false, false, true]);
         assert_eq!(
             put("/api/audio/tide", r#"{"on":false}"#).await,
-            StatusCode::OK
+            StatusCode::NO_CONTENT
         );
         assert_eq!(voices().await["audio_on"], false);
         let after = addresses(&app).await;
@@ -635,7 +642,10 @@ mod on_a_real_store {
             assert_eq!(lists["policies"]["text"]["book"]["generation"], generation);
         }
         let first = r#"{"on":true,"first":"text/en/03.md"}"#;
-        assert_eq!(put("/api/audio/tide", first).await, StatusCode::OK);
+        let late = r#"{"on":false,"ts":1000}"#;
+        assert_eq!(put("/api/audio/tide", first).await, StatusCode::NO_CONTENT);
+        assert_eq!(put("/api/audio/tide", late).await, StatusCode::NO_CONTENT);
+        assert_eq!(voices().await["audio_on"], true);
         let job = store.claim_job(true).await.unwrap().unwrap();
         assert_eq!(job.rel_path, "03.md");
         assert_eq!(put("/api/audio/none", first).await, StatusCode::NOT_FOUND);

@@ -11,6 +11,8 @@ export interface PlaybackSheetViewProps {
   readonly speed: ReactNode;
   readonly sleep: ReactNode;
   readonly voicePicker: ReactNode;
+  /** Whether the server makes audio for the book. */
+  readonly bookAudio: ReactNode;
   /** The expanded audio settings. */
   readonly settings: ReactNode;
   readonly confirmingStop: boolean;
@@ -72,6 +74,7 @@ export function PlaybackSheetView(
       </Box>
 
       {props.voicePicker}
+      {props.bookAudio}
 
       <Button onClick={props.onToggleSettings} data-testid="speech-settings-toggle">{labels.settings}</Button>
       {props.settings}
