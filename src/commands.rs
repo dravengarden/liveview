@@ -134,7 +134,13 @@ pub(crate) async fn run_import_store(args: cli::ImportStoreArgs) -> Result<(), S
     })
     .await?;
     if let Some(file) = &args.dag {
-        let lists = compare_dag(imported.store(), file).await?;
+        let lists = match compare_dag(imported.store(), file).await {
+            Ok(lists) => lists,
+            Err(error) => {
+                imported.abandon().await;
+                return Err(error);
+            }
+        };
         println!(
             "import-store: /api/dag is the same, except for the addresses of {lists} lists of \
              voices and contents, which also depend on the audio switches and the environment"
