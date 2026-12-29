@@ -15,7 +15,7 @@
 just dev              # start the web and server development processes
 just build            # build the embedded release binary
 just check            # formatting, linting, and type checks
-just storybook        # component stories (development only)
+just stories-dev      # component stories (development only)
 just test             # Rust, native-host, and web tests
 just stories          # build and render every component story in Chromium
 just verify           # the complete local quality gate

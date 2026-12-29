@@ -129,7 +129,7 @@ function assertSingletons(): Plugin {
   };
 }
 
-// Storybook, the fixtures and the Construct packages behind them are for
+// Stories, the fixtures and the Construct packages behind them are for
 // development. Fail the build if a production module reaches any of them.
 function assertProductionOnly(): Plugin {
   return {

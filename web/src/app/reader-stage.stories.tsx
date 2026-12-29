@@ -10,7 +10,7 @@ import {
   OnShelf,
 } from "@/reader/reader.fixtures.ts";
 import { Preferences } from "@/settings/settings.fixtures.ts";
-import preview from "../../.storybook/preview.tsx";
+import preview from "../../.construct/preview.tsx";
 import { ReaderStageConnector } from "./reader-stage.connector.tsx";
 
 const slot = (text: string): ReactNode => (

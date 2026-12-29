@@ -1,6 +1,6 @@
 import { scene } from "@construct/core";
 import { BookOpen, BookReadAloud, PlayingOnShelf } from "@/reader/reader.fixtures.ts";
-import preview from "../../.storybook/preview.tsx";
+import preview from "../../.construct/preview.tsx";
 import { GoToPlayingConnector } from "./go-to-playing.connector.tsx";
 
 const meta = preview.meta({

@@ -1,7 +1,7 @@
 import { scene, scriptPlay, seed, step } from "@construct/core";
-import type { StoryContext } from "@storybook/react";
-import { within } from "storybook/test";
-import preview from "../../.storybook/preview.tsx";
+import type { StoryContext } from "@construct/react/story";
+import { within } from "@construct/react/testing";
+import preview from "../../.construct/preview.tsx";
 import { AT_ROOT } from "./browse.domain.ts";
 import { LibrarySheetsConnector } from "./library-sheets.connector.tsx";
 import { EmptyLibrary, failures, HugeLibrary, Shelved } from "./library.fixtures.ts";

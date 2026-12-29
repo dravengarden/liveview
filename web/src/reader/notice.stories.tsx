@@ -1,6 +1,6 @@
 import { scene, scriptPlay, step } from "@construct/core";
-import type { StoryContext } from "@storybook/react";
-import preview from "../../.storybook/preview.tsx";
+import type { StoryContext } from "@construct/react/story";
+import preview from "../../.construct/preview.tsx";
 import { NoticeConnector } from "./notice.connector.tsx";
 import { DownloadsRemoved, LongNotice, NoAudiobook, NoNotice, PositionSynced } from "./reader.fixtures.ts";
 

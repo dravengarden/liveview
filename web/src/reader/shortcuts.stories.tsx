@@ -1,6 +1,6 @@
 import { composeFixtures, scene } from "@construct/core";
 import { Verbose } from "@/i18n/i18n.fixtures.ts";
-import preview from "../../.storybook/preview.tsx";
+import preview from "../../.construct/preview.tsx";
 import { AppleKeyboard, OtherKeyboard } from "./reader.fixtures.ts";
 import { ShortcutsConnector } from "./shortcuts.connector.tsx";
 

@@ -40,5 +40,5 @@
       "@/*": ["src/*"]
     }
   },
-  "include": ["src", ".storybook", "vite.config.ts", "scripts"]
+  "include": ["src", ".construct", "vite.config.ts", "scripts"]
 }

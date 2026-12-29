@@ -1,7 +1,7 @@
 ---
 type: spec
 status: current
-description: Layers, composition, state bridging, playback commands and Storybook for the web reader sources.
+description: Layers, composition, state bridging, playback commands and stories for the web reader sources.
 ---
 
 # Web modules
@@ -124,23 +124,23 @@ A Connector reads `const { t } = useAtomValue(i18n)` and passes text, never keys
 
 ### req-wm0009: Development tools stay out of production
 
-Storybook, Fixtures and every Construct package except `@construct/runtime` MUST NOT reach a production bundle; the build fails if one does. Effect, the atom binding and `@construct/runtime` resolve to one copy.
+Stories, Fixtures and every Construct package except `@construct/runtime` MUST NOT reach a production bundle; the build fails if one does. Effect, the atom binding and `@construct/runtime` resolve to one copy.
 
-- Verified-by: `test:web/scripts/production-boundary.test.ts::the production build rejects Storybook, fixtures and Construct's development packages`
+- Verified-by: `test:web/scripts/production-boundary.test.ts::the production build rejects stories, fixtures and Construct's development packages`
 
 ### req-wm0011: Every story renders
 
-`just stories`, part of `just verify`, MUST build the Storybook and render every story in the pinned Chromium of the development shell, on each device that a `x.canvas.ts` declares for it. A render, uncaught or console error, a failed play function, a missing Service, or a story that shows nothing without the tag `renders-nothing` MUST fail it. A story that has the tag and shows something fails too.
+`just stories`, part of `just verify`, MUST build the site of the stories and render every story in the pinned Chromium of the development shell, on each device that a `x.canvas.ts` declares for it. A render, uncaught or console error, a failed play function, a missing Service, or a story that shows nothing without the tag `renders-nothing` MUST fail it. A story that has the tag and shows something fails too.
 
 - Verified-by: `check:stories`
 
 ## Stories and tests
 
-Run `just storybook`. Each Connector and Frame gets a `scene()` story for the normal, empty, huge and failure cases, with a Fixture for each, and a `x.canvas.ts` that lays them out. Import the preview by its relative path, such as `../../.storybook/preview.tsx`, because Construct accepts no alias there; it already provides English, Chinese and `Verbose` strings.
+Run `just stories-dev`. Each Connector and Frame gets a `scene()` story for the normal, empty, huge and failure cases, with a Fixture for each, and a `x.canvas.ts` that lays them out. Import the preview by its relative path, such as `../../.construct/preview.tsx`, because Construct accepts no alias there; it already provides English, Chinese and `Verbose` strings.
 
 - Prefer `valueFixture`. A story can replace a value from the preview, but not one built with `effectFixture`.
 - Test rules as plain functions, Models through `seededRegistry(layer)`, and Views with `renderToStaticMarkup`. Use `withDocument` only when commits or events are the subject, and import React DOM inside it.
-- A story provides every Service its Connector reads. After changing a Service's members or a Connector's Models, run `just stories`; to render one story again, run `bun run storybook:check --chromium "$CHROMIUM" --story <id>` from `web/`.
+- A story provides every Service its Connector reads. After changing a Service's members or a Connector's Models, run `just stories`; to render one story again, run `bun run stories:check --chromium "$CHROMIUM" --story <id>` from `web/`.
 - The check reads the devices from the Frames in `x.canvas.ts`. Declare a phone unless the story never appears on one, and also `desktop-1280` (or a tablet) where that layout differs. A story in no Canvas is rendered only in a 1280 × 800 window.
 - The check reads a Canvas without running it: import each story by name (not `import * as`), and write the device and the other Frame options as literals.
 - A story that shows nothing on purpose on all its devices, such as a closed prompt or an empty file, has `tags: ["scene", "renders-nothing"]`. If it shows something at another width, declare that device instead.
