@@ -20,6 +20,7 @@
     "./base.css": "./src/base.css",
     "./katex.css": "./src/styles/katex.css",
     "./theme.css": "./src/theme.css",
+    "./variants.css": "./src/styles/variants.css",
     "./ink.css": "./src/styles/ink.css"
   },
   "files": [

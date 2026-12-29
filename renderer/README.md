@@ -241,6 +241,7 @@ The page is complete semantic HTML without any stylesheet. The following styles 
 |---|---|
 | `liveview-renderer/base.css` | Keeps a document from breaking the page: wide tables and drawings scroll in their own box, images stay in the column, long words wrap. No colour, font or spacing |
 | `liveview-renderer/theme.css` | The look, on top of `base.css` |
+| `liveview-renderer/variants.css` | [Opt-in variants](#opt-in-variants) on top of the theme |
 | `liveview-renderer/katex.css` | KaTeX layout and fonts for pages with formulas. Bundle its import and font URLs locally |
 
 Bundle the local imports of `base.css` and `theme.css`, which include the diagram styles and Inter Variable Latin. The `liveview-renderer/fonts` entry exports `interResources` and `mathResources`. Keep the Inter stylesheet and its WOFF2 file together.
@@ -253,7 +254,7 @@ Put the blocks in an element with the class `doc`, and `data-color-scheme="light
 - **Rules.** Every selector of both files counts as one element, so any rule with a class wins without `!important`, as in `.doc h2 { … }`, and so does a later rule for the element alone. A reset such as `* { margin: 0 }` does not win. The files use no `@layer`, because a rule outside every layer would beat them; you may import them into a layer of your own.
 - **Your own theme.** Leave `theme.css` out and write against the elements and the attributes below.
 
-These attributes are a public contract, like the block ids. Everything else is plain HTML elements.
+The following attributes are public, like the block ids.
 
 | Attribute | On | Meaning |
 |---|---|---|
@@ -273,6 +274,108 @@ These attributes are a public contract, like the block ids. Everything else is p
 | `data-table`, `data-drawing` | The same `div` | What is in it: one `table`, or one `svg` |
 | `data-align` | `th`, `td`, `div` | `left`, `center` or `right`, if the author chose it |
 | `data-task` | `li` | `open` or `done`. Its first element is the box |
+| `data-tone` | `aside` | Callout kind, one of `key`, `note`, `prereq`, `warning` |
+| `data-header`, `data-icon`, `data-disclosure` | `p`, `svg`, `details` | Shared heading, icon and fold |
+| `data-copy-code` | `button` | Copy control in the code caption |
+| `data-tabs`, `data-panel`, `data-inactive` | Group, panel, inactive panel | Enhanced tabs use `role=tablist`, `role=tab` with `aria-selected`, and `role=tabpanel` |
+| `data-steps`, `data-step`, `data-figure` | Procedure, item, figure | Includes individual steps in guided components |
+| `data-controls`, `data-results` | `div` | Inputs and result list |
+
+Built-in live roots use `chart@1`, `diagram@1`, `explore@1`, `figure@1`, `listing@1`, `results@1`, `tabs@1` and `walkthrough@1`. The built-in slots are `body`, `caption`, `items` and `tail`. Static components have their own hooks such as `[data-tone]`. Use semantic elements and these hooks. Renaming a hook is a breaking change. Other classes, wrapper structure, generated ids, serialized props and drawing internals are private.
+
+### Opt-in variants
+
+Load `liveview-renderer/variants.css` after the base and theme, before the first paint. Set attributes on the document wrapper in the host template. A page can keep the same published HTML in every theme. No reader code is needed for styling.
+
+```html
+<article class="doc" data-doc-cards="prereq warning" data-doc-code="dark"
+  data-doc-header="marked" data-doc-lines="off" data-doc-wide="code table diagram figure"
+  data-doc-headings="numbered" data-doc-tabs="pills" data-doc-join>…</article>
+```
+
+| Attribute on `.doc` | Choice and values |
+|---|---|
+| `data-doc-cards` | Space-separated kinds to fill. Other kinds are bare. Empty makes all bare. Omit to keep the default mix. Set `--doc-card-bg`, `--doc-card-edge`, `--doc-card-padding` and `--doc-corner` per tone |
+| `data-doc-code` | `dark` or `light` fixes the listing palette using CSS `light-dark()`. Omit to follow the page. Set `--doc-code-bg`, `--doc-code-fg`, `--doc-code-head` and override syntax tokens such as `--doc-code-keyword` on `[data-code]` |
+| `data-doc-header`, `data-doc-lines` | `marked` adds three dots to a plain caption. `on` or `off` overrides automatic line numbers |
+| `data-doc-wide` | Space-separated `code table diagram figure`. Widen top-level boxes including code tabs by `--doc-outset` per side (default 6rem). Assumes a centered column and keeps a 1rem screen gutter |
+| `data-doc-headings` | `numbered` adds hierarchical counters to top-level h2 through h4. Anchor ids stay unchanged |
+| `data-doc-tabs`, `data-doc-join` | `pills` replaces the underline. Presence of `data-doc-join` joins the enhanced bar to a panel that starts with code. Set `--doc-tab-ink` for the active pill and `--doc-tab-bar` for the joined bar |
+
+```css
+.doc { --doc-font: Georgia, serif; --doc-font-title: Georgia, serif; --doc-font-label: system-ui, sans-serif; }
+.doc [data-tone="prereq"] { --doc-card-bg: var(--doc-surface); --doc-card-edge: 1px dashed var(--doc-line); }
+.doc [data-code] { --doc-code-head: #222730; --doc-code-string: #a0dcff; }
+```
+
+### Field notes with no renderer styles
+
+Use only this [example stylesheet](fixtures/field-notes.css) on a reading page. It supplies its own palette, typography, scrolling and tab states. The same markup works before enhancement and in print.
+
+```css
+/* Field notes. Load this file alone. */
+.doc {
+  --paper: #f0f6f1;
+  --ink: #152d2d;
+  --rule: #a4bdb2;
+  --stamp: #096359;
+  --wash: #dbece3;
+  color: var(--ink);
+  background: var(--paper);
+  padding: clamp(1rem, 4vw, 3rem);
+  font: 1.06rem/1.85 Georgia, serif;
+  overflow-wrap: anywhere;
+}
+[data-color-scheme="dark"] body { background: #0a1d1d; }
+[data-color-scheme="dark"] .doc {
+  --paper: #112626;
+  --ink: #edf6ed;
+  --rule: #50716c;
+  --stamp: #90e2ba;
+  --wash: #1c3836;
+}
+.doc :is(h1,h2,h3,h4,[data-header],summary,figcaption) { font-family: system-ui, sans-serif; }
+.doc :is(h1,h2,h3,h4) { margin-block: 1.8em .6em; line-height: 1.25; }
+.doc h2 { border-top: .2em solid var(--stamp); padding-top: .6em; }
+.doc h3, .doc a, .doc strong { color: var(--stamp); }
+.doc :is(figure,blockquote,aside) { margin: 1.6em 0; }
+.doc :is(aside,blockquote) { border-inline-start: .3em solid var(--stamp); padding: .25em 1em; }
+.doc [data-tone="prereq"] { background: var(--wash); }
+.doc [data-header] { font-weight: 700; letter-spacing: .06em; }
+.doc :is(img,svg) { max-width: 100%; height: auto; }
+.doc [data-component="diagram@1"] svg + svg { display: none; }
+.doc [data-component="diagram@1"] svg:first-of-type:not(button svg) { display: block; margin: auto; background: white; }
+.doc button svg { width: 1.4em; }
+.doc [data-scroll] { overflow: auto; }
+.doc table { border-collapse: collapse; }
+.doc :is(th,td) { padding: .4em .8em; border: 1px solid var(--rule); }
+.doc :is(th,code) { background: var(--wash); }
+.doc code { padding: .1em .25em; font: .88em ui-monospace, monospace; }
+.doc [data-code] { border: 1px solid var(--rule); background: var(--wash); }
+.doc figcaption { padding: .45em .9em; font-size: .8em; }
+.doc pre { margin: 0; padding: 1em; line-height: 1.55; overflow: auto; }
+.doc pre code { padding: 0; background: none; }
+.doc [data-token="keyword"] { font-weight: bold; }
+.doc [data-token="string"] { color: var(--stamp); }
+.doc [data-token="comment"] { font-style: italic; }
+.doc [data-marked] { text-decoration: underline; }
+.doc :is(button,summary) { cursor: pointer; font: 600 .9rem system-ui, sans-serif; }
+.doc button { color: inherit; background: transparent; border: 0; padding: .5em .8em; }
+.doc [data-copy-code] { float: right; padding-block: 0; }
+.doc details { margin-block: 1em; }
+.doc summary { padding-block: .75em; color: var(--stamp); }
+.doc [data-icon] { display: none; }
+.doc [role="tablist"] { overflow-x: auto; white-space: nowrap; }
+.doc [role="tab"] { min-height: 44px; }
+.doc [role="tab"][aria-selected="true"] { background: var(--stamp); color: var(--paper); }
+.doc [role="tabpanel"] [data-code] { margin-top: 0; }
+@media screen {
+  .doc [data-inactive], .doc [role="tabpanel"] > [data-header] { display: none; }
+}
+@media print {
+  .doc [role="tablist"], .doc button { display: none; }
+}
+```
 
 ## Performance
 
@@ -284,6 +387,7 @@ Speed is part of the contract. `just renderer-check` fails when one of these doe
 | Time for four times the length, for ordinary documents and about 40 hostile ones. In step it is 4, with the square of the length 16 | 8 | 1 to 7.1 |
 | Core `base.css` after gzip | 700 bytes | 652 |
 | Core `theme.css` after gzip | 3,000 bytes | 2,784 |
+| Optional `variants.css` after gzip, separate to keep default pages unchanged | 1,800 bytes | 1,603 |
 | Diagram styles, font declaration and imports after gzip | 3,200 bytes | 2,785 |
 | Component styles after gzip | 2,700 bytes | 2,551 |
 | Inter WOFF2 | 50,000 bytes | 48,256 |
