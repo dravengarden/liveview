@@ -63,19 +63,11 @@ PINS = {
         1,
         None,
     ),
-    "postgresql": (
-        "https://github.com/theseus-rs/postgresql-binaries/releases/download/18.7.0/"
-        "postgresql-18.7.0-aarch64-apple-darwin.tar.gz",
-        "86456c0ed99d2466524eaa074db6580cf7d748b91042e252c83eaca9a9d216e7",
-        1,
-        None,
-    ),
 }
 VERSIONS = {
     "rust": RUST,
     "bun": "1.4.3",
     "xcodegen": "2.49.1",
-    "postgresql": "18.7.0",
 }
 SYSROOT = ("rustc", "cargo", "rust-std-macos", "rust-std-simulator")
 WEB_PATHS = ("web", "tools")

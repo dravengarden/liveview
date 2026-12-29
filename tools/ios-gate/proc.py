@@ -17,13 +17,12 @@ class Children:
         self.running = []
         self.lock = threading.RLock()
 
-    def start(self, command, stdout, env=None, cwd=None, stop=signal.SIGTERM):
+    def start(self, command, stdout, env=None, cwd=None):
         process = subprocess.Popen(
             [str(part) for part in command],
             stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.STDOUT,
             env=env, cwd=cwd, start_new_session=True,
         )  # fmt: skip
-        process.stop_signal = stop
         with self.lock:
             self.running.append(process)
         return process
@@ -32,7 +31,7 @@ class Children:
         with self.lock:
             if process in self.running:
                 self.running.remove(process)
-        for number, seconds in ((process.stop_signal, patience), (signal.SIGKILL, 3)):
+        for number, seconds in ((signal.SIGTERM, patience), (signal.SIGKILL, 3)):
             try:
                 os.killpg(process.pid, number)
             except (ProcessLookupError, PermissionError):

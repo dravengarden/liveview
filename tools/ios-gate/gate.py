@@ -16,6 +16,7 @@ import platform
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -230,6 +231,7 @@ def probe(report, cache):
         "python": platform.python_version(),
         "xcode": output_of("/usr/bin/xcodebuild", "-version"),
         "git": output_of("/usr/bin/git", "--version"),
+        "sqlite": sqlite3.sqlite_version,
     }
     for name, value in facts.items():
         report.note(f"{name}: {value or 'MISSING'}")
@@ -237,6 +239,8 @@ def probe(report, cache):
             missing.append(name)
     if facts["xcode"] and output_of("/usr/bin/xcodebuild", "-checkFirstLaunchStatus") is None:
         missing.append("Xcode first launch: sudo xcodebuild -runFirstLaunch")
+    if sqlite3.sqlite_version_info < backends.SQLITE:
+        missing.append("a system Python whose SQLite is %d.%d or later" % backends.SQLITE)
     for kind in ("iphone", "ipad"):
         try:
             name, _, _, runtime = devices.choose(kind)
@@ -256,7 +260,7 @@ def probe(report, cache):
         marker = os.path.join(cache, "steps", f"tool-{name}")
         present = os.path.exists(marker)
         report.note(f"tool {name}: {'installed' if present else 'installed on first use'}")
-    for port in (4160, 4161, 4162, 4163, 4170, 4171):
+    for port in (4160, 4161, 4164, 4170, 4171):
         if backends.listening(port):
             missing.append(f"loopback port {port} is in use")
     microphone(report)
@@ -339,11 +343,9 @@ class Gate:
         if self.backend:
             return
         self.report.step("start the server and publish the library")
-        tools = os.path.join(self.cache, "tools", "postgresql", "bin")
         self.backend = backends.Backend(
-            os.path.join(self.cache, "backend"), self.built["server"], tools,
-            self.out, self.children,
-        )  # fmt: skip
+            os.path.join(self.cache, "backend"), self.built["server"], self.out, self.children
+        )
         # From the tree of the web build, which has the packages it needs.
         self.backend.large_library = [
             os.path.join(self.cache, "tools", "bun", "bun"),
