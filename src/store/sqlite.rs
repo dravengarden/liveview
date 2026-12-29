@@ -13,7 +13,7 @@ use serde_json::json;
 use super::blobs::put_blob;
 use super::bodies::{self, Body, Packed};
 use super::content::{BlobStore, ContentStore};
-use super::db::{Db, lists, statement};
+use super::db::{Db, Statement, lists, statement};
 use super::files::{FileStore, create_private_dir};
 use super::model::{
     AssetRecord, AudioBake, AudioTaskRollup, BookRecord, ChapterRecord, DagArtwork, DagChapter,
@@ -135,11 +135,16 @@ impl SqliteStore {
         let changes = self
             .db
             .batch(vec![
+                objects_fence(&[new]),
                 statement("audio_replace_epoch").bind(old),
                 statement("audio_replace").bind(old).bind(new),
+                statement("objects_fence_end"),
             ])
             .await?;
-        Ok(changes[1])
+        if changes[0] == 0 {
+            return Err(OBJECTS_GONE.into());
+        }
+        Ok(changes[2])
     }
 
     // ── Library organization ─────────────────────────────────────────────────
@@ -177,6 +182,15 @@ impl SqliteStore {
             .ok_or_else(|| "the library was not created".to_owned())
     }
 }
+
+/// A batch that starts with this and ends with `objects_fence_end` applies only
+/// when all `hashes` are registered. A writer that was suspended for longer than
+/// the grace period may have lost them; its work has to be done again.
+pub(super) fn objects_fence(hashes: &[&str]) -> Statement {
+    statement("objects_fence").bind(json!(hashes).to_string())
+}
+
+pub(super) const OBJECTS_GONE: &str = "the new objects were collected before they were used";
 
 fn encode(value: &impl serde::Serialize) -> Result<String, String> {
     serde_json::to_string(value).map_err(|error| error.to_string())
@@ -350,11 +364,13 @@ impl ContentStore for SqliteStore {
                         .bind(now_millis()),
                 )
                 .await?;
-            let condemned: Option<(String,)> = self
+            // Only the row itself proves the registration: a condemned one may
+            // have refused it and be gone by now.
+            let live: Option<(String,)> = self
                 .db
-                .row(statement("asset_condemned").bind(json!([content_hash]).to_string()))
+                .row(statement("asset_live").bind(content_hash))
                 .await?;
-            if condemned.is_none() {
+            if live.is_some() {
                 return Ok(());
             }
             if started.elapsed() > CONDEMNED_WAIT {
@@ -523,6 +539,24 @@ mod tests {
         assert_eq!((asset.mime.as_str(), asset.size), ("image/png", 3));
         assert_eq!(store.files().get(&hash).await.unwrap(), [1, 2, 3]);
         assert!(store.get_asset("absent").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_registration_that_meets_a_deletion_leaves_a_row() {
+        let store = Fixture::new().await;
+        store.registered(&["object"]).await;
+        store.condemn_assets().await;
+        // Without a free reader the writer stops after its first statement.
+        let writer = store.reopen().await;
+        let readers = writer.db.all_readers().await;
+        let writing =
+            tokio::spawn(async move { writer.upsert_asset("object", "image/png", 1).await });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let finish = statement("gc_finish").bind(json!(["object"]).to_string());
+        assert_eq!(store.db.execute(finish).await.unwrap(), 1);
+        drop(readers);
+        writing.await.unwrap().unwrap();
+        assert!(store.get_asset("object").await.unwrap().is_some());
     }
 
     #[tokio::test]

@@ -369,6 +369,16 @@ impl Db {
         Ok(())
     }
 
+    /// Take every connection for reading, so that all other reads wait.
+    #[cfg(test)]
+    pub async fn all_readers(&self) -> Vec<sqlx::pool::PoolConnection<sqlx::Sqlite>> {
+        let mut readers = Vec::new();
+        for _ in 0..self.read.options().get_max_connections() {
+            readers.push(self.read.acquire().await.unwrap());
+        }
+        readers
+    }
+
     #[cfg(test)]
     pub fn pool(&self) -> &SqlitePool {
         &self.write

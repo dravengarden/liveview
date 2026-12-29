@@ -161,6 +161,21 @@ impl Fixture {
             .unwrap();
     }
 
+    /// Register objects by name only.
+    pub async fn registered(&self, names: &[&str]) {
+        for name in names {
+            self.upsert_asset(name, "audio/x-caf", 1).await.unwrap();
+        }
+    }
+
+    /// Stop between the two halves of a collection that takes every object.
+    pub async fn condemn_assets(&self) {
+        sqlx::raw_sql("UPDATE assets SET condemned_at = 1")
+            .execute(self.db().pool())
+            .await
+            .unwrap();
+    }
+
     /// Make every object old enough for collection.
     pub async fn age_assets(&self) {
         sqlx::raw_sql("UPDATE assets SET touched_at = 0")

@@ -32,7 +32,10 @@ The sign-in database is a separate file.
 Shared blob writes MUST register an asset by BLAKE3 hash, MIME type and byte
 size before storing the bytes under that hash. Registration refreshes the
 GC grace window; an object that is being deleted cannot be registered, and its
-writer waits until it is gone. An object's file is complete or absent, and never
+writer waits until it is gone. A registration succeeds only when its row is
+there and not condemned. A batch that attaches objects to a row applies only
+while all of them are registered, because a writer may have been suspended for
+longer than the grace window. An object's file is complete or absent, and never
 changes. Artwork routes serve stored bytes rather than a URL-derived identity;
 absent artwork returns 404.
 
@@ -43,6 +46,7 @@ and render version are unchanged is not rendered again.
 - Verified-by: `test:src/content/renderer.rs::a_body_has_the_same_bytes_in_every_process`
 - Verified-by: `test:src/http/tests.rs::artwork_routes_serve_stored_bytes_and_404_when_absent`
 - Verified-by: `test:src/store/publish.rs::a_condemned_object_is_written_again_only_after_it_is_gone`
+- Verified-by: `test:src/store/sqlite.rs::a_registration_that_meets_a_deletion_leaves_a_row`
 
 ### req-sv0003: Preview delivery
 

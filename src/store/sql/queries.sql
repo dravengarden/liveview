@@ -80,9 +80,21 @@ WHERE assets.condemned_at IS NULL
   AND (assets.touched_at < excluded.touched_at - 600000
        OR assets.mime <> excluded.mime OR assets.size <> excluded.size);
 
--- name: asset_condemned  (?1 [hash])
-SELECT content_hash FROM assets
-WHERE condemned_at IS NOT NULL AND content_hash IN (SELECT value FROM json_each(?1));
+-- name: asset_live  (?1 hash)
+SELECT content_hash FROM assets WHERE content_hash = ?1 AND condemned_at IS NULL;
+
+-- The first statement of a batch that attaches objects. It changes one row when
+-- all of them are registered, and the others of the batch apply only then.
+-- name: objects_fence  (?1 [hash])
+UPDATE server_state SET batch_ok = 1
+WHERE id = 1 AND NOT EXISTS (
+    SELECT 1 FROM json_each(?1) h
+    LEFT JOIN assets a ON a.content_hash = h.value AND a.condemned_at IS NULL
+    WHERE a.content_hash IS NULL);
+
+-- The last statement of that batch.
+-- name: objects_fence_end
+UPDATE server_state SET batch_ok = 0 WHERE id = 1;
 
 -- name: legacy_audio
 SELECT DISTINCT a.content_hash, a.size
@@ -91,10 +103,11 @@ WHERE a.mime = 'audio/mpeg' ORDER BY a.content_hash;
 
 -- name: audio_replace_epoch  (?1 old hash)
 UPDATE server_state SET content_epoch = content_epoch + 1
-WHERE id = 1 AND EXISTS (SELECT 1 FROM chapters WHERE audio_hash = ?1);
+WHERE id = 1 AND batch_ok = 1 AND EXISTS (SELECT 1 FROM chapters WHERE audio_hash = ?1);
 
 -- name: audio_replace  (?1 old hash, ?2 new hash)
-UPDATE chapters SET audio_hash = ?2 WHERE audio_hash = ?1;
+UPDATE chapters SET audio_hash = ?2
+WHERE audio_hash = ?1 AND (SELECT batch_ok FROM server_state WHERE id = 1) = 1;
 
 -- name: gc_condemn  (?1 now, ?2 cutoff, ?3 publish token)
 UPDATE assets SET condemned_at = ?1
@@ -437,7 +450,7 @@ WHERE status = 'failed' AND (?1 IS NULL OR book_slug = ?1);
 -- The epoch moves with the audio, because the manifest lists it.
 -- name: audio_bake_epoch  (?1..?4 key, ?5 content hash, ?6 voice, ?7 policy revision)
 UPDATE server_state SET content_epoch = content_epoch + 1
-WHERE id = 1 AND policy_revision = ?7
+WHERE id = 1 AND batch_ok = 1 AND policy_revision = ?7
   AND EXISTS (SELECT 1 FROM chapters
       WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4
         AND content_hash = ?5
@@ -447,7 +460,7 @@ WHERE id = 1 AND policy_revision = ?7
 UPDATE chapters SET audio_hash = ?8, marks_hash = ?9, audio_voice = ?6
 WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND content_hash = ?5
   AND (audio_hash IS NULL OR marks_hash IS NULL OR audio_voice IS NOT ?6)
-  AND (SELECT policy_revision FROM server_state WHERE id = 1) = ?7;
+  AND (SELECT batch_ok AND policy_revision = ?7 FROM server_state WHERE id = 1);
 
 -- ── Voice variants ───────────────────────────────────────────────────────────
 
@@ -541,7 +554,7 @@ WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND prof
 -- name: speech_finish_chapter  (?1..?5 key, ?6 content hash, ?7 attempts, ?8 policy revision, ?9 audio, ?10 marks, ?11 voice)
 UPDATE chapters SET audio_hash = ?9, marks_hash = ?10, audio_voice = ?11
 WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND content_hash = ?6
-  AND (SELECT policy_revision FROM server_state WHERE id = 1) = ?8
+  AND (SELECT batch_ok AND policy_revision = ?8 FROM server_state WHERE id = 1)
   AND EXISTS (SELECT 1 FROM speech_audio s
       WHERE s.book_slug = ?1 AND s.rendition = ?2 AND s.lang = ?3 AND s.rel_path = ?4
         AND s.profile = ?5 AND s.content_hash = ?6 AND s.attempts = ?7 AND s.status = 'running');
@@ -549,7 +562,7 @@ WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND cont
 -- name: speech_finish_task  (?1..?5 key, ?6 content hash, ?7 attempts, ?8 policy revision, ?9 voice)
 UPDATE audio_tasks SET voice = ?9, status = 'done', error = NULL
 WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND content_hash = ?6
-  AND (SELECT policy_revision FROM server_state WHERE id = 1) = ?8
+  AND (SELECT batch_ok AND policy_revision = ?8 FROM server_state WHERE id = 1)
   AND EXISTS (SELECT 1 FROM speech_audio s
       JOIN chapters c USING (book_slug, rendition, lang, rel_path)
       WHERE s.book_slug = ?1 AND s.rendition = ?2 AND s.lang = ?3 AND s.rel_path = ?4
@@ -558,7 +571,7 @@ WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND cont
 
 -- name: speech_finish_epoch  (?1..?5 key, ?6 content hash, ?7 attempts, ?8 policy revision)
 UPDATE server_state SET content_epoch = content_epoch + 1
-WHERE id = 1 AND policy_revision = ?8
+WHERE id = 1 AND batch_ok = 1 AND policy_revision = ?8
   AND EXISTS (SELECT 1 FROM speech_audio s
       JOIN chapters c USING (book_slug, rendition, lang, rel_path)
       WHERE s.book_slug = ?1 AND s.rendition = ?2 AND s.lang = ?3 AND s.rel_path = ?4
@@ -570,7 +583,7 @@ UPDATE speech_audio SET audio_hash = ?9, marks_hash = ?10, error = ?11, lease_un
     status = CASE WHEN ?11 IS NULL THEN 'ready' ELSE 'failed' END
 WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4 AND profile = ?5
   AND content_hash = ?6 AND attempts = ?7 AND status = 'running'
-  AND (SELECT policy_revision FROM server_state WHERE id = 1) = ?8
+  AND (SELECT batch_ok AND policy_revision = ?8 FROM server_state WHERE id = 1)
   AND content_hash = (SELECT c.content_hash FROM chapters c
       WHERE c.book_slug = ?1 AND c.rendition = ?2 AND c.lang = ?3 AND c.rel_path = ?4);
 

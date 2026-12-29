@@ -13,7 +13,7 @@ use sqlx::FromRow;
 
 use super::db::{Statement, lists, statement};
 use super::model::ChapterRecord;
-use super::sqlite::{SqliteStore, now_millis};
+use super::sqlite::{OBJECTS_GONE, SqliteStore, now_millis, objects_fence};
 use crate::speech::{Generation, Recipe, SpeechConfig, SpeechOverride, SpeechPolicy};
 
 #[derive(Clone, Debug, FromRow, Serialize)]
@@ -376,6 +376,8 @@ impl SqliteStore {
 
     /// Record the result of a claimed job. `false` means that nothing changed:
     /// the job was claimed again, or its source or settings are not wanted now.
+    /// An error when the objects are not registered any more: the job stays
+    /// claimed until its lease ends, and then runs again.
     pub async fn finish_speech(
         &self,
         job: &SpeechAsset,
@@ -396,7 +398,11 @@ impl SqliteStore {
                     .bind(job.attempts)
                     .bind(read.revision)
             };
-            let mut batch = Vec::new();
+            let objects: Vec<&str> = [&audio, &marks]
+                .into_iter()
+                .filter_map(|hash| hash.as_deref())
+                .collect();
+            let mut batch = vec![objects_fence(&objects)];
             if error.is_none() && default == job.recipe {
                 // Keep the canonical representation usable by installed older
                 // readers. Personal alternative choices never enter this path.
@@ -416,7 +422,12 @@ impl SqliteStore {
                     .bind(&marks)
                     .bind(&error),
             );
-            if self.db.batch(batch).await?.last() == Some(&1) {
+            batch.push(statement("objects_fence_end"));
+            let changes = self.db.batch(batch).await?;
+            if changes[0] == 0 {
+                return Err(OBJECTS_GONE.into());
+            }
+            if changes[changes.len() - 2] == 1 {
                 return Ok(true);
             }
             if self.state().await?.policy_revision == read.revision {
@@ -451,8 +462,10 @@ mod tests {
         options.recipe(voice)
     }
 
-    fn made(name: &str) -> Result<(String, String), String> {
-        Ok((format!("{name}-audio"), format!("{name}-marks")))
+    async fn made(store: &Fixture, name: &str) -> Result<(String, String), String> {
+        let (audio, marks) = (format!("{name}-audio"), format!("{name}-marks"));
+        store.registered(&[&audio, &marks]).await;
+        Ok((audio, marks))
     }
 
     async fn canonical(store: &Fixture, path: &str) -> (Option<String>, Option<String>) {
@@ -483,11 +496,21 @@ mod tests {
         let second = store.claim_speech(false).await.unwrap().unwrap();
         assert!(second.attempts > first.attempts);
         let root = store.manifest_root().await.unwrap();
-        assert!(!store.finish_speech(&first, made("late")).await.unwrap());
+        assert!(
+            !store
+                .finish_speech(&first, made(&store, "late").await)
+                .await
+                .unwrap()
+        );
         // Its renewal does not extend the lease of the other worker.
         store.renew_speech(&first).await.unwrap();
         assert_eq!(store.manifest_root().await.unwrap(), root);
-        assert!(store.finish_speech(&second, made("good")).await.unwrap());
+        assert!(
+            store
+                .finish_speech(&second, made(&store, "good").await)
+                .await
+                .unwrap()
+        );
         assert_ne!(store.manifest_root().await.unwrap(), root);
         let assets = store.speech_assets(Some("b")).await.unwrap();
         assert_eq!(assets.len(), 1);
@@ -497,6 +520,39 @@ mod tests {
         // A finished variant is not made again.
         store.queue_speech(&row, &bella).await.unwrap();
         assert!(store.claim_speech(false).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_result_whose_objects_were_collected_is_made_again() {
+        let (store, row) = open(BOTH).await;
+        let heart = recipe(&store, &row, HEART).await;
+        store.queue_speech(&row, &heart).await.unwrap();
+        let job = store.claim_speech(false).await.unwrap().unwrap();
+        let root = store.manifest_root().await.unwrap();
+        // The worker was suspended until its objects were due.
+        let result = made(&store, "late").await;
+        store.condemn_assets().await;
+        assert!(store.finish_speech(&job, result.clone()).await.is_err());
+        sqlx::raw_sql("DELETE FROM assets WHERE content_hash = 'late-marks'")
+            .execute(store.db().pool())
+            .await
+            .unwrap();
+        assert!(store.finish_speech(&job, result).await.is_err());
+        assert_eq!(canonical(&store, "22.md").await, (None, None));
+        assert_eq!(store.manifest_root().await.unwrap(), root);
+        sqlx::raw_sql("UPDATE speech_audio SET lease_until = 1")
+            .execute(store.db().pool())
+            .await
+            .unwrap();
+        let again = store.claim_speech(false).await.unwrap().unwrap();
+        let result = made(&store, "good").await;
+        assert!(store.finish_speech(&again, result).await.unwrap());
+        // A failure has no objects and is recorded.
+        let bella = recipe(&store, &row, BELLA).await;
+        store.queue_speech(&row, &bella).await.unwrap();
+        let job = store.claim_speech(false).await.unwrap().unwrap();
+        let failed = store.finish_speech(&job, Err("no voice".into())).await;
+        assert!(failed.unwrap());
     }
 
     #[tokio::test]
@@ -532,7 +588,12 @@ mod tests {
         let job = store.claim_speech(false).await.unwrap().unwrap();
         row.content_hash = "source-two".into();
         store.chapter(&row).await;
-        assert!(!store.finish_speech(&job, made("old")).await.unwrap());
+        assert!(
+            !store
+                .finish_speech(&job, made(&store, "old").await)
+                .await
+                .unwrap()
+        );
 
         store.queue_speech(&row, &bella).await.unwrap();
         let job = store.claim_speech(false).await.unwrap().unwrap();
@@ -540,7 +601,12 @@ mod tests {
             .configure("b", r#"{"voices":["kokoro:af_heart"]}"#)
             .await;
         assert!(store.queue_speech(&row, &bella).await.is_err());
-        assert!(!store.finish_speech(&job, made("old")).await.unwrap());
+        assert!(
+            !store
+                .finish_speech(&job, made(&store, "old").await)
+                .await
+                .unwrap()
+        );
         assert!(store.speech_assets(None).await.unwrap().is_empty());
     }
 
@@ -556,7 +622,12 @@ mod tests {
             .set_speech_scope(Some("b"), Some("text"), Some("en/23.md"), &other)
             .await
             .unwrap();
-        assert!(store.finish_speech(&job, made("good")).await.unwrap());
+        assert!(
+            store
+                .finish_speech(&job, made(&store, "good").await)
+                .await
+                .unwrap()
+        );
         // The default voice becomes the chapter's own audio.
         let baked = (Some("good-audio".into()), Some(heart.encode()));
         assert_eq!(canonical(&store, "22.md").await, baked);
@@ -571,7 +642,12 @@ mod tests {
         for chapter in [&row, &sibling] {
             store.queue_speech(chapter, &heart).await.unwrap();
             let job = store.claim_speech(false).await.unwrap().unwrap();
-            assert!(store.finish_speech(&job, made("good")).await.unwrap());
+            assert!(
+                store
+                    .finish_speech(&job, made(&store, "good").await)
+                    .await
+                    .unwrap()
+            );
         }
         let article: SpeechConfig = serde_json::from_str(r#"{"bitrate_kbps":128}"#).unwrap();
         let root = store.manifest_root().await.unwrap();
@@ -592,6 +668,7 @@ mod tests {
         assert_eq!(store.manifest_root().await.unwrap(), root);
         // Audio made for the previous setting is not recorded.
         assert!(store.queue_speech(&row, &heart).await.is_err());
+        store.registered(&["stale-audio", "stale-marks"]).await;
         let stale = crate::store::model::AudioBake {
             book_slug: "b",
             rendition: "text",
@@ -613,7 +690,12 @@ mod tests {
             .set_speech_scope(None, None, None, &faster)
             .await
             .unwrap();
-        assert!(!store.finish_speech(&job, made("old")).await.unwrap());
+        assert!(
+            !store
+                .finish_speech(&job, made(&store, "old").await)
+                .await
+                .unwrap()
+        );
         assert!(store.speech_assets(None).await.unwrap().is_empty());
     }
 
@@ -627,7 +709,12 @@ mod tests {
         let guy = recipe(&store, &row, "en-US-GuyNeural").await;
         store.queue_speech(&row, &guy).await.unwrap();
         let job = store.claim_speech(false).await.unwrap().unwrap();
-        assert!(store.finish_speech(&job, made("good")).await.unwrap());
+        assert!(
+            store
+                .finish_speech(&job, made(&store, "good").await)
+                .await
+                .unwrap()
+        );
         assert_eq!(canonical(&store, "22.md").await.1, Some(guy.encode()));
         // The same setting for the whole book wants the same recipe.
         let book: SpeechConfig = serde_json::from_str(r#"{"bitrate_kbps":128}"#).unwrap();
@@ -678,7 +765,12 @@ mod tests {
         assert_eq!(count("failed").await, 1);
         store.queue_speech(&row, &heart).await.unwrap();
         let job = store.claim_speech(false).await.unwrap().unwrap();
-        assert!(store.finish_speech(&job, made("good")).await.unwrap());
+        assert!(
+            store
+                .finish_speech(&job, made(&store, "good").await)
+                .await
+                .unwrap()
+        );
         pass(&store).await;
         assert_eq!(count("ready").await, 1);
         assert!(store.claim_speech(false).await.unwrap().is_none());

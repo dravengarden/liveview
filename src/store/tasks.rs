@@ -2,7 +2,7 @@
 
 use super::db::{Statement, statement};
 use super::model::{AudioBake, AudioTask};
-use super::sqlite::{SqliteStore, now_millis};
+use super::sqlite::{OBJECTS_GONE, SqliteStore, now_millis, objects_fence};
 use crate::speech::Generation;
 
 impl AudioTask {
@@ -111,7 +111,8 @@ impl SqliteStore {
     /// the content it was made from, does not already carry audio for this
     /// voice, and the policy still asks for the voice. `false` when nothing was
     /// written: the result is stale, or a concurrent synthesis was first and its
-    /// pair should be served, so audio and marks stay consistent.
+    /// pair should be served, so audio and marks stay consistent. An error when
+    /// the objects are not registered any more: the work has to be done again.
     pub(super) async fn bake_audio(&self, bake: &AudioBake<'_>) -> Result<bool, String> {
         loop {
             let policy = self.policy(bake.book_slug, bake.rendition).await?;
@@ -131,13 +132,18 @@ impl SqliteStore {
             let changes = self
                 .db
                 .batch(vec![
+                    objects_fence(&[bake.audio_hash, bake.marks_hash]),
                     key("audio_bake_epoch"),
                     key("audio_bake")
                         .bind(bake.audio_hash)
                         .bind(bake.marks_hash),
+                    statement("objects_fence_end"),
                 ])
                 .await?;
-            if changes[1] > 0 {
+            if changes[0] == 0 {
+                return Err(OBJECTS_GONE.into());
+            }
+            if changes[2] > 0 {
                 return Ok(true);
             }
             if self.state().await?.policy_revision == policy.revision {
@@ -260,6 +266,7 @@ mod tests {
     #[tokio::test]
     async fn audio_is_recorded_only_for_the_text_and_voice_it_was_made_from() {
         let store = queued(&["00.md"]).await;
+        store.registered(&["a0", "a1", "a2", "a3", "a4"]).await;
         let bake = async |content: &str, voice: &str, audio: &str| {
             store
                 .set_chapter_audio(&AudioBake {
@@ -273,7 +280,6 @@ mod tests {
                     marks_hash: audio,
                 })
                 .await
-                .unwrap()
         };
         let audio = async || {
             let row = store.get_chapter("b", "text", "en", "00.md").await;
@@ -282,19 +288,26 @@ mod tests {
         };
         let root = async || store.manifest_root().await.unwrap();
         let before = root().await;
-        assert!(!bake("old", "v1", "a0").await);
+        assert!(!bake("old", "v1", "a0").await.unwrap());
         assert_eq!(
             (audio().await, root().await),
             ((None, None), before.clone())
         );
-        assert!(bake("h", "v1", "a1").await);
+        assert!(bake("h", "v1", "a1").await.unwrap());
         let baked = root().await;
         assert_ne!(baked, before, "the manifest lists the audio");
         // The first pair for a voice stays; another voice replaces it.
-        assert!(!bake("h", "v1", "a2").await);
+        assert!(!bake("h", "v1", "a2").await.unwrap());
         assert_eq!(root().await, baked);
         assert_eq!(audio().await, (Some("a1".into()), Some("v1".into())));
-        assert!(bake("h", "v2", "a3").await);
-        assert_eq!(audio().await, (Some("a3".into()), Some("v2".into())));
+        assert!(bake("h", "v2", "a3").await.unwrap());
+        let kept = (Some("a3".into()), Some("v2".into()));
+        assert_eq!(audio().await, kept);
+        // Collected before it was recorded: an error, so the task runs again.
+        store.condemn_assets().await;
+        let baked = root().await;
+        assert!(bake("h", "v3", "a4").await.is_err());
+        assert!(store.replace_audio_hash("a3", "a4").await.is_err());
+        assert_eq!((audio().await, root().await), (kept, baked));
     }
 }
