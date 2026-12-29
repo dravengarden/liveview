@@ -193,6 +193,27 @@ test("a chapter that was offline opens by itself when the server answers again",
     assert.equal(navigation.chapter.get().error, null);
   }));
 
+test("a chapter that failed opens by itself once the slow library is in use", () =>
+  withReader(async (world) => {
+    const { disableReplica, enableReplica } = await import("@/replica/mod.ts");
+    const { navigation, books, offline } = world;
+    books.set([book]);
+    offline.set(true);
+    disableReplica();
+    try {
+      world.answer = () => new Error("no network");
+      // Not opened by another test, as above.
+      navigation.openFile("book/late-library.md", "zh", "text", "shelf");
+      await until(() => navigation.chapter.get().error !== null, "the failure");
+      world.answer = chapter;
+      enableReplica();
+      await shows(world, "book/late-library.md");
+      assert.equal(navigation.chapter.get().error, null);
+    } finally {
+      enableReplica();
+    }
+  }));
+
 test("switching the edition keeps the page and remembers the choice", () =>
   withReader(async (world) => {
     const { navigation, books, saved } = world;

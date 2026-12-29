@@ -16,13 +16,13 @@ SHA-256 in `build.py`, into the cache. The cache also holds the gate's own
 simulators' identifiers, builds and unfinished results; keep it between calls.
 
 Give a call 720 seconds. Work that does not fit in the rest of a budget is not
-started: `update` needs 400 seconds in one piece, a known simulator 280 and a
+started: `update` needs 400 seconds in one piece, `large_library` 420, a known simulator 280 and a
 new one, which prepares itself for minutes, 500.
 
 | Suite | What it does |
 | --- | --- |
 | `probe` | Reports versions and what is missing. Installs nothing. |
-| `functional` | `checks.py`: first paint, cold starts, shelf return and position, tap window, cold resume, safe areas, keyboard, change of chapter, status bar, playback sheet, background audio, offline reading and offline narration; on iPhone and iPad. The old bundle runs six of them, as a control or for comparison, and only informs. |
+| `functional` | `checks.py`: first paint, cold starts, shelf return and position, tap window, cold resume, safe areas, keyboard, change of chapter, status bar, playback sheet, background audio, offline reading and offline narration; on iPhone and iPad; on iPhone also `large.py`, chapters during an update of a large library. The old bundle runs seven of them, as a control or for comparison, and only informs. |
 | `update` | Old app with narration, interrupted download, new bundle, rollback, update again, cold start; content, settings, position and playback must survive. |
 | `perf` | `perf.py`: frame gaps of 15 interactions, old and new in alternating order, idle and while content synchronizes. |
 
@@ -141,6 +141,15 @@ which touches the page received.
   before, and first waits until every file equals the server's and none has come for
   5 seconds. `iphone-narration.json` also keeps the modification time. That is not
   compared: the shell sets it to now whenever it loads a file.
+- `large_library` writes a made-up library of about 31,000 bodies, 150 MB and 32,000
+  paths (`tools/large-library`) into the app's database, publishes an edition that
+  changes half of the books, and opens twelve chapters from the moment the app has the
+  manifest: once with the network gone, once online. It fails if a chapter does not
+  open within 25 seconds, if the second slowest takes 300 ms longer than the second
+  slowest without an update, or the slowest 1.5 seconds longer than the slowest: a
+  single slow one is the Mac's. The old bundle opens none after the network is gone.
+  `just library-gate` in `nix develop .#webkit` tells the same story on Linux, in
+  WebKit without the app, over the whole update including its downloads.
 - `cold_resume` delays the server's reading positions by 1.5 seconds. Without
   the delay the old bundle passes, too: on loopback the server's rows arrive
   before the reader restores the position.
@@ -175,7 +184,7 @@ which touches the page received.
   `microphone-permission.log` and `screenshots/mac-prompt-*.jpg` show it. `probe`
   reports, without causing a prompt, whether all this is possible.
 - The tests of the app's Swift models run before the app is built.
-- Loopback ports 4160 to 4163, 4170 and 4171 must be free.
+- Loopback ports 4160 to 4164, 4170 and 4171 must be free.
 
 `test_gate.py` tests arguments, budget, resuming, signals, output limits and
 the comparison on any system; `just test` runs it.

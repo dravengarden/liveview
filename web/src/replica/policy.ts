@@ -8,6 +8,7 @@ import {
   type MetaRecord,
   type ReplicaPolicy,
 } from "./schema.domain.ts";
+import { memoryStore, type ReadableStore } from "../_store/store.domain.ts";
 import { idbRequest, withTxn } from "./idb.ts";
 import { pwaDownloadsEnabled } from "../pwa.ts";
 import { audioPreloadStrategy } from "../audio/preload.ts";
@@ -61,21 +62,25 @@ export function setPersistFullSizeArtwork(on: boolean): void {
   if (currentPolicy) currentPolicy.persistFullSizeArtwork = on;
 }
 
-let replicaDisabled = false;
+const inUse = memoryStore(true);
+
+/** Whether reads go to the replica. The app starts without one that is slow to
+ *  open, and uses it from the moment it is ready. */
+export const replicaInUse: ReadableStore<boolean> = inUse;
 
 /** Mark the IDB replica unusable (e.g. IndexedDB failed to open at boot).
  *  Reads then degrade to plain network fetches instead of rejecting. */
 export function disableReplica(): void {
-  replicaDisabled = true;
+  inUse.set(false);
 }
 
 export function replicaUsable(): boolean {
-  return !replicaDisabled;
+  return inUse.get();
 }
 
 /** Undo {@link disableReplica}, e.g. when a slow replica is ready after all. */
 export function enableReplica(): void {
-  replicaDisabled = false;
+  inUse.set(true);
 }
 
 export function persistBodyForKind(

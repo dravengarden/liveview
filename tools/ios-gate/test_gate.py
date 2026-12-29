@@ -23,6 +23,7 @@ import checks  # noqa: E402
 import device  # noqa: E402
 import gate  # noqa: E402
 import hang  # noqa: E402
+import large  # noqa: E402
 import mac  # noqa: E402
 import page  # noqa: E402
 import perf  # noqa: E402
@@ -107,6 +108,16 @@ class Arguments(Fixture):
         self.assertTrue(os.path.isabs(parsed.out) and os.path.isabs(parsed.cache))
 
 
+class LargeLibrary(unittest.TestCase):
+    """What counts as a chapter that waits for an update."""
+
+    def test_a_single_slow_chapter_is_the_macs_and_two_are_the_updates(self):
+        usual = [130, 140, 150, 400]
+        self.assertIsNone(large.added(usual, [140, 150, 160, 1500]))
+        self.assertEqual(large.added(usual, [140, 150, 600, 700]), 450)
+        self.assertEqual(large.added(usual, [140, 150, 160, 2500]), 2100)
+
+
 class Functional(Fixture):
     """The functional suite with its real plan, state and tally."""
 
@@ -125,7 +136,7 @@ class Functional(Fixture):
     def test_everything_passes(self):
         code, data = self.call("functional", self.body({}))
         self.assertEqual((code, data["ok"], data["complete"]), (0, True, True))
-        self.assertEqual(data["tests_passed"], 2 * len(checks.ALL))
+        self.assertEqual(data["tests_passed"], 2 * len(checks.ALL) + 1)
 
     def test_a_failure_is_reported_first_and_repeated_by_the_next_call(self):
         name = "ipad/new/offline"

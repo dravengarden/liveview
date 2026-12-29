@@ -1,40 +1,29 @@
 // Move stored paths to the version the server lists, once that version is
 // stored, and delete what they replaced.
 
-import { applyCachedDelta } from "./agg.ts";
 import { pwaNetworkAvailable } from "../pwa.ts";
 import { downloadLimits } from "../retry-limits.ts";
 import { serverGate } from "../server-gate.ts";
 import { serverReachability } from "../serverReachability.ts";
 import { audioInUse, noteAudioInUse } from "./audio-in-use.ts";
-import { presentHashesIn } from "./blobs.ts";
 import { storedImages } from "./chapter-images.domain.ts";
+import { dropBodies } from "./drop-bodies.ts";
 import { idbRequest, withTxn } from "./idb.ts";
-import { forgetKnownBodies } from "./known-bodies.ts";
-import { hydratePathIndex, readRootFrom, writeRoot } from "./manifest.ts";
-import { nativeAudioCacheAvailable } from "./media-bridge.ts";
+import { hydratePathIndex } from "./manifest.ts";
 import { replicaIsOffline } from "./offline-probe.ts";
 import {
   indexedRoot,
   pathRecord,
+  pathRecordForHash,
   pathRecords,
   updatePathIndex,
 } from "./path-index.ts";
+import { steps, UNDER_WAY, writeRoot, writeStep } from "./path-store.ts";
 import { currentReplicaPolicy, replicaUsable } from "./policy.ts";
-import {
-  type BlobRecord,
-  isAudioKind,
-  STORE_AGG,
-  STORE_BLOBS,
-  STORE_META,
-  STORE_PATHS,
-} from "./schema.domain.ts";
-import { applied, awaitsBodies, groupPaths, type PathChange, settle, textsInQuestion } from "./update.domain.ts";
-import { postEvictions } from "./worklist-evictions.ts";
-import { mutateWorklistInTxn, withWorklistLock } from "./worklist.ts";
-
-/** Paths per transaction, so a large update does not lock out chapter reads. */
-const BATCH = 60;
+import { type BlobRecord, STORE_BLOBS } from "./schema.domain.ts";
+import { storedHashes } from "./stored-hashes.ts";
+import { applied, awaitsBodies, settle, textsInQuestion } from "./update.domain.ts";
+import { withWorklistLock } from "./worklist.ts";
 
 function updatePending(): boolean {
   for (const rec of pathRecords().values()) if (rec.next || rec.unlisted) return true;
@@ -46,42 +35,39 @@ export function setAudioInUse(hash: string | undefined): void {
   if (noteAudioInUse(hash)) scheduleAdoption();
 }
 
-/** Whole groups from the front of `changes`, at least one. */
-function firstBatch(changes: readonly PathChange[]): readonly PathChange[] {
-  let end = Math.min(BATCH, changes.length);
-  const group = (change: PathChange | undefined): string | undefined =>
-    change?.record && groupPaths(change.record)[0];
-  while (end < changes.length && group(changes[end]) !== undefined && group(changes[end]) === group(changes[end - 1])) {
-    end += 1;
-  }
-  return changes.slice(0, end);
-}
-
 /** Chapters with the same words in other places name other files. */
 const textKey = (path: string, hash: string): string => `${path}\0${hash}`;
 
 /** The images that stored chapter texts name, by {@link textKey}. */
 let imagesOf: ReadonlyMap<string, readonly string[]> = new Map();
 
-/** Read what the chapters of the update name. Not in the transaction that adopts:
- *  that one would keep readers waiting for as long as all the texts take. */
+/** Chapters read in one go: enough to be quick, few enough that a write of
+ *  someone else, and a read behind it, soon gets its turn. */
+const TEXTS = 16;
+
+/** Read what the chapters of the update name. */
 async function readImages(): Promise<void> {
   const texts = textsInQuestion(pathRecords());
   if (texts.length === 0) return;
-  const known = imagesOf;
+  const { present } = await storedHashes();
   const images = new Map<string, readonly string[]>();
-  await withTxn([STORE_BLOBS], "readonly", async (txn) => {
-    const blobs = txn.objectStore(STORE_BLOBS);
-    const present = await presentHashesIn(blobs);
-    for (const { path, hash } of texts) {
-      const key = textKey(path, hash);
-      const before = known.get(key);
-      if (before) images.set(key, before);
-      if (before || !present.has(hash)) continue;
-      const row = await idbRequest(blobs.get(hash) as IDBRequest<BlobRecord | undefined>);
-      if (row?.data) images.set(key, storedImages(path, row.data));
-    }
-  });
+  const unread: typeof texts[number][] = [];
+  for (const text of texts) {
+    const key = textKey(text.path, text.hash);
+    const before = imagesOf.get(key);
+    if (before) images.set(key, before);
+    else if (present.has(text.hash)) unread.push(text);
+  }
+  for (let from = 0; from < unread.length; from += TEXTS) {
+    const step = unread.slice(from, from + TEXTS);
+    const rows = await withTxn([STORE_BLOBS], "readonly", (txn) =>
+      Promise.all(step.map(({ hash }) =>
+        idbRequest(txn.objectStore(STORE_BLOBS).get(hash) as IDBRequest<BlobRecord | undefined>))));
+    step.forEach(({ path, hash }, at) => {
+      const data = rows[at]?.data;
+      if (data) images.set(textKey(path, hash), storedImages(path, data));
+    });
+  }
   imagesOf = images;
 }
 
@@ -104,70 +90,48 @@ function givenUp(hash: string): boolean {
     !replicaIsOffline() && pwaNetworkAvailable() && !serverGate.resting(now) && downloadLimits.hopeless(hash, now);
 }
 
-type Step = "stale" | "done" | "more";
+type Pass = "stale" | "done" | "again";
 
-async function adoptBatch(): Promise<Step> {
-  const complete = currentReplicaPolicy().mode === "eager";
-  const queueEvictions = nativeAudioCacheAvailable();
+/** Take over what is complete now. Only the short steps that delete what was
+ *  replaced include the bodies a reader may be waiting for. */
+async function adoptPass(): Promise<Pass> {
   const root = indexedRoot();
-  const outcome = await withTxn(
-    [STORE_BLOBS, STORE_PATHS, STORE_AGG, STORE_META],
-    "readwrite",
-    async (txn) => {
-      const blobs = txn.objectStore(STORE_BLOBS);
-      const paths = txn.objectStore(STORE_PATHS);
-      const meta = txn.objectStore(STORE_META);
-      // Another tab applied a newer manifest: its records are the truth.
-      if (await readRootFrom(meta) !== root) return null;
-      const present = await presentHashesIn(blobs);
-      const changes = settle(pathRecords(), (hash) => present.has(hash), {
-        complete,
-        images: (path, hash) => imagesOf.get(textKey(path, hash)),
-        givenUp,
-        inUse: audioInUse(),
-      }).changes;
-      const batch = firstBatch(changes);
-      const released = new Map<string, number>();
-      for (const { path, record } of batch) {
-        const old = pathRecord(path);
-        if (record) void paths.put(record);
-        else void paths.delete(path);
-        if (old && old.hash !== record?.hash) released.set(old.hash, (released.get(old.hash) ?? 0) + 1);
-      }
-      const after = applied(pathRecords(), batch);
-      const stillNamed = new Set<string>();
-      if (released.size > 0) {
-        for (const rec of after.values()) {
-          if (released.has(rec.hash)) stillNamed.add(rec.hash);
-          if (rec.next && released.has(rec.next.hash)) stillNamed.add(rec.next.hash);
-        }
-      }
-      const audio: string[] = [];
-      const bodies: string[] = [];
-      for (const hash of released.keys()) {
-        if (stillNamed.has(hash)) continue;
-        const row = await idbRequest(blobs.get(hash) as IDBRequest<BlobRecord | undefined>);
-        if (!row) continue;
-        void blobs.delete(hash);
-        await applyCachedDelta(txn, row, undefined);
-        (isAudioKind(row.kind) ? audio : bodies).push(hash);
-      }
-      const evictions = queueEvictions ? audio : [];
-      if (audio.length > 0) {
-        await mutateWorklistInTxn(txn, (wl) => {
-          wl.evict.push(...evictions.filter((hash) => !wl.evict.includes(hash)));
-          wl.fetch = wl.fetch.filter((item) => !audio.includes(item.hash));
-        });
-      }
-      if (batch.length > 0 && root !== null) await writeRoot(meta, root, awaitsBodies(after.values()));
-      return { batch, bodies, evictions, more: batch.length < changes.length };
-    },
-  );
-  if (!outcome) return "stale";
-  forgetKnownBodies(outcome.bodies);
-  updatePathIndex(outcome.batch);
-  await postEvictions(outcome.evictions);
-  return outcome.more ? "more" : "done";
+  // Only a part of the manifest was written: what it lists is not known.
+  if (root === UNDER_WAY) return "done";
+  const { present } = await storedHashes();
+  const inUse = audioInUse();
+  const { changes } = settle(pathRecords(), (hash) => present.has(hash), {
+    complete: currentReplicaPolicy().mode === "eager",
+    images: (path, hash) => imagesOf.get(textKey(path, hash)),
+    givenUp,
+    inUse,
+  });
+  const released = new Set<string>();
+  const planned = steps(changes);
+  let pass: Pass = "done";
+  for (const [at, step] of planned.entries()) {
+    // The player opened a recording since: it may be one of these.
+    if (audioInUse() !== inUse) {
+      pass = "again";
+      break;
+    }
+    const complete = at === planned.length - 1 && root !== null &&
+      !awaitsBodies(applied(pathRecords(), step).values());
+    const written = await writeStep(step, pathRecords(), root, complete
+      ? (meta) => writeRoot(meta, root, false)
+      : undefined);
+    if (!written) {
+      pass = "stale";
+      break;
+    }
+    for (const { path } of step) {
+      const old = pathRecord(path);
+      if (old) released.add(old.hash);
+    }
+    updatePathIndex(step);
+  }
+  await dropBodies([...released].filter((hash) => !pathRecordForHash(hash)), root);
+  return pass;
 }
 
 /** Adopt every update that is stored completely. Another tab may have changed
@@ -177,9 +141,9 @@ export async function adoptStoredUpdates(): Promise<void> {
   let rereads = 0;
   while (updatePending()) {
     await readImages();
-    const step = await withWorklistLock(adoptBatch);
-    if (step === "done") return;
-    if (step === "stale") {
+    const pass = await withWorklistLock(adoptPass);
+    if (pass === "done") return;
+    if (pass === "stale") {
       if (++rereads > 1) return;
       await hydratePathIndex();
     }

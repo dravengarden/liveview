@@ -3,6 +3,7 @@
 // applies the outcome to the reader.
 
 import { bookSlugOf } from "./location.domain.ts";
+import { UNREADABLE_HEADER } from "@/replica/schema.domain.ts";
 import type { FileContent } from "@/types/content.domain";
 import { type ChapterOutcome, type ChapterRequest, chapterUrl } from "./chapter.domain";
 
@@ -34,6 +35,7 @@ export async function loadChapter(
   try {
     const res = await deps.fetch(chapterUrl(req));
     if (!deps.current()) return { kind: "stale" };
+    if (res.headers.has(UNREADABLE_HEADER)) return { kind: "error", error: "unreadable" };
     if (!res.ok) {
       const offline = deps.offline();
       if (!offline && res.status === 404) {

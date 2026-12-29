@@ -7,7 +7,7 @@ import { storedFile } from "./files.ts";
 import { downloadLimits } from "../retry-limits.ts";
 import { gatedFetch, serverGate } from "../server-gate.ts";
 import { loadPolicy, refreshReplicaManifest, replicaContentFetch, resetReplica } from "./mod.ts";
-import { REPLICA_FRESH_GRACE_MS } from "./schema.domain.ts";
+import { REPLICA_FRESH_GRACE_MS, UNREADABLE_HEADER } from "./schema.domain.ts";
 import { assertOpens, type Device, startDevice } from "./testing/device.ts";
 import { bookFiles, imageFile, withLists } from "./testing/library.ts";
 
@@ -131,4 +131,30 @@ test("one reading is enough to fetch an update with its images, however slowly i
   await replicaContentFetch(text.url);
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.ok(device.server.calls.includes(image.url), String(device.server.calls));
+});
+
+test("a read that the device's storage leaves unanswered is made again", async () => {
+  await device.fill("root-early", FIRST);
+  device.server.cut = true;
+  const text = FIRST.find((file) => file.kind === "text");
+  assert.ok(text);
+  let silent = 1;
+  device.idb.factory.silentGet = (store) => store === "blobs" && silent-- > 0;
+  const response = await replicaContentFetch(text.url, { localMs: 20 });
+  assert.equal(await response.text(), text.body);
+});
+
+test("storage that never answers is not taken for a chapter that is not here", async () => {
+  await device.fill("root-early", FIRST);
+  const text = FIRST.find((file) => file.kind === "text");
+  assert.ok(text);
+  device.idb.factory.silentGet = (store) => store === "blobs";
+  // The server has it.
+  assert.equal(await (await replicaContentFetch(text.url, { localMs: 20 })).text(), text.body);
+  device.server.cut = true;
+  const unread = await replicaContentFetch(text.url, { localMs: 20 });
+  assert.equal(unread.status, 504);
+  assert.ok(unread.headers.has(UNREADABLE_HEADER));
+  device.idb.factory.silentGet = undefined;
+  assert.equal(await (await replicaContentFetch(text.url)).text(), text.body);
 });

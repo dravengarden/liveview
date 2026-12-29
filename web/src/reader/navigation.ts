@@ -8,6 +8,7 @@ import { memoryStore, type ReadableStore } from "@/_store/store.domain.ts";
 import { logEvent } from "@/apm";
 import { nativeNavPop, nativeNavPush, nativeNavReady } from "@/native-nav";
 import { findFirstFile, hasFilePath } from "@/readerTree.domain";
+import { replicaInUse } from "@/replica/mod.ts";
 import { REPLICA_FRESH_GRACE_MS } from "@/replica/schema.domain.ts";
 import type { Book } from "@/types/content.domain";
 import type { BookPrefs } from "./book-prefs.ts";
@@ -358,6 +359,13 @@ export function createReaderNavigation(
         queueMicrotask(() => {
           if (!stopped && chapter.shown.get().error === "offline" && !offline.get()) retry();
         });
+      // The app started without the stored library because it was slow to open. It
+      // is there now, and may have what the reader waits for or was refused.
+      const retryFromLibrary = (): void => {
+        const { path, rendition } = location.get();
+        const { content, error } = chapter.shown.get();
+        if (replicaInUse.get() && path !== null && rendition !== "audio" && (error !== null || content === null)) retry();
+      };
       const onPopState = (): void => void restoreFromHash(false);
       const stops = [
         location.subscribe(persist),
@@ -365,6 +373,7 @@ export function createReaderNavigation(
         chapter.shown.subscribe(retryWhenReachable),
         offline.subscribe(retryWhenReachable),
         catalog.books.subscribe(restoreOnce),
+        replicaInUse.subscribe(retryFromLibrary),
       ];
       window.addEventListener("popstate", onPopState);
       persist();

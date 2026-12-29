@@ -8,7 +8,8 @@ import { isAnswerTo, isBodyOf, isJsonBody, opensAsJson } from "./body-check.ts";
 import { imageRecords, listedFiles, storedImages } from "./chapter-images.domain.ts";
 import { idbRequest, withTxn } from "./idb.ts";
 import { bodyKnownPresent } from "./known-bodies.ts";
-import { applyDag, parseManifest, parseRoot, readRoot } from "./manifest.ts";
+import { answered, LocalSilence } from "./local-answer.ts";
+import { applyDag, parseManifest, parseRoot } from "./manifest.ts";
 import { replicaIsOffline, setReplicaOfflineProbe } from "./offline-probe.ts";
 import {
   allPathRecords,
@@ -20,6 +21,7 @@ import {
   pathRecordForHash,
   pathRecords,
 } from "./path-index.ts";
+import { readRoot } from "./path-store.ts";
 import { currentReplicaPolicy, persistBodyForKind, replicaUsable } from "./policy.ts";
 import { rereadRecord } from "./reread.ts";
 import { storeBody } from "./storage.ts";
@@ -36,6 +38,7 @@ import {
   REPLICA_FRESH_GRACE_MS,
   REPLICA_UNREACHABLE_FETCH_MS,
   STORE_META,
+  UNREADABLE_HEADER,
 } from "./schema.domain.ts";
 import { replicaRemoteBase } from "./sync.ts";
 import {
@@ -55,6 +58,8 @@ export interface ReplicaContentFetchOpts {
   offline?: boolean;
   /** Override the overall fetch budget. Instant 0 when offline. */
   connectMs?: number;
+  /** Override how long one attempt to read the stored copy may take. */
+  localMs?: number;
   /** The server's answer to a read that was served from the local copy because
    *  the grace had passed. Not called when the request fails. */
   onLate?: (response: Response) => void;
@@ -85,6 +90,20 @@ export function replicaFetchBudgetMs(opts?: ReplicaContentFetchOpts): number {
 /** Marks a response answered from the local copy because the server did not
  *  answer in time. Callers that memoize a read can refetch it later. */
 export const STALE_HEADER = "x-lv-stale";
+
+function unreadable504(): Response {
+  return new Response(null, { status: 504, statusText: "unreadable", headers: { [UNREADABLE_HEADER]: "1" } });
+}
+
+/** The answer of the device's storage, or null when it gives none. */
+async function localAnswer<T>(read: () => Promise<T>, opts?: ReplicaContentFetchOpts): Promise<{ readonly value: T } | null> {
+  try {
+    return { value: await answered(read, opts?.localMs) };
+  } catch (error) {
+    if (error instanceof LocalSilence) return null;
+    throw error;
+  }
+}
 
 function staleResponse(body: ArrayBuffer): Response {
   noteStaleRead();
@@ -479,6 +498,14 @@ async function fetchListed(path: string): Promise<void> {
   else downloadLimits.failed(version.hash, response ? "refused" : "unanswered", now);
 }
 
+/** The record with its stored body, as another tab may have left it. */
+async function findStored(known: PathRecord): Promise<{ readonly rec: PathRecord; readonly body: ArrayBuffer | undefined }> {
+  const body = await storedBody(known);
+  if (body) return { rec: known, body };
+  const reread = await rereadRecord(known);
+  return reread ? { rec: reread, body: await storedBody(reread) } : { rec: known, body };
+}
+
 /** Read a listed resource. A stored version is the answer, without asking the
  *  server, even while a newer one is listed: the newer one is fetched behind it
  *  and read next time. */
@@ -486,20 +513,14 @@ async function resolveManifest(
   known: PathRecord,
   opts?: ReplicaContentFetchOpts,
 ): Promise<Response> {
-  let rec = known;
-  let body = await storedBody(rec);
-  if (!body) {
-    const reread = await rereadRecord(rec);
-    if (reread) {
-      rec = reread;
-      body = await storedBody(rec);
-    }
-  }
+  const local = await localAnswer(() => findStored(known), opts);
+  const { rec, body } = local?.value ?? { rec: known, body: undefined };
   const listed: PathRecord = rec.next ? { path: rec.path, ...rec.next } : rec;
   if (body) {
     if (!rec.next || rec.unlisted) return new Response(body, { status: 200 });
     if (opts?.fresh) {
-      const next = await localRecord(rec.next.hash);
+      const newer = rec.next.hash;
+      const next = (await localAnswer(() => localRecord(newer), opts))?.value;
       if (next?.data) return new Response(next.data, { status: 200 });
       const network = fetchVersion(listed, replicaFetchBudgetMs(opts));
       const waited = await withinGrace(network);
@@ -512,7 +533,7 @@ async function resolveManifest(
   }
   // The reader waits for this one, so it may find out whether the server is back.
   serverGate.expectAnswer(Date.now());
-  return await fetchVersion(listed, replicaFetchBudgetMs(opts)) ?? offline504();
+  return await fetchVersion(listed, replicaFetchBudgetMs(opts)) ?? (local ? offline504() : unreadable504());
 }
 
 /** Network read of a url-keyed resource. A 200 refreshes the local copy; a 4xx
@@ -551,19 +572,21 @@ async function resolveKeyed(
   norm: string,
   opts?: ReplicaContentFetchOpts,
 ): Promise<Response> {
+  const copy = (): Promise<{ readonly value: ArrayBuffer | undefined } | null> => localAnswer(() => getUrlCache(norm), opts);
   if (opts?.cacheFirst === true) {
-    const hit = await getUrlCache(norm);
+    const hit = (await copy())?.value;
     if (hit) return new Response(hit, { status: 200 });
   }
   const budget = replicaFetchBudgetMs(opts);
   if (budget <= 0) {
-    const local = await getUrlCache(norm);
-    return local ? staleResponse(local) : offline504();
+    const local = await copy();
+    if (!local) return unreadable504();
+    return local.value ? staleResponse(local.value) : offline504();
   }
   // A chapter that no manifest lists yet: the reader waits for it all the same.
   if (norm.startsWith("/api/file?")) serverGate.expectAnswer(Date.now());
   const network = fetchKeyed(norm, budget);
-  const local = await getUrlCache(norm);
+  const local = (await copy())?.value;
   if (!local) return (await network) ?? offline504();
   const waited = await withinGrace(network);
   if (waited?.answer?.ok) return waited.answer;

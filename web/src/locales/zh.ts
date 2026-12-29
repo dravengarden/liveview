@@ -196,6 +196,7 @@ export const zh: Dict = {
   "content.selectFile": "从侧边栏选择一个文件",
   "content.offline": "本章尚未下载，恢复联网后会自动打开。",
   "content.loadFailed": "无法加载本页。",
+  "content.unreadable": "本机存储没有响应，暂时打不开本页。",
   "content.retry": "重试",
   "content.unsupported": "不支持的文件类型：{type}",
   "content.untranslated": "本页尚未翻译为{lang}——显示{fallback}。",

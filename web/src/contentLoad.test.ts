@@ -4,6 +4,7 @@ import {
   type ChapterFetchOptions,
   fetchChapterResponse,
 } from "./contentLoad.ts";
+import { UNREADABLE_HEADER } from "./replica/schema.domain.ts";
 
 const noDelay = async (): Promise<void> => undefined;
 
@@ -43,6 +44,21 @@ test("chapter fetch does not retry a real missing page or known offline miss", a
     assert.equal(response.status, status);
     assert.equal(calls, 1);
   }
+});
+
+test("chapter fetch does not ask silent storage once more", async () => {
+  let calls = 0;
+  const response = await fetchChapterResponse(
+    "/api/file?path=book%2F02.md&lang=zh&rendition=text",
+    () => {
+      calls += 1;
+      return Promise.resolve(new Response(null, { status: 504, headers: { [UNREADABLE_HEADER]: "1" } }));
+    },
+    () => false,
+    noDelay,
+  );
+  assert.equal(response.status, 504);
+  assert.equal(calls, 1);
 });
 
 test("chapter fetch retries one online transport exception", async () => {

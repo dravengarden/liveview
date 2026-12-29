@@ -38,6 +38,10 @@ export const REPLICA_UNREACHABLE_FETCH_MS = 4_000;
  *  answer before serving the local copy. */
 export const REPLICA_FRESH_GRACE_MS = 1_200;
 
+/** Marks a failure of this device's storage: what was asked for may well be
+ *  stored, so it is not "not downloaded". */
+export const UNREADABLE_HEADER = "x-lv-unreadable";
+
 export const AGG_ALL = "all";
 export const AGG_AUDIO = "audio";
 export const AGG_TEXT = "text";

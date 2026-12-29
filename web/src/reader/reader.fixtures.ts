@@ -405,6 +405,7 @@ export const LoadingChapter = reading({ content: null });
 export const NothingOpen = reading({}, { path: null });
 export const ChapterOffline = reading({ error: "offline" });
 export const ChapterFailed = reading({ error: "failed" });
+export const ChapterUnreadable = reading({ error: "unreadable" });
 
 const document = (
   fileType: FileType,

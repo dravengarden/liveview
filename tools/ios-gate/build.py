@@ -284,7 +284,9 @@ class Builder:
     def web_key(self, side):
         root = CHECKOUT if side == "new" else self.old_source()
         # tools/ios-gate is the gate itself; it is no input of the web build.
-        paths = ["web"] + [
+        # The files at the root make the workspace; the old revision has none.
+        workspace = ["package.json", "bun.lock", "bunfig.toml", "renderer"]
+        paths = ["web", *workspace] + [
             name
             for name in walk(root, ["tools"])
             if not name.startswith(os.path.join("tools", "ios-gate"))

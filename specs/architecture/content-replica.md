@@ -30,7 +30,9 @@ Refresh MUST be single-flight, probe /api/root, and fetch /api/dag when the appl
 
 ### req-rp0004: An update takes nothing away
 
-A DAG application MUST update paths, blob metadata, totals, root and dropped-native-audio work in one transaction before adopting the in-memory path index. Preserve existing bodies and present/pinned flags for retained hashes; do not rewrite unchanged path or blob rows.
+A DAG application MUST preserve existing bodies and present/pinned flags for retained hashes, and rewrite no unchanged path or blob row.
+
+It MUST keep no read waiting (req-rp0016): it is planned from the paths and the keys of the stored bodies, without reading a body, and written in short transactions that leave the library whole after each of them. Their order is images, then each chapter with its transcript, units, narration and marks in one step, then the lists together with the texts the library no longer has, then the rest, then the paths that are gone. The last step writes the totals and the root; the in-memory path index follows it, and bodies that nothing names go after that, in short steps as well. From the first step to the last, `root:pending` names the empty root: whoever starts then asks for the manifest again. A step whose rows another tab changed since the plan is not written, and the update is planned anew.
 
 A path whose new body is not stored MUST keep serving the stored one. The path row keeps the served version in `hash` and names the listed one in `next`; the served version moves, and the old body goes, only once the new one is stored. A chapter's text, transcript, units, narration and marks move together, so a chapter is always of one version. A chapter also waits for the images it names and the manifest lists, of its own edition where there are several; the picture it had serves until then, and an older version of the same picture is enough. A chapter that moved keeps its old place until its new one is stored, on a device that downloads the library. A version that is stored completely is taken over before the next manifest is applied, and so is one whose predecessor is no longer stored. Interrupting an update at any point, by a cut network, a closed app or a failed write, leaves every resource that opened before able to open offline.
 
@@ -53,13 +55,16 @@ An image, a transcript or units that the server keeps failing to give MUST NOT h
 - Verified-by: `test:web/src/replica/local-read.test.ts::one reading is enough to fetch an update with its images, however slowly it is stored`
 - Verified-by: `test:web/src/retry-limits.test.ts::nothing waits for an address after three refusals, or ten failures in a row`
 - Verified-by: `test:src/http/manifest_tests.rs::an_html_chapter_is_listed_without_a_transcript_or_units`
-- Verified-by: `test:web/src/replica/interrupted-update.test.ts::a write that fails half-way through an update changes nothing`
+- Verified-by: `test:web/src/replica/interrupted-update.test.ts::a write that fails half-way through an update takes nothing away, and the update is made again`
 - Verified-by: `test:web/src/replica/interrupted-update.test.ts::a library stored by the previous app opens offline, and then updates safely`
 - Verified-by: `test:web/src/replica/interrupted-update.test.ts::an update that the previous app left half-way keeps what is stored and completes`
 - Verified-by: `test:web/src/replica/interrupted-update.test.ts::the previous app opens the whole library in the middle of an update`
 - Verified-by: `test:web/src/replica/replica.test.ts::applyDag present is max(old, incoming) and never clobbers 1`
 - Verified-by: `test:web/src/replica/replica.test.ts::applyDag only rewrites blob rows whose metadata changed`
 - Verified-by: `test:web/src/replica/replica.test.ts::applyDag rewrites only changed paths and drops removed ones`
+- Verified-by: `test:web/src/replica/update-steps.test.ts::an app that closes between any two writes of an update keeps a whole library`
+- Verified-by: `test:web/src/replica/update-steps.test.ts::a library that another tab changes under an update ends as the server lists it`
+- Verified-by: `test:web/src/replica/update-steps.test.ts::while an update is written, another tab goes on with what it knows`
 
 ### req-rp0005: Artwork participates in identity
 
@@ -157,6 +162,22 @@ A chapter names its images by path. The reader MUST look the path up in the mani
 - Verified-by: `test:web/src/replica/offline-start.test.ts::an image that another tab updated is found`
 - Verified-by: `test:web/src/reader/figures.test.ts::an image at a path that only another tab knows of comes from this device`
 - Verified-by: `test:web/src/reader/figures.test.ts::an image of a downloaded chapter comes from this device, without a request`
+
+### req-rp0016: A stored chapter does not wait for the library
+
+Opening a stored chapter MUST take no more than about 300 ms longer while an update is planned, written, taken over or downloaded than without one, for a library of 31,000 bodies, 150 MB and 32,000 paths. No transaction over a store that a reader needs may grow with the library: what reads all of it asks for keys or for pages of rows, not one row at a time, because every step of a cursor is a message between two processes in WebKit. Downloads are stored by one transaction at a time.
+
+A loading reader is never the last word. A read of the stored copy that has no answer after three seconds MUST be made again, and after three more be reported as storage that does not answer (504 with `x-lv-unreadable`), which is not the same as a chapter that is not downloaded. The reader says so and offers a retry, as it does for a chapter that has not loaded after 30 seconds for any reason. An app that started without a replica that was slow to open loads the chapter on screen again once the replica is in use.
+
+`just library-gate` measures this in WebKit with a database on disk, and the iOS Simulator gate has the same story as `large_library`.
+
+- Verified-by: `test:web/src/replica/update-steps.test.ts::no step of an update of a large library keeps a chapter read waiting`
+- Verified-by: `test:web/src/replica/update-steps.test.ts::downloads are stored by one transaction at a time, and one that fails takes no other with it`
+- Verified-by: `test:web/src/replica/local-read.test.ts::a read that the device's storage leaves unanswered is made again`
+- Verified-by: `test:web/src/replica/local-read.test.ts::storage that never answers is not taken for a chapter that is not here`
+- Verified-by: `test:web/src/contentLoad.test.ts::chapter fetch does not ask silent storage once more`
+- Verified-by: `test:web/src/reader/chapter.test.ts::storage that does not answer is told from a chapter that is not downloaded`
+- Verified-by: `test:web/src/reader/navigation.test.ts::a chapter that failed opens by itself once the slow library is in use`
 
 ## Known Implementation Deviations
 
