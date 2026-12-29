@@ -172,6 +172,8 @@ export const readingAloud = Atom.make((get) => narrates(get(nowPlaying), get(ope
 
 /** What the in-place highlight follows besides the clock. */
 export const narration = Atom.make((get) => ({
+  page: get(readerChapter).published?.hash,
+  rate: get(transport).loading || get(transport).buffering ? 0 : get(transport).rate,
   path: get(openPath),
   nowPlaying: get(nowPlaying),
   playing: get(transport).playing,

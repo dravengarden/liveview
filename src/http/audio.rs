@@ -10,7 +10,11 @@ const AUDIO_CACHE_CONTROL: &str = "private, max-age=3600";
 /// Serve canonical stored audio straight from the blob store, reading only the
 /// requested range so a seek does not load the whole chapter.
 async fn serve_stored_audio(state: &AppState, key: &str, headers: &HeaderMap) -> Response {
-    stored_blob_response(state, key, headers, AUDIO_VARIANT.mime, AUDIO_CACHE_CONTROL)
+    let mime = match state.store.get_asset(key).await {
+        Ok(Some(asset)) => asset.mime,
+        _ => AUDIO_VARIANT.mime.to_owned(),
+    };
+    stored_blob_response(state, key, headers, &mime, AUDIO_CACHE_CONTROL)
         .await
         .unwrap_or_else(|_| (StatusCode::INTERNAL_SERVER_ERROR, "read audio").into_response())
 }
@@ -113,7 +117,14 @@ pub(crate) async fn api_marks(
         return (StatusCode::NOT_FOUND, "marks not available").into_response();
     };
     match state.obj.get(&marks).await {
-        Ok(bytes) => ([(header::CONTENT_TYPE, "application/json")], bytes).into_response(),
+        Ok(bytes) => {
+            let mime = if bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{') {
+                crate::store::bodies::BUNDLE_MIME
+            } else {
+                "application/json"
+            };
+            ([(header::CONTENT_TYPE, mime)], bytes).into_response()
+        }
         Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "read marks").into_response(),
     }
 }

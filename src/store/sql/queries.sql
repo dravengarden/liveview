@@ -62,11 +62,12 @@ FROM server_state WHERE id = 1;
 -- A finished job is gone, so a chapter with audio and no job is done.
 -- name: manifest_chapters  (?1 book)
 SELECT c.rendition, c.lang, c.rel_path, c.content_hash, c.file_type, c.audio_hash, c.marks_hash,
-    aa.size AS audio_size, aa.mime AS audio_mime, c.asset_hash, ab.size AS asset_size,
+    aa.size AS audio_size, aa.mime AS audio_mime, am.mime AS marks_mime, am.size AS marks_size, c.asset_hash, ab.size AS asset_size,
     coalesce(j.status, CASE WHEN c.audio_hash IS NOT NULL THEN 'done' END) AS status
 FROM chapters c
 LEFT JOIN assets aa ON aa.content_hash = c.audio_hash
 LEFT JOIN assets ab ON ab.content_hash = c.asset_hash
+LEFT JOIN assets am ON am.content_hash = c.marks_hash
 LEFT JOIN speech_jobs j ON j.book_slug = c.book_slug AND j.rendition = c.rendition
     AND j.lang = c.lang AND j.rel_path = c.rel_path AND j.profile = ''
 WHERE c.book_slug = ?1 ORDER BY c.rendition, c.lang, c.rel_path;
@@ -74,7 +75,7 @@ WHERE c.book_slug = ?1 ORDER BY c.rendition, c.lang, c.rel_path;
 -- name: dag_chapters
 SELECT c.book_slug, c.rendition, c.lang, c.rel_path, c.content_hash, c.render_version,
     c.file_type, c.html_bytes, c.audio_hash, aa.size AS audio_size,
-    c.marks_hash, am.size AS marks_size, c.asset_hash, ab.size AS asset_size, r.default_lang
+    c.marks_hash, am.mime AS marks_mime, am.size AS marks_size, c.asset_hash, ab.size AS asset_size, r.default_lang
 FROM chapters c
 LEFT JOIN renditions r ON r.book_slug = c.book_slug AND r.kind = c.rendition
 LEFT JOIN assets aa ON aa.content_hash = c.audio_hash
@@ -317,6 +318,22 @@ ON CONFLICT (book_slug, rendition, lang, rel_path) DO UPDATE SET
     body_version = excluded.body_version, resources = excluded.resources,
     content_hash = excluded.content_hash, speech_hash = excluded.speech_hash;
 
+-- Finished external recordings have no local synthesis recipe. A late
+-- result must not overwrite the imported default after the batch commits.
+-- name: publish_recordings  (?1 [[chapter key, audio, bundle]])
+UPDATE chapters SET audio_hash = j.value ->> 1, marks_hash = j.value ->> 2,
+    audio_speech_hash = chapters.speech_hash, audio_voice = NULL
+FROM json_each(?1) AS j
+WHERE (book_slug, rendition, lang, rel_path) = (
+    j.value ->> '$[0][0]', j.value ->> '$[0][1]', j.value ->> '$[0][2]', j.value ->> '$[0][3]')
+    AND (SELECT batch_ok FROM server_state WHERE id = 1) = 1;
+
+-- name: publish_cancel_recorded  (?1 [[chapter key, audio, bundle]])
+DELETE FROM speech_jobs WHERE profile = '' AND (book_slug, rendition, lang, rel_path) IN (
+    SELECT value ->> '$[0][0]', value ->> '$[0][1]', value ->> '$[0][2]', value ->> '$[0][3]'
+    FROM json_each(?1))
+    AND (SELECT batch_ok FROM server_state WHERE id = 1) = 1;
+
 -- name: publish_documents  (?1 [[chapter key, map of name to hash]])
 UPDATE chapters SET
     body_version = CASE WHEN j.value ->> 1 = '{}' THEN 1 ELSE 2 END,
@@ -509,9 +526,10 @@ WHERE b.audio_on = 1 AND c.file_type = 'markdown' AND c.speech_hash IS NOT NULL;
 
 -- name: speech_sources  (?1 book)
 SELECT c.rendition, c.lang, c.rel_path, c.audio_voice, c.audio_hash, c.marks_hash,
-    a.size AS audio_size, j.status AS job_status, c.speech_hash IS NULL AS silent
+    a.size AS audio_size, j.status AS job_status, c.speech_hash IS NULL AS silent, m.mime AS marks_mime
 FROM chapters c
 LEFT JOIN assets a ON a.content_hash = c.audio_hash
+LEFT JOIN assets m ON m.content_hash = c.marks_hash
 LEFT JOIN speech_jobs j ON j.book_slug = c.book_slug AND j.rendition = c.rendition
     AND j.lang = c.lang AND j.rel_path = c.rel_path AND j.profile = ''
 WHERE c.book_slug = ?1 AND c.file_type = 'markdown'

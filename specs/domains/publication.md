@@ -181,6 +181,16 @@ and all dependencies are present. The publisher MUST retain every referenced
 object and preserve narration identity across a representation change.
 See [publication and rollback](../../docs/store-migration.md#chapter-bodies).
 
+A published recording uses the existing audio and marks references. With
+`sync --body-v2 BOOK --narration-dir DIR`, each optional pair under
+`DIR/BOOK/text/LANG/` consists of `chapter.md.mp3` and `chapter.md.json`.
+The JSON is a Narrakit schema 1 bundle with embedded timings. Import MUST
+publish both content hashes together and MUST NOT queue synthesis.
+The chapter audio descriptor names the timing object again as `bundle`
+(hash, bytes, MIME type `application/vnd.narrakit.bundle+json`).
+Audio download policy applies to the pair.
+
+- Verified-by: `test:src/sync/run.rs::importing_a_recording_is_atomic_and_queues_nothing`
 - Verified-by: `test:src/sync/run.rs::default_publication_preserves_every_object_and_script`
 - Verified-by: `test:src/sync/run.rs::a_document_error_keeps_its_book_and_publishes_the_others`
 - Verified-by: `test:src/sync/run.rs::both_readers_share_speech_but_only_one_gets_the_new_body`

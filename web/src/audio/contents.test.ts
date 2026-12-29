@@ -86,3 +86,13 @@ test("the chapters are counted in the whole book, not only among those with audi
   assert.deepEqual(order, ["book/part/2.md", "book/part/3.md", "book/4.md"]);
   assert.deepEqual([...later].sort(), ["book/1.md", "book/5.md"]);
 });
+
+test("a saved voice cannot queue synthesis over a published recording", () => {
+  const recording = { id: "default", label: "Reader", status: "ready" as const, audio_hash: "track", marks_hash: "timings", bytes: 40 };
+  const chapter: ChapterVoices = {
+    id: "text/en/one.md", default_voice: recording.id, recording,
+    voices: [{ id: "other", label: "Other", status: "available", audio_hash: null, marks_hash: null, bytes: null }],
+  };
+  assert.equal(selectPreferredVoice(chapter, "other"), recording);
+  assert.equal(selectPreferredVoice(chapter, null), recording);
+});

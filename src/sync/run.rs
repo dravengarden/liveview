@@ -12,6 +12,7 @@
 //! content and catalog metadata.
 
 mod documents;
+mod recordings;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -48,6 +49,7 @@ const ATTEMPTS: usize = 5;
 pub struct SyncCfg {
     /// The store directory.
     pub store: PathBuf,
+    pub narration_dir: Option<PathBuf>,
     pub body_v2: HashSet<String>,
     pub tts_voice: Option<String>,
     /// Name the voice of the TEXT read-aloud in the deploy root too, not only the
@@ -110,6 +112,7 @@ struct Artwork {
 #[derive(Default)]
 struct Corpus {
     documents: documents::Publication,
+    recordings: HashMap<String, recordings::Recording>,
     unreadable_images: BTreeMap<String, Vec<String>>,
     /// By (book, rendition, language), path-ordered.
     files: HashMap<(String, String, String), Vec<SourceFile>>,
@@ -342,6 +345,9 @@ async fn publish(
     }
     // V1 warns on a missing illustration. A V2 diagnostic must not prevent
     // unrelated books publishing, nor let half a book reach the reader.
+    if let Some(dir) = &cfg.narration_dir {
+        recordings::import(store, dir, &mut corpus).await?;
+    }
     let failed = &corpus.documents.failures;
     let selected;
     let mut diagnostic = None;
@@ -411,7 +417,7 @@ async fn publish(
                     cleanup_failed(&error);
                 }
             }
-            if !cfg.no_audio {
+            if !cfg.no_audio && cfg.narration_dir.is_none() {
                 let missing = store.queue_missing(None).await.unwrap_or_else(|error| {
                     tracing::warn!(%error, "audio was not queued; the server does it later");
                     0
@@ -648,7 +654,7 @@ impl<'a> Run<'a> {
         let policies = self
             .declare_policies(before.0.clone(), &mut changes)
             .await?;
-        if !self.cfg.no_audio {
+        if !self.cfg.no_audio && self.cfg.narration_dir.is_none() {
             let mut voices = self.declared_voices();
             for (key, voice) in before.1 {
                 if self.corpus.documents.retained.contains_key(&key.0) {
@@ -672,6 +678,13 @@ impl<'a> Run<'a> {
             })
             .collect();
         for (path, leaf) in &leaves {
+            if let Some(recording) = self.corpus.recordings.get(path) {
+                changes.recordings.push((
+                    leaf.key(),
+                    recording.audio.clone(),
+                    recording.bundle.clone(),
+                ));
+            }
             if self.is_current(leaf, rows.get(path)).await? {
                 report.skipped += usize::from(self.cfg.repair);
                 self.check_script(leaf, &rows[path], &mut changes);
@@ -787,7 +800,12 @@ impl<'a> Run<'a> {
                     content_hash: leaf.file.content_hash.clone(),
                     render_version,
                     body_hash: body_hash.clone(),
-                    marks_hash: same.and_then(|row| row.marks_hash.clone()),
+                    marks_hash: self
+                        .corpus
+                        .recordings
+                        .get(path)
+                        .map(|r| r.bundle.clone())
+                        .or_else(|| same.and_then(|row| row.marks_hash.clone())),
                 };
                 pages.add(leaf.rendition, leaf.lang, &leaf.file.rel, page);
             }
@@ -936,6 +954,15 @@ impl<'a> Run<'a> {
                         )) {
                             leaf_kind.push(':');
                             leaf_kind.push_str(hash);
+                        }
+                        if let Some(recording) = corpus.recordings.get(&leaf_path(
+                            &book.slug,
+                            kind,
+                            &edition.lang,
+                            &file.rel,
+                        )) {
+                            leaf_kind
+                                .push_str(&format!(":{}:{}", recording.audio, recording.bundle));
                         }
                         let leaf = Leaf {
                             book: &book.slug,
@@ -1107,6 +1134,9 @@ impl<'a> Run<'a> {
         report: &mut SyncReport,
     ) -> Result<(), String> {
         for (path, leaf) in leaves {
+            if self.corpus.recordings.contains_key(path) {
+                continue;
+            }
             let Some(row) = rows.get(path) else { continue };
             let Some(audio) = &row.audio_hash else {
                 continue;
@@ -1147,9 +1177,13 @@ impl<'a> Run<'a> {
             crate::content::spoken::spoken_units(&text).len()
         };
         let bytes = self.store.files().get(hash).await?;
-        let marks: Vec<serde_json::Value> =
+        let marks: serde_json::Value =
             serde_json::from_slice(&bytes).map_err(|e| format!("decode marks: {e}"))?;
-        Ok(marks.len() != expected)
+        // Imported recordings keep their own block-addressed timeline.
+        if marks.get("schema").is_some() && marks["units"].is_array() {
+            return Ok(false);
+        }
+        Ok(marks.as_array().is_none_or(|m| m.len() != expected))
     }
 }
 
@@ -1417,6 +1451,7 @@ mod tests {
         async fn new(files: &[(&str, &str)]) -> Self {
             let dir = tempfile::tempdir().unwrap();
             let cfg = SyncCfg {
+                narration_dir: None,
                 body_v2: HashSet::new(),
                 store: dir.path().join("store"),
                 tts_voice: Some("en-US-AriaNeural".into()),
@@ -1521,6 +1556,78 @@ mod tests {
             "ff59e279912ee08a5e6f67eab96bb65c0aee778cdd805d495a8a914c882e2f73"
         );
         assert!(!site.store.has_documents().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn importing_a_recording_is_atomic_and_queues_nothing() {
+        use crate::http::tests::{app, body_bytes, get, state_over};
+        use crate::server::catalog::Catalog;
+        use crate::store::bodies::BUNDLE_MIME;
+        use std::sync::Arc;
+
+        let mut site = Site::new(&[("one.md", "# Tide"), ("two.md", "Stone")]).await;
+        site.cfg.body_v2.insert("it".into());
+        let root = site.dir.path().join("recordings");
+        let dir = root.join("it/text/default");
+        fs::create_dir_all(&dir).unwrap();
+        site.cfg.narration_dir = Some(root);
+        let audio = b"ID3test";
+        let bundle = br#"{"schema":1,"contract":4,"lang":"default","units":[{"block":"tide"}],"audio":{"durationMs":2000}}"#;
+        fs::write(dir.join("one.md.json"), bundle).unwrap();
+        assert!(site.try_sync().await.unwrap_err().contains("one.md.mp3"));
+        fs::write(dir.join("one.md.mp3"), audio).unwrap();
+        let first = site.sync().await;
+        assert_eq!(first.enqueued, 0);
+        let audio_hash = blake3::hash(audio).to_string();
+        let marks_hash = blake3::hash(bundle).to_string();
+        let client = app(state_over(
+            Arc::new(site.store.clone()),
+            Arc::new(site.store.files().clone()),
+            Catalog::load(&site.store).await.unwrap(),
+            None,
+        ));
+        let fetch = async |url: &str| {
+            let response = get(&client, url, &[]).await;
+            assert_eq!(response.status(), 200, "{url}");
+            body_bytes(response).await
+        };
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fetch("/api/manifest/it?body=2").await).unwrap();
+        let media = &manifest["chapters"][0]["audio"];
+        assert_eq!(media["hash"], audio_hash);
+        assert_eq!(media["bundle"]["hash"], marks_hash);
+        assert_eq!(media["bundle"]["mime"], BUNDLE_MIME);
+        let dag: serde_json::Value =
+            serde_json::from_slice(&fetch("/api/dag?body=2").await).unwrap();
+        for (hash, mime, bytes) in [
+            (&audio_hash, "audio/mpeg", audio.as_slice()),
+            (&marks_hash, BUNDLE_MIME, bundle.as_slice()),
+        ] {
+            let asset = dag["resources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["hash"] == *hash)
+                .unwrap();
+            assert_eq!(asset["mime"], mime);
+            let response = get(&client, asset["url"].as_str().unwrap(), &[]).await;
+            assert_eq!(response.headers()["content-type"], mime);
+            assert_eq!(body_bytes(response).await.as_slice(), bytes);
+        }
+        site.cfg.repair = true;
+        let same = site.sync().await;
+        assert_eq!(same.root, first.root);
+        assert_eq!((same.rendered, same.stale_audio), (0, 0));
+        fs::write(dir.join("one.md.json"), b"{").unwrap();
+        assert!(site.try_sync().await.is_err());
+        assert_eq!(
+            site.store.state().await.unwrap().root_hash,
+            Some(first.root.clone())
+        );
+        fs::write(dir.join("one.md.json"), bundle).unwrap();
+        fs::write(dir.join("one.md.mp3"), b"ID3changed").unwrap();
+        assert_ne!(site.sync().await.root, first.root);
+        assert_eq!(site.count("SELECT count(*) FROM speech_jobs").await, 0);
     }
 
     #[tokio::test]

@@ -778,3 +778,5 @@ textarea,
   color: #ffd2d0;
   background-color: rgba(170, 68, 76, 0.28);
 }
+
+body { --nk-caption-space: var(--lv-dock-max-h, 0px); }

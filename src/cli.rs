@@ -352,6 +352,11 @@ pub struct SyncArgs {
     #[arg(long, value_name = "SLUG")]
     pub body_v2: Vec<String>,
 
+    /// Import finished <book>/text/<lang>/<chapter>.md.{json,mp3} pairs for
+    /// --body-v2 books. No speech jobs are queued by this run.
+    #[arg(long, requires = "body_v2")]
+    pub narration_dir: Option<PathBuf>,
+
     /// Bump to force a full re-render (renderer upgrade).
     /// 2: CJK soft line breaks no longer render as spaces.
     #[arg(long, default_value_t = 2)]

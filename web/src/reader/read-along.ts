@@ -1,3 +1,6 @@
+import { isBundle, type NarrationFollower } from "@/playback/narration.domain.ts";
+import { narrationFollower } from "@/playback/narration.ts";
+import { paintAround } from "./paint.ts";
 import { revealBlock } from "./places.ts";
 import type { Context } from "effect";
 import { contentFetch } from "@/native-sync";
@@ -18,6 +21,7 @@ import type { ReadAlong as ReadAlongTag } from "./reader.service.ts";
 export type ReadAlong = Context.Service.Shape<typeof ReadAlongTag>;
 
 export interface ReadAlongDeps {
+  readonly seekTime?: (seconds: number, start: boolean) => void;
   readonly unmatched?: () => void;
   readonly seekToSentence: (idx: number) => void;
   /** A long press was accepted. */
@@ -462,7 +466,8 @@ function readAlongSession(
   let settling = false;
   let again = false;
   let disposed = false;
-  let resources: { key: string; units: Unit[]; marks: Mark[] } = NO_RESOURCES;
+  let follower: NarrationFollower | undefined;
+  let resources: { key: string; units: Unit[]; marks: Mark[]; bundle?: object } = NO_RESOURCES;
   // True WHILE the user is actively scrolling (drag + its momentum/bounce). The
   // per-tick karaoke wipe is frozen during this window: iOS runs the scroll-edge
   // rubber-band as an async compositor animation, and a main-thread CSS-Highlight
@@ -530,9 +535,11 @@ function readAlongSession(
     settle();
   };
 
-  const reactions = ({ path, nowPlaying, playing, engineIdx, currentTime }: NarrationFrame): Reaction[] => {
-    const active = narrates(nowPlaying, path);
-    const readAlongKey = readAlongKeyOf(nowPlaying, active);
+  const reactions = ({ path, page, nowPlaying, playing, engineIdx, currentTime, rate = 1 }: NarrationFrame): Reaction[] => {
+    const onChapter = narrates(nowPlaying, path);
+    const readAlongKey = readAlongKeyOf(nowPlaying, onChapter);
+    const bundle = onChapter && resources.key === readAlongKey ? resources.bundle : undefined;
+    const active = onChapter && !bundle;
     // Never expose one chapter's resources while the engine and viewer switch to
     // another chapter: a CSS Highlight could bind to detached text from the
     // previous page after rapid next/previous navigation.
@@ -582,9 +589,9 @@ function readAlongSession(
       // Fetch units + marks for the active chapter (both cheap / already cached by
       // the engine's own load). Cleared when inactive.
       {
-        on: [chapter, nowPlaying?.lang, nowPlaying?.marksHash, readAlongKey, active],
+        on: [chapter, nowPlaying?.lang, nowPlaying?.marksHash, readAlongKey, onChapter, nowPlaying?.untimed],
         run: () => {
-          if (!active || !nowPlaying) {
+          if (!onChapter || !nowPlaying) {
             setResources(NO_RESOURCES);
             return undefined;
           }
@@ -618,10 +625,14 @@ function readAlongSession(
               nowPlaying.untimed ? Promise.resolve(null)
                 : contentFetch(nowPlaying.marksHash ? `/api/blob/${nowPlaying.marksHash}` : `/api/marks?${q}`).then((r) => (r.ok ? r.json() : null))
                   .catch(() => null),
-            ]).then(([u, m]: [SpokenUnits | null, Mark[] | null]) => {
+            ]).then(([u, m]: [SpokenUnits | null, unknown]) => {
               if (cancelled) return;
+              if (isBundle(m)) {
+                setResources({ ...NO_RESOURCES, key: readAlongKey, bundle: m });
+                return;
+              }
               const gotUnits = !!u && u.units.length > 0;
-              const gotMarks = !!m && m.length > 0;
+              const gotMarks = Array.isArray(m) && m.length > 0;
               const acceptUnits = gotUnits && !haveUnits;
               const acceptMarks = gotMarks && !haveMarks;
               if (gotUnits) {
@@ -654,6 +665,41 @@ function readAlongSession(
             cancelled = true;
             if (timer !== undefined) clearTimeout(timer);
           };
+        },
+      },
+      {
+        on: [bundle, !!page],
+        run: () => {
+          const root = bundle && page && scroller.querySelector<HTMLElement>(".doc");
+          if (!bundle || !root) return;
+          follower = narrationFollower(bundle, root, scroller, {
+            following: (value) => following.set(value),
+            seek: (seconds, start) => deps.seekTime?.(seconds, start),
+            reveal: (article, block) => {
+              const node = article.querySelector(`[data-block="${CSS.escape(block)}"]`);
+              if (!node) unmatched();
+              else paintAround(article, node);
+            },
+            unmatched,
+          });
+          return () => {
+            follower?.destroy();
+            follower = undefined;
+          };
+        },
+      },
+      {
+        on: [page],
+        run: () => {
+          const root = follower && scroller.querySelector<HTMLElement>(".doc");
+          if (root) follower?.rebind(root);
+        },
+      },
+      {
+        on: [bundle, page, isFollowing, currentTime, playing, rate],
+        run: () => {
+          follower?.follow(isFollowing);
+          follower?.update(currentTime, playing, rate);
         },
       },
       // A fresh chapter should auto-follow from the top again.

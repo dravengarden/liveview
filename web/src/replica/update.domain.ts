@@ -144,7 +144,7 @@ export function applied(
 function served(previous: ReadonlyMap<string, PathRecord>, old: PathRecord): PathRecord {
   const { path, hash, kind, bytes, url } = old;
   const madeFor = isMedia(kind) ? old.madeFor ?? transcriptHash(previous, path) : undefined;
-  return { path, hash, kind, bytes, url, ...(old.dependencies ? { dependencies: old.dependencies } : {}), ...(madeFor === undefined ? {} : { madeFor }) };
+  return { path, hash, kind, bytes, url, ...(old.mime ? { mime: old.mime } : {}), ...(old.dependencies ? { dependencies: old.dependencies } : {}), ...(madeFor === undefined ? {} : { madeFor }) };
 }
 
 export interface PathChange {

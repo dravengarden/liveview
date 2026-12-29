@@ -23,6 +23,7 @@ export interface SpeechPreparation {
 }
 
 export interface ChapterVoices {
+  readonly recording?: VoiceChoice;
   id: string;
   default_voice: string;
   voices: VoiceChoice[];
@@ -63,5 +64,11 @@ export interface SpeechCatalog {
 export function selectPreferredVoice(chapter: ChapterVoices, preference: string | null, explicit?: string): VoiceChoice | undefined {
   const articleDefault = chapter.effective?.sources["default_voice"]?.includes("chapter") ? chapter.default_voice : undefined;
   const id = explicit ?? articleDefault ?? preference ?? chapter.default_voice;
-  return chapter.voices.find(v => v.id === id) ?? chapter.voices.find(v => v.id === chapter.default_voice);
+  const choice = chapter.voices.find(v => v.id === id);
+  // A saved preference from another chapter must not start synthesis
+  // when a published recording is already available.
+  if (chapter.recording && (id === chapter.default_voice || choice?.status !== "ready")) {
+    return chapter.recording;
+  }
+  return choice ?? chapter.voices.find(v => v.id === chapter.default_voice);
 }

@@ -346,6 +346,7 @@ mod tests {
         let file = root.join("content/page.md");
         fs::write(&file, plain).unwrap();
         let cfg = SyncCfg {
+            narration_dir: None,
             body_v2: HashSet::from(["lab".into()]),
             store: root.join("store"),
             tts_voice: None,

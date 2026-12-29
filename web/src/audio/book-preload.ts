@@ -32,7 +32,11 @@ export function bookPreloadDriver(preloader: Preloader, available: () => boolean
     const self = Symbol("book audio plan");
     owner = self;
     const configure = (): void => {
-      const jobs = plan.jobs.map(job => ({ ...job, bytes: job.bytes || pathRecordForHash(job.hash)?.bytes || 0 }));
+      const jobs = plan.jobs.flatMap((job) => {
+        const resource = pathRecordForHash(job.hash);
+        if (pwaOfflineAvailable() && !pwaAudioSupported(resource?.mime ?? "audio/x-caf")) return [];
+        return [{ ...job, bytes: job.bytes || resource?.bytes || 0 }];
+      });
       const book = plan.paths[0]?.split("/", 1)[0] ?? "";
       const onRequest = nativeNetworkClass() === "cell" && !mobileDataAllowed(book);
       const { order, later } = audioPreloadPlan(plan.paths, plan.focus, audioPreloadStrategy(), onRequest);

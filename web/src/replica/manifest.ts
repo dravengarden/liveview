@@ -121,6 +121,7 @@ export function parseManifest(json: string): Manifest {
       continue;
     }
     resources.push({
+      ...(typeof r["mime"] === "string" ? { mime: r["mime"] } : {}),
       path: r["path"],
       hash: r["hash"],
       kind: r["kind"],

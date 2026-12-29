@@ -49,6 +49,7 @@ pub(crate) async fn run_sync(args: cli::SyncArgs) -> Result<(), String> {
     let resolved = resolve_config(args.config.as_deref())?;
     let cfg = sync::run::SyncCfg {
         store: args.store.dir,
+        narration_dir: args.narration_dir,
         body_v2: args.body_v2.into_iter().collect(),
         tts_voice: args.tts_voice,
         text_audio: args.pregen_text_audio,
