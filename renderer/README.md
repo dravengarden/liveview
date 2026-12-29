@@ -26,6 +26,56 @@ The same source, version and language give the same bytes. Relative links stay r
 
 To learn what a document needs, render it without `files` and read `resources`. With `files`, a file that is not in it is an error.
 
+### Diagrams
+
+A `mermaid` fence selects `diagram@1` from the default catalog. Import `catalog` from `liveview-renderer/components` to reuse its reader and lookup in a larger catalog. The `catalog` option replaces the default.
+
+Only a page containing a diagram loads the publishing engine. It checks both widths against the source and stores static SVG, with a second drawing when the wide one needs a different layout on a phone. Both use the same target keys. CSS selects one at a time. A failed diagram keeps its source and reports the document line. The optional `enhance` script adds the full-screen viewer and uses the visible drawing.
+
+Run `bun tools/diagram-coverage.ts --library <directory>` from this package to check every Markdown page and both widths offline. The tool also accepts a JSON array of objects with a `code` string.
+
+### Add a component
+
+A catalog tells the parser which names open containers and which fences carry component data. Pass it to either rendering function. This complete example defines a note outside the package.
+
+```ts
+import { type Catalog, type ComponentDefinition, element, readBlocks, render } from "liveview-renderer";
+
+export const note: ComponentDefinition = {
+  live: false,
+  labels: {},
+  describe: ({ props }) => ({ text: String(props), targets: [], problems: [] }),
+  view: ({ root, props, slot }) =>
+    element("aside", root, element("strong", {}, String(props)), slot("body")),
+};
+
+export const catalog: Catalog = {
+  containers: { note: [] },
+  fences: [],
+  async read(tree) {
+    const blocks = readBlocks(tree, {
+      block: ({ name, line, head }, body) => ({
+        kind: "component", name, version: 1, line, props: head, slots: { body },
+      }),
+    });
+    return { blocks, problems: [] };
+  },
+  get: (name, version) => name === "note" && version === 1 ? note : undefined,
+};
+
+const page = await render(":::note Before folding\nUse a **square**.\n:::", { lang: "en", catalog });
+```
+
+- `read(tree, lang)` sees the whole page. Each `RawBlock` has a name, line, opening `head` and a `body` of blocks or literal fence text. Name a container's implicit children in its array. Each such child ends at its next sibling or the parent's closing `:::`. A regular nested container has its own closing line. Nest up to 100 levels.
+- `readBlocks` walks ordinary blocks and nested containers for you. Its optional `value(text)` gets a complete single-line `{{…}}` including the braces. Inside a table escape pipes as `\|`. Return `{ kind: "value", source: text, text: "42" }` to mark a live value. Return `undefined` to keep the literal. Code and math are opaque. For scoped syntax, write your own traversal.
+- Put prose, images and listings in slots. The renderer prepares the formulas and listings in the returned blocks. Return one JSON props value and a version for each component. Raise the version when older props no longer fit.
+- `describe` supplies canonical text, optional `spoken`, targets and problems. `prepare` can import an engine lazily and return JSON data, resources and problems. Both receive only props and language. The renderer skips preparation on description errors. Component problem lines count from one at the opening line. Catalog problems use document lines.
+- `view` receives localized labels, props and prepared data. Use a semantic root with all the supplied attributes. Include every slot once in declaration order and mark each target with `data-target`. Nested blocks have their own targets. Keep controls under `data-chrome`. An unknown or failed component shows its text and slots, with an error. Without a description the fallback uses string props, a `text` or `source` field, or the name.
+- Write deterministic definitions without a browser, network, clock or shared document state. Draw a readable page without scripts or component CSS. For styles use the shared tokens and selectors of at most one element's weight. Provide accessible names and keyboard controls in the document's language. Exercise a definition with `renderComponent(definition, block, lang)` from `liveview-renderer/testing`.
+- A React host can read `renderTree(...).components?.[blockId]` for the name, version, props and prepared data. Match the id to the tree's `data-block` and pass the data to a host component. Keep its root and rendered slots. The HTML result omits this build-time data.
+
+For optional behaviour set `live: true` and call `enhance(root, { "note@1": install })`. Each installer receives its component element and returns a cleanup function. Supply any state needed by the reader in attributes written by the view. Preserve the root and slots. Only a slotless view may replace its contents, marking changes with `data-changed`. Unknown versions keep their static view.
+
 ### Code
 
 Fences and indented blocks keep their text. For a title and marked lines, write the opening fence followed by `ts title="Fold paper" {1,3-5}`. Numbers start at one and count blank lines. The caption, line numbers and controls are outside the code text. A shell or console listing can hold a curl command with a single-quoted JSON object or array after `-d`, `--data`, `--data-raw`, `--data-binary` or `--json`. The body gets JSON colours in place.
@@ -85,8 +135,10 @@ Each has a `level`, a stable `code`, a `message`, `line` and `column` from 1, an
 
 | Code | Level | Meaning |
 |---|---|---|
-| `unsupported` | error | A Mermaid fence, until supported. Also what goes beyond a [limit](#performance) |
+| `unsupported` | error | Content beyond a [limit](#performance) |
+| `component`, `component-syntax` | error | A component failed or the container structure is invalid. Definitions may add their own codes |
 | `unknown-language` | information | An unregistered fence name |
+| `DIAGRAM_NOT_READ`, `DIAGRAM_NOT_DRAWN` | error | An invalid diagram or unsupported diagram kind. Other diagram errors report differences between the source and drawing |
 | `invalid-formula` | error | KaTeX could not read a formula. The location is its opening dollar sign |
 | `unsafe-link` | error | The link goes to another scheme than the four above |
 | `remote-file` | error | An image that is not beside the document |
@@ -107,6 +159,8 @@ Each has a `level`, a stable `code`, a `message`, `line` and `column` from 1, an
 - In contract 2 each inline formula occupies one U+FFFC. Its entry in `formulas` has the UTF-16 offset `at` in the final text and the original `tex` without delimiters. A display block has kind `math`, tag `div` and the TeX itself as text, trimmed at both ends.
 - Contract 4 recognizes additional formula endings, including a final operator, comma, period, question mark, degree sign, combining mark or a number followed by 万 or 亿. Blocks containing newly recognized formulas get the U+FFFC text, TeX entries and corresponding ids. Heading fragments and code numbering are outside the digest.
 - Contract 3 gives code kind `code`, tag `pre`, and the Markdown body with LF line endings, without fence delimiters or the newline separating the closing fence. Spaces, tabs and blank lines count. As elsewhere, an empty body has no record. A line has target `line:3`, and a range such as `line:3-5` includes both ends. Like table cells these are implicit, absent from `targets`. Language, title and marks are outside the digest.
+- Contract 4 adds component targets and inline values. A component's description provides its text. Its slots follow in order as separate blocks. Only the initial text of a value contributes to the digest.
+- Call `announce(root, { block: id, target })` before scrolling. It opens enclosing details and dispatches one `place` event. Pass null at the end. Then `locate(root, id, target)` returns visible matches for `block`, a code line or range, `row:1`, `col:2`, `cell:1,2` (header excluded from row numbers), or a component key. Changed blocks resolve as a whole. Stale ids match nothing.
 - The id is the digest of kind, text and inline formulas, then `.2`, `.3` for repeated content. Moving a block keeps its id.
 - In the page, `data-block`, `data-kind` and `data-line` are on the element. Text inside a nested `data-block`, such as a list in a list item, belongs to that block alone.
 - A change of ids, text or grammar raises `CONTRACT` and is a breaking release.
@@ -121,6 +175,8 @@ The page is complete semantic HTML without any stylesheet. The following styles 
 | `liveview-renderer/theme.css` | The look, on top of `base.css` |
 | `liveview-renderer/katex.css` | KaTeX layout and fonts for pages with formulas. Bundle its import and font URLs locally |
 
+Bundle the local imports of `base.css` and `theme.css`, which include the diagram styles and Inter Variable Latin. The `liveview-renderer/fonts` entry exports `interResources` and `mathResources`. Keep the Inter stylesheet and its WOFF2 file together.
+
 For offline storage, `mathResources` from `liveview-renderer` lists the installed package paths of the KaTeX stylesheet and all its fonts. Resolve them from the renderer, keeping the relative `fonts/` directory beside the stylesheet. These are shared style assets, separate from document-relative `resources`. The preview embeds the WOFF2 fonts.
 
 Put the blocks in an element with the class `doc`, and `data-color-scheme="light"` or `"dark"` above it. Three ways to change the look:
@@ -133,9 +189,13 @@ These attributes are a public contract, like the block ids. Everything else is p
 
 | Attribute | On | Meaning |
 |---|---|---|
-| `data-block`, `data-kind`, `data-line` | Every block | Its id, its kind (`prose`, `table`, `image`, `math`, `code`), and its line in the source |
+| `data-block`, `data-kind`, `data-line` | Every block | Its id, its kind (`prose`, `table`, `image`, `math`, `code`, `component`), and its line in the source |
 | `data-sourcepos` | Every top-level block | Its first line, as `12:1-12:1` |
 | `data-formula` | `span` or `code` | A formula or its fallback. Use the block record for its text instead of reading two copies from the visual and MathML trees |
+| `data-component` | Live root | Name and version, such as `note@1` |
+| `data-slot` | Slot wrapper | Slot name |
+| `data-value` | `span` | Source of an inline value |
+| `data-fallback` | `div` | Component fallback |
 | `data-code` | `figure` | The author’s language name, or empty |
 | `data-unnumbered` | `figure` | A short listing whose numbers the theme hides |
 | `data-number` | `span` | One-based line number displayed by the theme |
@@ -155,13 +215,16 @@ Speed is part of the contract. `just renderer-check` fails when one of these doe
 |---|---|---|
 | Time for ordinary documents, as a multiple of a [reference loop](test/bench.ts) over 10,000 characters | English 1.3, Chinese 1.9, mixed 1.5 | 0.47, 0.89, 0.75 |
 | Time for four times the length, for ordinary documents and about 40 hostile ones. In step it is 4, with the square of the length 16 | 8 | 1 to 7.1 |
-| `base.css` after gzip | 700 bytes | 652 |
-| `theme.css` after gzip | 3,000 bytes | 2,735 |
-| The package's own code, minified, after gzip | 18,000 bytes | 17,665 |
+| Core `base.css` after gzip | 700 bytes | 652 |
+| Core `theme.css` after gzip | 3,000 bytes | 2,735 |
+| Diagram styles, font declaration and imports after gzip | 3,200 bytes | 2,691 |
+| Inter WOFF2 | 50,000 bytes | 48,256 |
+| The package's own code, minified, after gzip | 31,000 bytes | 30,641 |
 | Language registry with grammars, minified and gzipped | 170,000 bytes | 159,807 |
-| Reader script, minified and gzipped | 1,000 bytes | 609 |
+| Reader script, minified and gzipped | 3,500 bytes | 2,545 |
+| Contract with DOM lookup, minified and gzipped | 2,200 bytes | 1,182 |
 
-The code listing, registry and Shiki adapter add 3,000 bytes to the own-code budget. The two palettes, line numbers, marks, frame and controls add 700 to the theme budget. Grammar data and reader behaviour have separate budgets. The time limits for prose are unchanged.
+The diagram model, drawing checks and static SVG adapter add 10,000 bytes to the publishing budget. The viewer adds 2,500 bytes to the reader budget. The catalog, raw syntax, parallel preparation and validated slot views add 3,000 bytes to the own-code budget. The code listing, registry and Shiki adapter add 3,000 bytes to the own-code budget. The two palettes, line numbers, marks, frame and controls add 700 to the theme budget. Grammar data and reader behaviour have separate budgets. The time limits for prose are unchanged.
 
 `bun run bench` prints the numbers, including the time per formula (about 0.09 ms for a fraction and a power on a workstation). The generated documents, which are dense with marks, take 4 to 7 ms for 10,000 characters; real chapters take about 3 ms, and 2 ms is the median for a whole one. More than nine tenths of that is Markdown parsing.
 
@@ -178,11 +241,11 @@ just renderer-check                 # types, lint, layers, imports, tests and bu
 just renderer-page chapter.md       # one HTML page in both themes; prints its path
 ```
 
-The code follows the repository's [TypeScript guideline](../specs/architecture/typescript.md). Problems are data and nothing here has a lifetime, so it uses plain functions and no Effect. Also:
+The code follows the repository's [TypeScript guideline](../specs/architecture/typescript.md). Problems are data and only the optional reader script has a lifetime, so it uses plain functions and no Effect. Also:
 
 - No UI framework. A view is a function from the typed document to a tree, and only `html.ts` writes HTML, so all escaping is in one place.
 - No document state survives a call.
-- `src/contract/` imports nothing. `src/core/` never imports components, a catalog or code languages; they will be arguments.
+- `src/contract/` imports nothing. `src/core/` never imports components, a catalog or code languages; they are arguments.
 - `src/expression/` imports nothing either. It is the expression language and state kernel of LiveView's Interactive View, offered as `liveview-renderer/expression`.
 - Only `entry.ts` files re-export, and only other packages import them.
 - Write fixtures yourself. Never copy a text from a book or a site. After a deliberate change, record the block lists again with `UPDATE_FIXTURES=1 bun run test`.

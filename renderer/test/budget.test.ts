@@ -7,8 +7,17 @@ import { growth, HOSTILE, ORDINARY, sizes, speed } from "./bench.ts";
 /** Time as a multiple of the reference loop, so that it holds on a slow or busy machine. */
 const RELATIVE: Readonly<Record<string, number>> = { english: 1.3, chinese: 1.9, mixed: 1.5 };
 
-/** Bytes after gzip. */
-const SIZES: Readonly<Record<string, number>> = { "base.css": 700, "theme.css": 3000, "own code": 18_000, languages: 170_000, client: 1_000 };
+/** Bytes after gzip except for the already-compressed WOFF2 file. */
+const SIZES: Readonly<Record<string, number>> = {
+  "base.css": 700,
+  "theme.css": 3000,
+  "own code": 31_000,
+  contract: 2200,
+  languages: 170_000,
+  diagramStyles: 3200,
+  inter: 50_000,
+  client: 3500,
+};
 
 /** For four times the length. In step it is 4, with the square of the length 16. */
 const GROWTH = 8;

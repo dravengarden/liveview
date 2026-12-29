@@ -1,8 +1,11 @@
+import type { Problem } from "../contract/component.domain.ts";
+import type { ComponentResult } from "./components.ts";
+import { componentView } from "./component.view.ts";
 import type { ListingStyle } from "./code.ts";
 import { listingView } from "./listing.view.ts";
 import { element } from "./html.ts";
 import { type Formulas, imageView, inlineView } from "./inline.view.ts";
-import type { Block, Listing, ListItem, TableRow, TaskState } from "./model.domain.ts";
+import type { Block, ComponentBlock, Listing, ListItem, TableRow, TaskState } from "./model.domain.ts";
 import type { RootAttributes } from "./placement.domain.ts";
 import type { Child, Element } from "./tree.domain.ts";
 
@@ -15,12 +18,20 @@ export interface PageContext {
   readonly styles: ReadonlyMap<Listing, ListingStyle>;
   readonly formulas: Formulas;
   readonly labels: Labels;
+  readonly components: ReadonlyMap<ComponentBlock, ComponentResult>;
+  readonly tags: Map<string, string>;
+  readonly problems: Problem[];
 }
 
 export function blockView(block: Block, page: PageContext): Element {
   const root = page.roots.get(block);
   const inner = (blocks: readonly Block[]): Child => blocks.map((child) => blockView(child, page));
   switch (block.kind) {
+    case "component": {
+      const view = componentView(block, page.components.get(block)!, root!, inner, page.problems);
+      page.tags.set(root!["data-block"]!, view.tagName);
+      return view;
+    }
     case "listing":
       return listingView(block, root, page.styles.get(block)!, page.labels);
     case "math":
