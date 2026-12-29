@@ -35,7 +35,8 @@ export function offlineDownloadsAvailable(): boolean {
 
 /** Drop-in `fetch` for reader content. Resolves through the TypeScript IDB
  *  replica (store-first for manifest resources; cache/network-first for
- *  url-keyed lists). `fresh` is accepted for API compatibility. */
+ *  url-keyed lists). `fresh` prefers what the server lists now to an older
+ *  stored version, if it answers in time. */
 export async function contentFetch(
   url: string,
   opts?: {
@@ -47,6 +48,7 @@ export async function contentFetch(
 ): Promise<Response> {
   return replicaContentFetch(url, {
     cacheFirst: opts?.cacheFirst ?? (pwaOfflineAvailable() && opts?.fresh !== true),
+    fresh: opts?.fresh === true,
     ...(opts?.connectMs !== undefined ? { connectMs: opts.connectMs } : {}),
     ...(opts?.onLate ? { onLate: opts.onLate } : {}),
     // Browser online hints can be false while this origin is reachable.

@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AudioPreloader, audioPreloadStrategy } from "./preload";
+import { createRetryLimits, RETRY_FIRST_MS, type RetryLimits } from "../retry-limits";
+import { AudioPreloader, audioPreloadStrategy, DownloadInterrupted } from "./preload";
 import {
   audioPreloadOrder,
   type AudioDownload,
   type AudioDownloadEnvironment,
 } from "./preload.domain";
 
+const noLimits = (): RetryLimits => createRetryLimits("failures", () => undefined);
 const job = (path: string, bytes = 10): AudioDownload => ({ path, hash: `hash-${path}`, marksHash: `marks-${path}`, bytes });
 const allowed: AudioDownloadEnvironment = { blocked: null, capBytes: 1000 };
 function harness(cached: string[] = [], used = 0) {
@@ -28,7 +30,7 @@ function harness(cached: string[] = [], used = 0) {
         reject: () => reject(new Error("Disconnected")),
       }));
     },
-    now: () => now, changed: () => {}, yield: async () => {},
+    now: () => now, changed: () => {}, yield: async () => {}, limits: noLimits(),
   });
   return { loader, started, inspected, pending, present, advance: (ms: number) => { now += ms; } };
 }
@@ -123,9 +125,43 @@ test("failed downloads back off without starving the remaining chapters", async 
   assert.equal(h.loader.states.get("hash-a"), "failed");
   h.pending.get("b")!.resolve();
   await settle();
-  h.advance(5000);
+  h.advance(RETRY_FIRST_MS - 1);
+  await h.loader.tick();
+  assert.deepEqual(h.started, ["a", "b", "c"]);
+  h.advance(1);
   await h.loader.tick();
   assert.deepEqual(h.started, ["a", "b", "c", "a"]);
+});
+
+test("a new plan does not bring a failed file forward; the reader does", async () => {
+  const h = harness();
+  h.loader.configure([job("a")], ["a"], allowed);
+  await h.loader.tick();
+  h.pending.get("a")!.reject();
+  await settle();
+  h.loader.configure([job("a"), job("b")], [], allowed);
+  h.loader.configure([job("a")], ["a"], allowed);
+  h.loader.invalidate();
+  await h.loader.tick();
+  assert.deepEqual(h.started, ["a"]);
+  h.loader.retry();
+  await h.loader.tick();
+  assert.deepEqual(h.started, ["a", "a"]);
+});
+
+test("a transfer that this device stopped does not count against the file", async () => {
+  const limits = noLimits();
+  const loader = new AudioPreloader({
+    inspect: async () => ({ ready: false, bytesToDownload: 10 }),
+    usedBytes: async () => 0,
+    download: () => Promise.reject(new DownloadInterrupted()),
+    changed: () => {}, now: () => 0, yield: async () => {}, limits,
+  });
+  loader.configure([job("a")], ["a"], allowed);
+  await loader.tick();
+  await settle();
+  assert.equal(limits.retryAt("hash-a"), undefined);
+  assert.equal(loader.nextWakeDelay(), 5000);
 });
 
 test("large books inspect at most 32 files per pass and prioritize the current chapter", async () => {
@@ -187,7 +223,7 @@ test("cached audio can repair missing timing even when the audio budget is full"
     inspect: async () => ({ ready: false, bytesToDownload: 0 }),
     usedBytes: async () => 100,
     download: async j => { started.push(j.path); },
-    changed: () => {}, now: Date.now, yield: async () => {},
+    changed: () => {}, now: Date.now, yield: async () => {}, limits: noLimits(),
   });
   loader.configure([job("a", 90)], ["a"], { blocked: null, capBytes: 100 });
   await loader.tick();
@@ -210,7 +246,7 @@ test("completion during the aggregate read cannot free an unaccounted reservatio
       started.push(j.path);
       return new Promise(resolve => { resolveDownload = resolve; });
     },
-    changed: () => {}, now: Date.now, yield: async () => {},
+    changed: () => {}, now: Date.now, yield: async () => {}, limits: noLimits(),
   });
   loader.configure([job("a", 15), job("b", 15)], ["a", "b"], { blocked: null, capBytes: 100 });
   await loader.tick();
@@ -233,7 +269,7 @@ test("one failed cache probe backs off while other chapters download", async () 
     },
     usedBytes: async () => 0,
     download: async j => { started.push(j.path); },
-    changed: () => {}, now: () => now, yield: async () => {},
+    changed: () => {}, now: () => now, yield: async () => {}, limits: noLimits(),
   });
   loader.configure([job("a"), job("b"), job("c")], ["a", "b", "c"], allowed);
   await loader.tick();
@@ -259,7 +295,7 @@ test("unknown aggregate usage blocks transfers with backoff instead of bypassing
     inspect: async () => ({ ready: false, bytesToDownload: 10 }),
     usedBytes: async () => { reads++; if (broken) throw new Error("IDB unavailable"); return 0; },
     download: async j => { started.push(j.path); },
-    changed: () => {}, now: () => now, yield: async () => {},
+    changed: () => {}, now: () => now, yield: async () => {}, limits: noLimits(),
   });
   loader.configure([job("a")], ["a"], allowed);
   await loader.tick();

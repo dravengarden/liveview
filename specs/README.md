@@ -34,6 +34,7 @@ Run `nix develop -c just spec-check` to validate the specification and documenta
 - [ADR 0010: Directory-first global discovery](decisions/adr-0010-directory-first-global-discovery.md) — Pair directory-first browsing with global search and author-owned facets.
 - [ADR 0011: Scroll-safe static materials](decisions/adr-0011-scroll-safe-static-materials.md) — Keep scrolling shelf content and overlapping chrome free of live filters and blend modes.
 - [ADR 0012: Optional sign-in with Cardea](decisions/adr-0012-optional-cardea-sign-in.md) — Sign in with Cardea v4 inside LiveView, with server-side sessions in a separate SQLite file.
+- [ADR 0013: Updates that take nothing away](decisions/adr-0013-updates-that-take-nothing-away.md) — Decision to keep serving stored versions until their replacements are stored, and to bound retries.
 
 ## specs/domains
 

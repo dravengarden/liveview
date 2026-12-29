@@ -1,0 +1,161 @@
+// Move stored paths to the version the server lists, once that version is
+// stored, and delete what they replaced.
+
+import { applyCachedDelta } from "./agg.ts";
+import { presentHashesIn } from "./blobs.ts";
+import { idbRequest, withTxn } from "./idb.ts";
+import { forgetKnownBodies } from "./known-bodies.ts";
+import { hydratePathIndex, readRootFrom, writeRoot } from "./manifest.ts";
+import { nativeAudioCacheAvailable } from "./media-bridge.ts";
+import {
+  indexedRoot,
+  pathRecord,
+  pathRecords,
+  updatePathIndex,
+} from "./path-index.ts";
+import { currentReplicaPolicy, replicaUsable } from "./policy.ts";
+import {
+  type BlobRecord,
+  isAudioKind,
+  STORE_AGG,
+  STORE_BLOBS,
+  STORE_META,
+  STORE_PATHS,
+} from "./schema.domain.ts";
+import { awaitsBodies, groupPaths, type PathChange, settle } from "./update.domain.ts";
+import { postEvictions } from "./worklist-evictions.ts";
+import { mutateWorklistInTxn, withWorklistLock } from "./worklist.ts";
+
+/** Paths per transaction, so a large update does not lock out chapter reads. */
+const BATCH = 60;
+
+function updatePending(): boolean {
+  for (const rec of pathRecords().values()) if (rec.next || rec.unlisted) return true;
+  return false;
+}
+
+let audioInUse: string | undefined;
+
+/** The recording the player has open. Its file stays until another is played. */
+export function setAudioInUse(hash: string | undefined): void {
+  if (audioInUse === hash) return;
+  audioInUse = hash;
+  scheduleAdoption();
+}
+
+function replacesAudioInUse({ path, record }: PathChange): boolean {
+  if (audioInUse === undefined) return false;
+  return groupPaths({ path, kind: record?.kind ?? pathRecord(path)?.kind ?? "" })
+    .some((member) => pathRecord(member)?.hash === audioInUse);
+}
+
+/** Whole groups from the front of `changes`, at least one. */
+function firstBatch(changes: readonly PathChange[]): readonly PathChange[] {
+  let end = Math.min(BATCH, changes.length);
+  const group = (change: PathChange | undefined): string | undefined =>
+    change?.record && groupPaths(change.record)[0];
+  while (end < changes.length && group(changes[end]) !== undefined && group(changes[end]) === group(changes[end - 1])) {
+    end += 1;
+  }
+  return changes.slice(0, end);
+}
+
+type Step = "stale" | "done" | "more";
+
+async function adoptBatch(): Promise<Step> {
+  const complete = currentReplicaPolicy().mode === "eager";
+  const queueEvictions = nativeAudioCacheAvailable();
+  const root = indexedRoot();
+  const outcome = await withTxn(
+    [STORE_BLOBS, STORE_PATHS, STORE_AGG, STORE_META],
+    "readwrite",
+    async (txn) => {
+      const blobs = txn.objectStore(STORE_BLOBS);
+      const paths = txn.objectStore(STORE_PATHS);
+      const meta = txn.objectStore(STORE_META);
+      // Another tab applied a newer manifest: its records are the truth.
+      if (await readRootFrom(meta) !== root) return null;
+      const present = await presentHashesIn(blobs);
+      const changes = settle(pathRecords(), (hash) => present.has(hash), { complete })
+        .changes.filter((change) => !replacesAudioInUse(change));
+      const batch = firstBatch(changes);
+      const released = new Map<string, number>();
+      for (const { path, record } of batch) {
+        const old = pathRecord(path);
+        if (record) void paths.put(record);
+        else void paths.delete(path);
+        if (old && old.hash !== record?.hash) released.set(old.hash, (released.get(old.hash) ?? 0) + 1);
+      }
+      const after = new Map(pathRecords());
+      for (const { path, record } of batch) {
+        if (record) after.set(path, record);
+        else after.delete(path);
+      }
+      const stillNamed = new Set<string>();
+      if (released.size > 0) {
+        for (const rec of after.values()) {
+          if (released.has(rec.hash)) stillNamed.add(rec.hash);
+          if (rec.next && released.has(rec.next.hash)) stillNamed.add(rec.next.hash);
+        }
+      }
+      const audio: string[] = [];
+      const bodies: string[] = [];
+      for (const hash of released.keys()) {
+        if (stillNamed.has(hash)) continue;
+        const row = await idbRequest(blobs.get(hash) as IDBRequest<BlobRecord | undefined>);
+        if (!row) continue;
+        void blobs.delete(hash);
+        await applyCachedDelta(txn, row, undefined);
+        (isAudioKind(row.kind) ? audio : bodies).push(hash);
+      }
+      const evictions = queueEvictions ? audio : [];
+      if (audio.length > 0) {
+        await mutateWorklistInTxn(txn, (wl) => {
+          wl.evict.push(...evictions.filter((hash) => !wl.evict.includes(hash)));
+          wl.fetch = wl.fetch.filter((item) => !audio.includes(item.hash));
+        });
+      }
+      if (batch.length > 0 && root !== null) await writeRoot(meta, root, awaitsBodies(after.values()));
+      return { batch, bodies, evictions, more: batch.length < changes.length };
+    },
+  );
+  if (!outcome) return "stale";
+  forgetKnownBodies(outcome.bodies);
+  updatePathIndex(outcome.batch);
+  await postEvictions(outcome.evictions);
+  return outcome.more ? "more" : "done";
+}
+
+/** Adopt every update that is stored completely. Another tab may have changed
+ *  the library meanwhile; then the records are read again first. */
+export async function adoptStoredUpdates(): Promise<void> {
+  if (!replicaUsable()) return;
+  let rereads = 0;
+  while (updatePending()) {
+    const step = await withWorklistLock(adoptBatch);
+    if (step === "done") return;
+    if (step === "stale") {
+      if (++rereads > 1) return;
+      await hydratePathIndex();
+    }
+  }
+}
+
+const ADOPT_DELAY_MS = 1_000;
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+/** Adopt soon. Bodies arrive in bursts, so a burst is one pass. */
+export function scheduleAdoption(): void {
+  if (timer !== undefined || !updatePending()) return;
+  timer = setTimeout(() => {
+    timer = undefined;
+    void adoptStoredUpdates().catch((error: unknown) => {
+      console.warn("replica: adopting an update failed", error);
+    });
+  }, ADOPT_DELAY_MS);
+}
+
+export function cancelAdoption(): void {
+  clearTimeout(timer);
+  timer = undefined;
+}

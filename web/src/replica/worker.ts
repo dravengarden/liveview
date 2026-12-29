@@ -1,4 +1,5 @@
 import { sessionHeaders, sessionToken, setSessionToken } from "../session-token.ts";
+import type { FailureKind } from "../retry-limits.ts";
 import { MAIN_THREAD_BUDGET_MS, TEXT_ART_CONCURRENCY } from "./schema.domain.ts";
 
 export interface ReplicaWorkerInit {
@@ -27,6 +28,20 @@ export interface ReplicaWorkerFill {
    *  otherwise diverges after a quota-driven flip on either side. */
   persistFullSizeArtwork?: boolean;
 }
+
+/** What the worker reports about a batch. Every posted item is answered by
+ *  exactly one of `filled`, `failed`, `full` and `skipped`, or the whole batch by
+ *  `fallback`. */
+export type ReplicaWorkerOut =
+  | { type: "ready"; remoteBase: string }
+  | { type: "media"; hash: string; url: string; bytes: number }
+  | { type: "filled"; hash: string }
+  | { type: "failed"; hash: string; failure: FailureKind; retryAfterMs?: number }
+  /** The device has no room for this body. */
+  | { type: "full"; hash: string; kind: string }
+  /** Not tried, because of what happened to earlier items. */
+  | { type: "skipped"; hash: string; signIn?: true }
+  | { type: "fallback"; reason: string; items: ReplicaWorkerFillItem[] };
 
 export type ReplicaWorkerIn = ReplicaWorkerInit | ReplicaWorkerFill | ReplicaWorkerSession;
 
@@ -124,98 +139,99 @@ async function poolMap<T>(
   await Promise.all(runners);
 }
 
-let policyBridged = false;
+const report = (message: ReplicaWorkerOut): void => self.postMessage(message);
 
+/** Fetch and store one batch. It ends early when going on is pointless: the
+ *  server fails again and again, wants a sign-in, or the device is full. */
 async function workerFill(
   items: ReplicaWorkerFillItem[],
   persistFullSizeArtwork: boolean | undefined,
 ): Promise<void> {
   const { hasBlob, putBlob } = await import("./blobs.ts");
+  const { isQuotaExceeded } = await import("./idb.ts");
+  const { fetchBody } = await import("./fetch-body.ts");
+  const { createServerGate } = await import("../server-gate.ts");
   const { isAudioKind } = await import("./schema.domain.ts");
-  const {
-    onPersistFullSizeArtworkChange,
-    persistBodyForKind,
-    setPersistFullSizeArtwork,
-  } = await import("./policy.ts");
+  const { persistBodyForKind, setPersistFullSizeArtwork } = await import("./policy.ts");
   if (persistFullSizeArtwork !== undefined) {
     setPersistFullSizeArtwork(persistFullSizeArtwork);
   }
-  if (!policyBridged) {
-    policyBridged = true;
-    // Registered after the sync above so echoing the main thread's own value
-    // back is avoided; only a worker-side quota flip is reported.
-    onPersistFullSizeArtworkChange((on) => {
-      self.postMessage({ type: "policy", persistFullSizeArtwork: on });
-    });
-  }
   const textArt: ReplicaWorkerFillItem[] = [];
   for (const item of items) {
-    const url = joinRemoteUrl(workerRemoteBase, item.url);
-    if (isAudioKind(item.kind)) {
-      self.postMessage({
-        type: "media",
-        hash: item.hash,
-        url,
-        bytes: item.bytes,
-      });
+    if (!isAudioKind(item.kind)) {
+      textArt.push(item);
       continue;
     }
-    textArt.push(item);
-  }
-  let fallback: ReplicaWorkerFillItem[] | null = null;
-  await poolMap(textArt, TEXT_ART_CONCURRENCY, async (item) => {
-    if (fallback) return;
-    const url = joinRemoteUrl(workerRemoteBase, item.url);
-    try {
-      if (!persistBodyForKind(item.kind)) {
-        // Policy flipped (quota) since the main thread built this batch.
-        self.postMessage({ type: "skipped", hash: item.hash });
-        return;
-      }
-      if (await hasBlob(item.hash)) {
-        self.postMessage({ type: "filled", hash: item.hash });
-        return;
-      }
-      const headers = sessionHeaders(url);
-      const response = await fetch(url, { cache: "no-store", ...(headers ? { headers } : {}) });
-      if (!response.ok) {
-        self.postMessage({
-          type: "error",
-          hash: item.hash,
-          message: `fetch ${response.status}`,
-        });
-        return;
-      }
-      const buffer = await response.arrayBuffer();
-      await putBlob({
-        hash: item.hash,
-        kind: item.kind,
-        bytes: item.bytes || buffer.byteLength,
-        pinned: 0,
-        mtime: Date.now(),
-        present: 1,
-        data: buffer,
-      });
-      self.postMessage({ type: "filled", hash: item.hash });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "fill failed";
-      if (
-        error instanceof Error &&
-        (error.name === "InvalidStateError" || /indexeddb/i.test(message))
-      ) {
-        fallback = items;
-        return;
-      }
-      self.postMessage({ type: "error", hash: item.hash, message });
-    }
-  });
-  if (fallback) {
-    self.postMessage({
-      type: "fallback",
-      reason: "indexeddb",
-      items: fallback,
+    report({
+      type: "media",
+      hash: item.hash,
+      url: joinRemoteUrl(workerRemoteBase, item.url),
+      bytes: item.bytes,
     });
   }
+  const gate = createServerGate();
+  let stopped: "full" | "sign-in" | "fallback" | undefined;
+  const failed = (hash: string, failure: FailureKind, retryAfterMs?: number): void =>
+    report({ type: "failed", hash, failure, ...(retryAfterMs === undefined ? {} : { retryAfterMs }) });
+
+  await poolMap(textArt, TEXT_ART_CONCURRENCY, async (item) => {
+    if (stopped === "fallback") return;
+    if (stopped || gate.resting(Date.now()) || !persistBodyForKind(item.kind)) {
+      report({ type: "skipped", hash: item.hash });
+      return;
+    }
+    try {
+      if (await hasBlob(item.hash)) {
+        report({ type: "filled", hash: item.hash });
+        return;
+      }
+      const url = joinRemoteUrl(workerRemoteBase, item.url);
+      const answer = await fetchBody(item, url, sessionHeaders(url));
+      switch (answer.kind) {
+        case "body":
+          gate.answered();
+          await putBlob({
+            hash: item.hash,
+            kind: item.kind,
+            bytes: item.bytes || answer.data.byteLength,
+            pinned: 0,
+            mtime: Date.now(),
+            present: 1,
+            data: answer.data,
+          });
+          report({ type: "filled", hash: item.hash });
+          return;
+        case "refused":
+          gate.answered();
+          failed(item.hash, "refused");
+          return;
+        case "unanswered":
+          gate.failed(Date.now(), answer.retryAfterMs);
+          failed(item.hash, "unanswered", answer.retryAfterMs);
+          return;
+        case "sign-in":
+          stopped = "sign-in";
+          report({ type: "skipped", hash: item.hash, signIn: true });
+          return;
+        case "resting":
+          report({ type: "skipped", hash: item.hash });
+          return;
+      }
+    } catch (error) {
+      if (isQuotaExceeded(error)) {
+        stopped = "full";
+        report({ type: "full", hash: item.hash, kind: item.kind });
+        return;
+      }
+      const message = error instanceof Error ? error.message : "fill failed";
+      if (error instanceof Error && (error.name === "InvalidStateError" || /indexeddb/i.test(message))) {
+        stopped = "fallback";
+        return;
+      }
+      failed(item.hash, "unanswered");
+    }
+  });
+  if (stopped === "fallback") report({ type: "fallback", reason: "indexeddb", items });
 }
 
 if (inDedicatedWorker()) {
@@ -224,7 +240,7 @@ if (inDedicatedWorker()) {
     if (!msg || typeof msg !== "object") return;
     if (msg.type === "init") {
       workerRemoteBase = msg.remoteBase;
-      self.postMessage({ type: "ready", remoteBase: workerRemoteBase });
+      report({ type: "ready", remoteBase: workerRemoteBase });
       return;
     }
     if (msg.type === "session") {
@@ -234,11 +250,7 @@ if (inDedicatedWorker()) {
     if (msg.type === "fill") {
       void workerFill(msg.items, msg.persistFullSizeArtwork).catch((error: unknown) => {
         const message = error instanceof Error ? error.message : "worker fill";
-        self.postMessage({
-          type: "fallback",
-          reason: message,
-          items: msg.items,
-        });
+        report({ type: "fallback", reason: message, items: msg.items });
       });
     }
   });

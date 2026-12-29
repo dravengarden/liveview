@@ -22,32 +22,49 @@ The manifest protocol is version 1. The client MUST reject a newer protocol befo
 
 ### req-rp0003: Conditional manifest refresh
 
-Refresh MUST be single-flight, probe /api/root, and fetch /api/dag when the applied root differs (or first boot needs a DAG). An unchanged root or 304 preserves the current replica; a failed refresh does not discard it.
+Refresh MUST be single-flight, probe /api/root, and fetch /api/dag when the applied root differs (or first boot needs a DAG). An unchanged root or 304 preserves the current replica; a failed refresh does not discard it. A manifest with an unreadable entry, or one without content while a library is stored, MUST be refused: neither says that the library is empty.
 
 - Verified-by: `test:web/src/replica/replica.test.ts::refreshReplicaManifest fetches /api/dag only when /api/root changes`
 - Verified-by: `test:web/src/replica/replica.test.ts::refreshReplicaManifest is single-flight and conditional on the applied root`
+- Verified-by: `test:web/src/replica/interrupted-update.test.ts::a manifest without content, or with an unreadable entry, is not an empty library`
 
-### req-rp0004: Atomic adoption
+### req-rp0004: An update takes nothing away
 
 A DAG application MUST update paths, blob metadata, totals, root and dropped-native-audio work in one transaction before adopting the in-memory path index. Preserve existing bodies and present/pinned flags for retained hashes; do not rewrite unchanged path or blob rows.
 
+A path whose new body is not stored MUST keep serving the stored one. The path row keeps the served version in `hash` and names the listed one in `next`; the served version moves, and the old body goes, only once the new one is stored. A chapter's text, transcript, units, narration and marks move together, so a chapter is always of one version. A chapter that moved keeps its old place until its new one is stored. Interrupting an update at any point, by a cut network, a closed app or a failed write, leaves every resource that opened before able to open offline.
+
+`root` stays the last complete one while bodies other than audio are outstanding, and `root:pending` records the manifest that is under way. An earlier reader bundle ignores both additions: it finds the served version in `hash`, applies the manifest again, and can be replaced by this one again without loss.
+
+- Verified-by: `test:web/src/replica/interrupted-update.test.ts::an update whose bodies all fail leaves the whole old library readable offline`
+- Verified-by: `test:web/src/replica/interrupted-update.test.ts::wherever an update stops, every resource opens and a chapter is of one version`
+- Verified-by: `test:web/src/replica/interrupted-update.test.ts::an update that finishes later replaces everything and leaves nothing behind`
+- Verified-by: `test:web/src/replica/interrupted-update.test.ts::a chapter that moved within its book opens at its old place until the new one is stored`
+- Verified-by: `test:web/src/replica/interrupted-update.test.ts::a write that fails half-way through an update changes nothing`
+- Verified-by: `test:web/src/replica/interrupted-update.test.ts::a library stored by the previous app opens offline, and then updates safely`
+- Verified-by: `test:web/src/replica/interrupted-update.test.ts::an update that the previous app left half-way keeps what is stored and completes`
+- Verified-by: `test:web/src/replica/interrupted-update.test.ts::the previous app opens the whole library in the middle of an update`
 - Verified-by: `test:web/src/replica/replica.test.ts::applyDag present is max(old, incoming) and never clobbers 1`
 - Verified-by: `test:web/src/replica/replica.test.ts::applyDag only rewrites blob rows whose metadata changed`
 - Verified-by: `test:web/src/replica/replica.test.ts::applyDag rewrites only changed paths and drops removed ones`
 
 ### req-rp0005: Artwork participates in identity
 
-Covers, backdrops and card backdrops MUST be content-addressed, represented in the deployed catalog identity and enumerated as DAG resources when available. Artwork object URLs follow the current manifest hash, not a persistent URL-keyed artwork side cache.
+Covers, backdrops and card backdrops MUST be content-addressed, represented in the deployed catalog identity and enumerated as DAG resources when available. Artwork object URLs follow the hash the path serves, not a persistent URL-keyed artwork side cache.
 
 - Verified-by: `test:src/sync/run.rs::catalog_artwork_changes_deploy_root_without_content_operations`
 - Verified-by: `test:src/http/policy_tests.rs::artwork_resource_is_content_addressed_and_book_scoped`
-- Verified-by: `test:web/src/replica/replica.test.ts::artwork blob URL is dropped when applyDag changes the hash`
+- Verified-by: `test:web/src/replica/replica.test.ts::artwork blob URL is dropped when its replacement is stored`
 
-### req-rp0006: Hash-addressed reads
+### req-rp0006: Local reads
 
-A stored manifest body MUST be served without a network request. A miss resolves the resource URL against the server, returns a successful body even if persistence fails, and retains real remote 4xx responses. Offline misses return 504.
+A stored manifest body MUST be served without a network request, also when the manifest lists a newer one, and whatever the server does: opening a downloaded chapter waits for no request. A read that asks for fresh content may ask for the listed version first, within the grace window of the connectivity contract. A miss resolves the resource URL against the server, returns a successful body even if persistence fails, and retains real remote 4xx responses. Offline misses return 504. After a start without a network, or while the server refuses the session, the shelf, the contents and every downloaded chapter open.
 
 - Verified-by: `test:web/src/replica/replica.test.ts::replica resolve serves a cache hit without network`
+- Verified-by: `test:web/src/replica/local-read.test.ts::a server that accepts requests and never answers delays no downloaded chapter`
+- Verified-by: `test:web/src/replica/local-read.test.ts::a chapter whose update is listed but not here opens at once in its stored version`
+- Verified-by: `test:web/src/replica/offline-start.test.ts::the shelf, the contents and every chapter open after a start without a network`
+- Verified-by: `test:web/src/replica/offline-start.test.ts::the updated library opens after a start without a network`
 - Verified-by: `test:web/src/replica/replica.test.ts::replica resolve miss fetches the absolute URL and puts`
 - Verified-by: `test:web/src/replica/replica.test.ts::persist failure after a 200 still returns the body`
 - Verified-by: `test:web/src/replica/replica.test.ts::replica resolve preserves a real remote 404`
@@ -84,8 +101,10 @@ Audio metadata MUST retain the DAG identity and byte count without placing audio
 
 ### req-rp0011: Background fill
 
-Eager text/art fill MUST deduplicate in-flight work, back off failed hashes and respect body persistence policy. Prefer worker execution with a time-budgeted main-thread fallback.
+Every applied manifest, the first of a new device included, MUST start the text/art fill at once, in the order a reader needs the bodies: lists, card backdrops, chapter text, the rest. The fill deduplicates in-flight work, waits after failures as the connectivity contract says, and respects body persistence policy. Prefer worker execution with a time-budgeted main-thread fallback.
 
+- Verified-by: `test:web/src/replica/fill.test.ts::the first manifest of a new device starts the downloads at once`
+- Verified-by: `test:web/src/replica/fill.test.ts::a refused body is not asked for again until its wait is over`
 - Verified-by: `test:web/src/replica/replica.test.ts::eager text fill is single-flight and backs off failing hashes`
 - Verified-by: `test:web/src/replica/replica.test.ts::missingTextArt omits kinds that must not persist bodies`
 - Verified-by: `test:web/src/replica/worker.test.ts::main-thread fallback honors a 16 ms time budget`
@@ -96,12 +115,37 @@ Ready speech variant audio and marks MUST be enumerated with profile-specific sy
 
 - Verified-by: `test:web/src/audio/speech.test.ts::variant DAG entries cannot overwrite default chapter audio`
 
+### req-rp0013: List addresses follow their content
+
+The server MUST derive the manifest hash of a list (`/api/books`, `/api/tree`, `/api/contents/…`, `/api/speech/…`) from what the list says and its URL, so that a new root alone moves no list and a changed book moves its own lists and the shared ones. An address MUST NOT announce more than the server serves: the manifest reloads the catalog that `/api/books` answers from. Clients treat the hash as opaque. Without a deploy root the shelf and the trees have no address.
+
+- Verified-by: `test:src/http/manifest_tests.rs::a_new_root_alone_moves_no_list_address`
+- Verified-by: `test:src/http/manifest_tests.rs::a_changed_book_moves_its_own_lists_and_the_shared_ones`
+- Verified-by: `test:src/http/manifest_tests.rs::a_changed_speech_default_moves_every_voice_list`
+- Verified-by: `test:src/http/manifest_tests.rs::the_shelf_is_served_as_new_as_its_address`
+- Verified-by: `test:src/http/manifest_tests.rs::without_a_deploy_root_the_shelf_and_the_trees_have_no_address`
+
+### req-rp0014: Only the body itself is stored
+
+A response MUST be stored under a manifest hash only when it can be that body. Where the hash is a digest of the bytes (marks, assets, artwork) the BLAKE3 digest is checked. Where it is derived (lists, rendered text, transcripts, units) the response must be JSON of the expected shape, which a sign-in page, a portal page or an error document is not.
+
+- Verified-by: `test:web/src/replica/offline-start.test.ts::a page that is not the content is never stored`
+
+### req-rp0015: Images of a chapter come from the device
+
+A chapter names its images by path. The reader MUST look the path up in the manifest and show the stored copy, of the shown edition where there are several, without a request. Only a file the device does not have is asked for at `/api/raw`.
+
+- Verified-by: `test:web/src/replica/offline-start.test.ts::a chapter's images come from this device, with their type`
+- Verified-by: `test:web/src/replica/offline-start.test.ts::an image of the shown edition is preferred to another edition's`
+- Verified-by: `test:web/src/reader/figures.test.ts::an image of a downloaded chapter comes from this device, without a request`
+
 ## Known Implementation Deviations
 
-- S01 — Non-audio response bodies are currently persisted under manifest-supplied identities without visible body digest verification: see [worker fill](../../web/src/replica/worker.ts), [read-through resolution](../../web/src/replica/resolve.ts), and [blob persistence](../../web/src/replica/blobs.ts). A manifest identity is not evidence that the fetched bytes match it. This is an integrity gap to investigate separately, not a required behavior. List identities can be synthetic root/URL identifiers, and rendered text and read-along identities are derived from source/render metadata. Any verification design must distinguish these from actual body digests, rather than assuming every resource hash is a digest of the HTTP response.
+- S01 — A list, a rendered chapter, a transcript and units are named by hashes derived from source and render metadata, so [the check of a downloaded body](../../web/src/replica/body-check.ts) can only tell that the response has the right form, not that it is the listed version.
 
 ## Related contracts
 
 - [Cache retention](../domains/cache-retention.md)
 - [Connectivity](../domains/connectivity.md)
+- [Updates that take nothing away](../decisions/adr-0013-updates-that-take-nothing-away.md)
 - [Thin native host decision](../decisions/adr-0005-thin-native-host-idb-replica.md)

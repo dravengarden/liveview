@@ -17,7 +17,11 @@ export const INDEX_LRU = "lru";
 export const INDEX_PRESENT = "by-present";
 export const INDEX_APM_TS = "by-ts";
 
+/** The root whose every listed body this device either stores or never had. */
 export const META_ROOT = "root";
+/** The root applied on top of {@link META_ROOT} while some of its bodies are
+ *  still missing (see {@link PendingRoot}). */
+export const META_PENDING_ROOT = "root:pending";
 export const META_PROTOCOL_VERSION = "protocol_version";
 export const META_POLICY = "policy";
 export const META_WORKLIST = "worklist";
@@ -45,7 +49,6 @@ export const WIFI_ONLY_KEY = "lv.offline.wifiOnly";
 export const CAP_GB_KEY = "lv.offline.maxGB";
 export const DEFAULT_CAP_GB = 20;
 
-export const GC_BATCH = 32;
 export const TEXT_ART_CONCURRENCY = 24;
 export const MAIN_THREAD_BUDGET_MS = 16;
 
@@ -78,14 +81,38 @@ export interface BlobRecord {
   mtime: number;
   present: PresentFlag;
   data?: ArrayBuffer;
+  /** Audio only: the voice it was downloaded for. */
+  voice?: string;
 }
 
-export interface PathRecord {
-  path: string;
+/** One version of a path's body. */
+export interface BodyVersion {
   hash: string;
   kind: string;
   bytes: number;
   url: string;
+}
+
+/** `hash` names the version this device serves. An update that is not stored yet
+ *  waits in `next`, so a reader's bundle that knows nothing of `next` still
+ *  finds the stored version. */
+export interface PathRecord extends BodyVersion {
+  path: string;
+  /** The version the server lists, until it replaces the served one. */
+  next?: BodyVersion;
+  /** The server lists this path no more; the device still holds its body. */
+  unlisted?: 1;
+  /** Audio and marks that outlived an update: the address of the transcript
+   *  they were made for. Marks fit only that text. */
+  madeFor?: string;
+}
+
+/** A root applied while part of the served library is older than it. `from` is
+ *  the {@link META_ROOT} it was applied to: another value there means a bundle
+ *  that ignores this record applied a manifest since, and this one is void. */
+export interface PendingRoot {
+  from: string | null;
+  root: string;
 }
 
 export interface AggRecord {

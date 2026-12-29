@@ -16,7 +16,6 @@ function recorder() {
       invalidate: () => void log.push("invalidate"),
       nextWakeDelay: () => null,
       pause: () => void log.push("pause"),
-      retry: () => void log.push("retry"),
       tick: async () => void log.push("tick"),
     },
   };

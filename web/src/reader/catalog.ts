@@ -6,12 +6,16 @@ import { memoryStore } from "@/_store/store.domain.ts";
 import { loadContentsTree } from "@/audio/contents";
 import { contentFetch, ensureAutoSync, nativeRefreshManifest } from "@/native-sync";
 import { prefetchTrees } from "@/prefetch";
+import { onPathsUpdated } from "@/replica/manifest.ts";
 import { watching } from "@/sync/watching.ts";
 import type { Book, ProgressEntry, TreeNode } from "@/types/content.domain";
 import { keepIfSame, sameProgress, spineKey } from "./catalog.domain.ts";
 import type { ReadingProgress } from "./progress.ts";
 import { watchShelfRoot } from "./shelf-root-watch.ts";
 import type { ReaderCatalog as ReaderCatalogTag } from "./reader.service.ts";
+
+/** The lists the shelf is made of. */
+const SHELF_LISTS = new Set(["/api/books", "/api/tree", "/api/tree?rendition=audio"]);
 
 export type ReaderCatalog = Context.Service.Shape<typeof ReaderCatalogTag>;
 
@@ -75,6 +79,17 @@ export function createReaderCatalog(progress: Pick<ReadingProgress, "loadRecent"
     }
   };
 
+  /** Show the stored lists again: an update of them has just been taken over. */
+  const reread = async (): Promise<void> => {
+    try {
+      books.set(keepIfSame(await fetchJson<Book[]>("/api/books")));
+      textForest.set(keepIfSame(await fetchJson<TreeNode[]>("/api/tree")));
+      audioForest.set(keepIfSame(await fetchJson<TreeNode[]>("/api/tree?rendition=audio")));
+    } catch {
+      // What is shown stands.
+    }
+  };
+
   return {
     books,
     textForest,
@@ -135,6 +150,15 @@ export function createReaderCatalog(progress: Pick<ReadingProgress, "loadRecent"
       // appears WITHOUT restarting the app.
       void refresh();
     },
-    watchDeploys: watching(() => watchShelfRoot(refresh)),
+    watchDeploys: watching(() => {
+      const stopRoot = watchShelfRoot(refresh);
+      const stopLists = onPathsUpdated((changed) => {
+        if (changed.some(({ path }) => SHELF_LISTS.has(path))) void reread();
+      });
+      return () => {
+        stopRoot();
+        stopLists();
+      };
+    }),
   };
 }

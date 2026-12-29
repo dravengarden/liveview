@@ -4,7 +4,9 @@ import type { Mark, SpokenContent } from "@/types/content.domain";
 import { chapterMedia } from "@/audioHash";
 import { contentFetch } from "@/native-sync";
 import { REMOTE } from "@/apiBase";
-import { onPathIndexAdopted } from "@/replica/manifest";
+import { setAudioInUse } from "@/replica/adopt";
+import { hasBlob } from "@/replica/blobs";
+import { onPathIndexAdopted, onPathsUpdated } from "@/replica/manifest";
 import { flattenTracks } from "@/readerTree.domain";
 import {
   nativeMediaAvailable,
@@ -53,11 +55,13 @@ import {
 } from "./speech";
 import {
   voicePreferenceKey,
-  type SpeechCatalog,
+  type ChapterVoices, type SpeechCatalog,
   type SpeechPreparation,
   type VoiceChoice,
 } from "./voice-model.domain";
-import { NATIVE_QUEUE_BATCH, nativeNowPlaying, nativeSessionQueue, nativeTrack, queuedNativeTrack } from "./native-queue.domain";
+import { keptBookAudio } from "./device-audio";
+import { keptFor } from "./kept-audio.domain";
+import { keptIdentity, NATIVE_QUEUE_BATCH, nativeNowPlaying, nativeSessionQueue, nativeTrack, queuedNativeTrack, withoutTiming } from "./native-queue.domain";
 import { loadContentsTree } from "./contents";
 import { sleepDefault } from "./sleep-default";
 import { ListeningSleepTimer, SLEEP_MINUTES } from "./sleep-timer.domain";
@@ -323,6 +327,8 @@ export function AudioPlayerProvider(
         if (loadSeq.current === seq) setTranscriptUnavailable(true);
       }
     })();
+    // The marks of this recording belong to an older text.
+    if (np.untimed) return;
     const loadMarks = async (attempt = 0): Promise<void> => {
       if (loadSeq.current !== seq) return;
       let marks: Mark[] | null = null;
@@ -354,6 +360,8 @@ export function AudioPlayerProvider(
     const catalog = snapshot ?? await speechCatalog(np).catch(() => null);
     if (!catalog || !current()) return;
     const chapters = new Map(catalog.chapters.map(chapter => [chapter.id, chapter]));
+    const kept = await keptBookAudio(np.bookSlug);
+    if (!current()) return;
     const preference = localStorage.getItem(voicePreferenceKey(np));
     const resume = (track: NowPlaying): number => {
       const saved = Number(localStorage.getItem(posKey(track.chapterPath, track.lang, track.voice, track.marksHash)));
@@ -365,7 +373,7 @@ export function AudioPlayerProvider(
       for (let start = from; start < to; start += NATIVE_QUEUE_BATCH) {
         if (!current()) return;
         const tracks = q.slice(start, Math.min(start + NATIVE_QUEUE_BATCH, to)).map((track, offset) =>
-          queuedNativeTrack(np, track, chapters, preference, rateRef.current, REMOTE, start + offset === q.length - 1, resume));
+          queuedNativeTrack(np, track, chapters, preference, rateRef.current, REMOTE, start + offset === q.length - 1, resume, kept));
         if (!nativeAudioQueueTracks(id, start, tracks)) return;
         tracks.forEach((track, offset) => {
           if (track) nativeQueueReadyRef.current.add(start + offset);
@@ -386,10 +394,15 @@ export function AudioPlayerProvider(
       }
     };
     const unsubscribe = onPathIndexAdopted(refresh);
+    // A recording that was replaced is gone: the queue must name the new one.
+    const unsubscribePaths = onPathsUpdated(changed => {
+      if (changed.some(rec => rec.kind === "audio" || rec.kind === "list")) refresh();
+    });
     const unsubscribeVoice = voicePreference.subscribe(refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       unsubscribe();
+      unsubscribePaths();
       unsubscribeVoice();
       document.removeEventListener("visibilitychange", refresh);
     };
@@ -489,7 +502,8 @@ export function AudioPlayerProvider(
   // loading" / 0:00. Marks are now resolved by their HASH → /api/blob/<hash>, the
   // form that's actually cached.)
   const loadTrack = useCallback(
-    (np: NowPlaying, q: Track[], qi: number, autoplay: boolean, ready?: { voice: VoiceChoice; marks: Mark[]; unit: number }) => {
+    (given: NowPlaying, q: Track[], qi: number, autoplay: boolean, ready?: { voice: VoiceChoice; marks: Mark[]; unit: number }) => {
+      const np = withoutTiming(given);
       const audio = audioRef.current;
       const native = nativeAudioAvailable();
       const seq = ++loadSeq.current;
@@ -565,17 +579,35 @@ export function AudioPlayerProvider(
         let selected = ready?.voice;
         let selectedMarks = ready?.marks;
         let catalog: SpeechCatalog | null = null;
+        // An older recording of this chapter may be all that the device has.
+        const kept = await keptBookAudio(np.bookSlug);
+        const rel = np.chapterPath.startsWith(`${np.bookSlug}/`) ? np.chapterPath.slice(np.bookSlug.length + 1) : np.chapterPath;
+        const chapterId = `${np.rendition}/${np.lang}/${rel}`;
+        let own = ready ? undefined : keptFor(kept, { chapter: chapterId, media });
         try {
           catalog = await speechCatalog(np).catch(() => null);
           if (!ready) {
-            const rel = np.chapterPath.startsWith(`${np.bookSlug}/`) ? np.chapterPath.slice(np.bookSlug.length + 1) : np.chapterPath;
-            const chapter = catalog?.chapters.find(c => c.id === `${np.rendition}/${np.lang}/${rel}`);
+            const find = (): ChapterVoices | undefined => catalog?.chapters.find(c => c.id === chapterId);
+            let chapter = find();
             if (loadSeq.current !== seq) return;
             if (!chapter && np.voice) throw new Error("Voice choices are unavailable. Reconnect to load this voice.");
             if (chapter) {
+              let preferred = await preferredVoice(np, chapter);
+              own = keptFor(kept, { chapter: chapterId, standardVoice: chapter.default_voice, ...(preferred ? { voice: preferred } : {}) });
+              if (!own && preferred?.audio_hash && !await hasBlob(preferred.audio_hash).catch(() => false)) {
+                // This recording is streamed, so the catalog has to be the
+                // server's: a stored one may name a file it has deleted.
+                const newer = await speechCatalog(np, "listed").catch(() => null);
+                if (loadSeq.current !== seq) return;
+                catalog = newer ?? catalog;
+                chapter = find() ?? chapter;
+                preferred = await preferredVoice(np, chapter);
+              }
               setVoices(chapter.voices);
-              const preferred = await preferredVoice(np, chapter);
-              if (preferred) selected = await prepareVoice(np, preferred, () => loadSeq.current === seq, setPreparation);
+              if (preferred && own) {
+                selected = { ...preferred, status: "ready", audio_hash: own.audioHash, marks_hash: own.marksHash ?? null, bytes: own.audioBytes };
+                selectedMarks = own.marksHash ? await voiceMarks(selected).catch(() => []) : [];
+              } else if (preferred) selected = await prepareVoice(np, preferred, () => loadSeq.current === seq, setPreparation);
             }
           }
           if (loadSeq.current !== seq) return;
@@ -588,7 +620,9 @@ export function AudioPlayerProvider(
               ...(selected.marks_hash ? { marksHash: selected.marks_hash } : {}),
               ...(selected.bytes ? { audioBytes: selected.bytes } : {}),
             };
-            const updated = { ...np, voice: selected.id, marksHash: selected.marks_hash ?? undefined };
+            const updated: NowPlaying = own
+              ? { ...withoutTiming(np), ...keptIdentity(selected.id, own) }
+              : { ...withoutTiming(np), voice: selected.id, marksHash: selected.marks_hash ?? undefined };
             nowPlayingRef.current = updated;
             setNowPlaying(updated);
             persistSession(updated, q, qi);
@@ -617,6 +651,15 @@ export function AudioPlayerProvider(
           return;
         }
         if (loadSeq.current !== seq) return;
+        if (own && !selected) {
+          media = { audioHash: own.audioHash, audioBytes: own.audioBytes, ...(own.marksHash ? { marksHash: own.marksHash } : {}) };
+          if (!own.marksHash) {
+            const updated: NowPlaying = { ...np, untimed: true };
+            nowPlayingRef.current = updated;
+            setNowPlaying(updated);
+          }
+        }
+        setAudioInUse(media.audioHash);
 
         // ── 1) AUDIO — play from local cache immediately. ────────────────────
         try {
@@ -695,7 +738,7 @@ export function AudioPlayerProvider(
       const id = nativeQueueIdRef.current;
       if (autoplay && id && nativeQueueReadyRef.current.has(qi) && nativeAudioQueueGo(id, qi)) return;
       loadTrack(
-        { ...base, voice: undefined, marksHash: undefined, chapterPath: track.path, chapterLabel: track.label },
+        { ...withoutTiming(base), voice: undefined, marksHash: undefined, chapterPath: track.path, chapterLabel: track.label },
         q,
         qi,
         autoplay,

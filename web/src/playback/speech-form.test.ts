@@ -121,7 +121,7 @@ test("a book plan keeps the whole spine but downloads only finished files", () =
   );
   assert.deepEqual(plan, {
     paths: ["1", "2"],
-    jobs: [{ path: "1", hash: "h", marksHash: "m", bytes: 0 }],
+    jobs: [{ path: "1", hash: "h", marksHash: "m", bytes: 0, voice: "v" }],
     focus: "2",
   });
 });

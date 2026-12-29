@@ -1,19 +1,26 @@
 import { ingestDag } from "../audioMediaIndex.ts";
 import { contentReplicaStats } from "./agg.ts";
-import { getBlob, getBlobRecord, noteBlobAccess, putBlob } from "./blobs.ts";
+import { downloadLimits } from "../retry-limits.ts";
+import { serverGate } from "../server-gate.ts";
+import { scheduleAdoption } from "./adopt.ts";
+import { getBlob, getBlobRecord, noteBlobAccess } from "./blobs.ts";
+import { isBodyOf, isJsonBody, opensAsJson } from "./body-check.ts";
 import { idbRequest, withTxn } from "./idb.ts";
+import { bodyKnownPresent } from "./known-bodies.ts";
+import { applyDag, parseManifest, parseRoot, readRoot } from "./manifest.ts";
+import { replicaIsOffline, setReplicaOfflineProbe } from "./offline-probe.ts";
 import {
   allPathRecords,
-  applyDag,
   normalizeReplicaUrl,
   onPathIndexAdopted,
-  parseManifest,
-  parseRoot,
+  onPathsUpdated,
+  pathRecord,
   pathRecordByUrl,
   pathRecordForHash,
-  readRoot,
-} from "./manifest.ts";
-import { persistBodyForKind, replicaUsable } from "./policy.ts";
+} from "./path-index.ts";
+import { currentReplicaPolicy, persistBodyForKind, replicaUsable } from "./policy.ts";
+import { storeBody } from "./storage.ts";
+import { groupPaths, listedVersion } from "./update.domain.ts";
 import {
   type BlobRecord,
   isArtworkKind,
@@ -26,6 +33,7 @@ import {
   REPLICA_FRESH_GRACE_MS,
   REPLICA_UNREACHABLE_FETCH_MS,
   STORE_META,
+  STORE_PATHS,
 } from "./schema.domain.ts";
 import { replicaRemoteBase } from "./sync.ts";
 import {
@@ -38,6 +46,8 @@ import { joinRemoteUrl } from "./worker.ts";
 
 export interface ReplicaContentFetchOpts {
   cacheFirst?: boolean;
+  /** Prefer what the server publishes now to an older stored version, when it
+   *  answers in time. For readers that already show the stored version. */
   fresh?: boolean;
   /** Skip network entirely (net === "none" / known offline). */
   offline?: boolean;
@@ -56,16 +66,7 @@ export interface ReplicaAudioResource {
   bytes: number;
 }
 
-let offlineProbe = (): boolean =>
-  typeof navigator !== "undefined" && navigator.onLine === false;
-
-export function setReplicaOfflineProbe(probe: () => boolean): void {
-  offlineProbe = probe;
-}
-
-export function replicaIsOffline(): boolean {
-  return offlineProbe();
-}
+export { replicaIsOffline, setReplicaOfflineProbe };
 
 /** 0 when net is none; otherwise a body-inclusive budget (not connect-only).
  *  While the server is known unreachable the budget is short: the request still
@@ -148,7 +149,11 @@ async function fetchAbsoluteWith(
 ): Promise<Response> {
   if (budgetMs <= 0) throw new Error("offline");
   const controller = new AbortController();
-  const timer = globalThis.setTimeout(() => controller.abort(), budgetMs);
+  const timer = globalThis.setTimeout(
+    // Named, so that the server gate can tell it from a caller's change of mind.
+    () => controller.abort(new DOMException("no answer in time", "TimeoutError")),
+    budgetMs,
+  );
   try {
     const response = await fetch(url, {
       cache: "no-store",
@@ -242,6 +247,7 @@ export function pruneStaleArtworkObjectUrls(): void {
 }
 
 onPathIndexAdopted(pruneStaleArtworkObjectUrls);
+onPathsUpdated(pruneStaleArtworkObjectUrls);
 
 export function artworkBlobSrc(
   kind: string,
@@ -309,51 +315,136 @@ async function localRecord(hash: string): Promise<BlobRecord | undefined> {
   }
 }
 
-async function resolveManifest(
-  rec: PathRecord,
-  opts?: ReplicaContentFetchOpts,
-): Promise<Response> {
-  const row = await localRecord(rec.hash);
-  const local = row?.data;
-  if (row && local) {
+/** The stored body of a record: the version it serves, or else the one that
+ *  replaces it. */
+async function storedBody(rec: PathRecord): Promise<ArrayBuffer | undefined> {
+  for (const version of rec.next ? [rec, rec.next] : [rec]) {
+    const row = await localRecord(version.hash);
+    if (!row?.data) continue;
     noteBlobAccess(row);
-    noteArtwork(rec, local);
-    return new Response(local, { status: 200 });
+    noteArtwork({ path: rec.path, ...version }, row.data);
+    return row.data;
   }
-  const budget = replicaFetchBudgetMs(opts);
-  if (budget <= 0) return offline504();
-  let buffer: ArrayBuffer;
+  return undefined;
+}
+
+/** The record as another tab may have left it since this one read the index. */
+async function rereadRecord(rec: PathRecord): Promise<PathRecord | undefined> {
+  try {
+    const stored = await withTxn([STORE_PATHS], "readonly", (txn) =>
+      idbRequest(txn.objectStore(STORE_PATHS).get(rec.path) as IDBRequest<PathRecord | undefined>));
+    return stored && stored.hash !== rec.hash ? stored : undefined;
+  } catch {
+    // As in localRecord: go on without the database.
+    return undefined;
+  }
+}
+
+/** Keep a body that came over the network, once it is known to be the right
+ *  one. Runs after the reader has it. */
+async function keepBody(rec: PathRecord, data: ArrayBuffer): Promise<void> {
+  if (isAudioKind(rec.kind) || !isBodyOf(rec, data)) return;
+  if (persistBodyForKind(rec.kind)) {
+    const stored = await storeBody({
+      hash: rec.hash,
+      kind: rec.kind,
+      bytes: rec.bytes || data.byteLength,
+      pinned: 0,
+      mtime: Date.now(),
+      present: 1,
+      data,
+    });
+    if (stored) scheduleAdoption();
+  }
+  noteArtwork(rec, data);
+}
+
+const keeping = new Set<Promise<void>>();
+function keepLater(rec: PathRecord, data: ArrayBuffer): void {
+  const kept = new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  }).then(() => keepBody(rec, data)).catch((error: unknown) => {
+    // Quota / IDB must not turn a 200 into "offline".
+    console.warn("replica: a read body was not stored", error);
+  });
+  keeping.add(kept);
+  void kept.then(() => keeping.delete(kept));
+}
+
+/** Resolves once every body that a read brought is stored or dropped. */
+export async function keptReads(): Promise<void> {
+  await Promise.all(keeping);
+}
+
+/** Ask the server for one version. A usable body is kept for next time; a 4xx is
+ *  its answer; anything else is `undefined`. */
+async function fetchVersion(rec: PathRecord, budget: number): Promise<Response | undefined> {
+  if (budget <= 0) return undefined;
   try {
     const response = await fetchAbsolute(absoluteUrl(rec.url), budget);
     // Preserve real client errors so the reader can distinguish a missing path
-    // from a transient/offline miss. The retired native proxy collapsed both to
-    // 504; the TypeScript replica owns this read path now.
+    // from a transient/offline miss.
     if (!response.ok) {
-      return response.status >= 400 && response.status < 500
-        ? response
-        : offline504();
+      return response.status >= 400 && response.status < 500 ? response : undefined;
     }
-    buffer = await response.arrayBuffer();
+    const data = await response.arrayBuffer();
+    // A sign-in page or a portal is not the chapter.
+    if (isJsonBody(rec.kind) && !opensAsJson(data)) return undefined;
+    keepLater(rec, data);
+    return new Response(data, { status: 200 });
   } catch {
-    return offline504();
+    return undefined;
   }
-  try {
-    if (!isAudioKind(rec.kind) && persistBodyForKind(rec.kind)) {
-      await putBlob({
-        hash: rec.hash,
-        kind: rec.kind,
-        bytes: rec.bytes || buffer.byteLength,
-        pinned: 0,
-        mtime: Date.now(),
-        present: 1,
-        data: buffer,
-      });
+}
+
+/** Fetch the rest of an update whose old version was just read. A device that
+ *  downloads the library does so anyway. */
+async function fetchUpdate(rec: PathRecord): Promise<void> {
+  if (currentReplicaPolicy().mode === "eager") return;
+  for (const path of groupPaths(rec)) {
+    const member = pathRecord(path);
+    if (!member || member.unlisted) continue;
+    const version = { path, ...listedVersion(member) };
+    const now = Date.now();
+    if (!downloadLimits.mayTry(version.hash, now) || replicaFetchBudgetMs() <= 0) continue;
+    if ((await localRecord(version.hash))?.data) continue;
+    const response = await fetchVersion(version, replicaFetchBudgetMs());
+    if (response?.ok) downloadLimits.succeeded(version.hash);
+    else if (response) downloadLimits.failed(version.hash, "refused", now);
+  }
+}
+
+/** Read a listed resource. A stored version is the answer, without asking the
+ *  server, even while a newer one is listed: the newer one is fetched behind it
+ *  and read next time. */
+async function resolveManifest(
+  known: PathRecord,
+  opts?: ReplicaContentFetchOpts,
+): Promise<Response> {
+  let rec = known;
+  let body = await storedBody(rec);
+  if (!body) {
+    const reread = await rereadRecord(rec);
+    if (reread) {
+      rec = reread;
+      body = await storedBody(rec);
     }
-    noteArtwork(rec, buffer);
-  } catch {
-    // Quota / IDB must not turn a 200 into "offline".
   }
-  return new Response(buffer, { status: 200 });
+  const listed: PathRecord = rec.next ? { path: rec.path, ...rec.next } : rec;
+  if (body) {
+    if (!rec.next || rec.unlisted) return new Response(body, { status: 200 });
+    if (opts?.fresh) {
+      const next = await localRecord(rec.next.hash);
+      if (next?.data) return new Response(next.data, { status: 200 });
+      const response = await fetchVersion(listed, replicaFetchBudgetMs(opts));
+      return response?.ok ? response : new Response(body, { status: 200 });
+    }
+    void fetchUpdate(rec);
+    return new Response(body, { status: 200 });
+  }
+  // The reader waits for this one, so it may find out whether the server is back.
+  serverGate.expectAnswer(Date.now());
+  return await fetchVersion(listed, replicaFetchBudgetMs(opts)) ?? offline504();
 }
 
 /** Network read of a url-keyed resource. A 200 refreshes the local copy; a 4xx
@@ -454,10 +545,12 @@ function blobRecord(norm: string): PathRecord | undefined {
   return hash ? pathRecordForHash(hash) : undefined;
 }
 
+/** The audio and marks the server lists. */
 export function replicaAudioIndex(): ReplicaAudioResource[] {
   const out: ReplicaAudioResource[] = [];
-  for (const rec of allPathRecords()) {
-    if (rec.kind !== "audio" && rec.kind !== "marks") continue;
+  for (const path of allPathRecords()) {
+    const rec = { path: path.path, ...listedVersion(path) };
+    if (path.unlisted || (rec.kind !== "audio" && rec.kind !== "marks")) continue;
     out.push({
       hash: rec.hash,
       kind: rec.kind,
@@ -469,13 +562,27 @@ export function replicaAudioIndex(): ReplicaAudioResource[] {
   return out;
 }
 
+/** How much of the listed text and artwork is stored. What an update replaces is
+ *  stored too, but is no part of the library any more. */
 export async function replicaCacheStats(): Promise<{
   cached: number;
   total: number;
   cachedBytes: number;
   totalBytes: number;
 }> {
-  return contentReplicaStats();
+  const stats = await contentReplicaStats();
+  const listed = new Set<string>();
+  const older = new Map<string, number>();
+  for (const rec of allPathRecords()) {
+    if (!rec.unlisted) listed.add(listedVersion(rec).hash);
+    if ((rec.next || rec.unlisted) && !isAudioKind(rec.kind)) older.set(rec.hash, rec.bytes);
+  }
+  for (const [hash, bytes] of older) {
+    if (listed.has(hash) || !bodyKnownPresent(hash)) continue;
+    stats.cached -= 1;
+    stats.cachedBytes -= bytes;
+  }
+  return stats;
 }
 
 /** The deploy root the replica last applied, or null when none (or when the

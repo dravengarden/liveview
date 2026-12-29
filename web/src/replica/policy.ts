@@ -56,24 +56,9 @@ export function currentReplicaPolicy(): ReplicaPolicy {
   return currentPolicy ?? loadPolicy();
 }
 
-const persistArtworkListeners = new Set<(on: boolean) => void>();
-
 export function setPersistFullSizeArtwork(on: boolean): void {
-  const changed = persistFullSizeArtwork !== on;
   persistFullSizeArtwork = on;
   if (currentPolicy) currentPolicy.persistFullSizeArtwork = on;
-  if (!changed) return;
-  for (const fn of persistArtworkListeners) fn(on);
-}
-
-/** Observe quota-driven flips so the worker and main thread stay aligned. */
-export function onPersistFullSizeArtworkChange(
-  fn: (on: boolean) => void,
-): () => void {
-  persistArtworkListeners.add(fn);
-  return () => {
-    persistArtworkListeners.delete(fn);
-  };
 }
 
 let replicaDisabled = false;

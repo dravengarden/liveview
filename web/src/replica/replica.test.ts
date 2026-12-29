@@ -10,7 +10,6 @@ import {
   putBlob,
   setPresent,
 } from "./blobs.ts";
-import { evictUnpinnedLru } from "./evict.ts";
 import { closeReplicaDb, openReplicaDb, withTxn } from "./idb.ts";
 import {
   bodyKnownPresent,
@@ -38,7 +37,6 @@ import {
 import {
   disableReplica,
   loadPolicy,
-  onPersistFullSizeArtworkChange,
   enableReplica,
   setPersistFullSizeArtwork,
 } from "./policy.ts";
@@ -60,7 +58,10 @@ import {
   serverReachability,
   takeStaleRead,
 } from "../serverReachability.ts";
-import { STALE_HEADER } from "./resolve.ts";
+import { downloadLimits } from "../retry-limits.ts";
+import { adoptStoredUpdates } from "./adopt.ts";
+import { keptReads, STALE_HEADER } from "./resolve.ts";
+import { forgetFullDevice, storeBody } from "./storage.ts";
 
 function buf(text: string): ArrayBuffer {
   const u8 = new TextEncoder().encode(text);
@@ -101,6 +102,8 @@ async function setup(quotaBytes?: number): Promise<MemoryIdbHandle> {
   setReplicaOfflineProbe(() => false);
   setReplicaRemote("https://example.test");
   resetServerReachability();
+  downloadLimits.clear();
+  forgetFullDevice();
   const handle = installMemoryIndexedDB();
   if (quotaBytes !== undefined) handle.setQuotaBytes(quotaBytes);
   await resetReplica();
@@ -288,54 +291,6 @@ test("audio metadata put does not increment cachedCount until present flips", as
   assert.equal(stats.cached, 1);
 });
 
-test("LRU eviction uses openCursor, batch cap, and skips pins", async () => {
-  await setup();
-  await putBlob({
-    hash: "old",
-    kind: "text",
-    bytes: 2,
-    pinned: 0,
-    mtime: 1,
-    present: 1,
-    data: buf("ab"),
-  });
-  await putBlob({
-    hash: "mid",
-    kind: "text",
-    bytes: 2,
-    pinned: 0,
-    mtime: 2,
-    present: 1,
-    data: buf("cd"),
-  });
-  await putBlob({
-    hash: "new",
-    kind: "text",
-    bytes: 2,
-    pinned: 0,
-    mtime: 3,
-    present: 1,
-    data: buf("ef"),
-  });
-  await putBlob({
-    hash: "pin",
-    kind: "text",
-    bytes: 2,
-    pinned: 1,
-    mtime: 0,
-    present: 1,
-    data: buf("zz"),
-  });
-  const n = await evictUnpinnedLru({ limit: 2 });
-  assert.equal(n, 2);
-  assert.equal(await getBlobRecord("old"), undefined);
-  assert.equal(await getBlobRecord("mid"), undefined);
-  assert.ok(await getBlobRecord("new"));
-  assert.ok(await getBlobRecord("pin"));
-  const stats = await replicaStats();
-  assert.equal(stats.cached, 2);
-});
-
 test("protocol_version newer than 1 is rejected", async () => {
   await setup();
   await assert.rejects(
@@ -467,58 +422,16 @@ test("worklist persists and replay evicts queued hashes", async () => {
   assert.equal(after.fetch.length, 1);
 });
 
-test("QuotaExceededError evicts unpinned image/text LRU in bounded batches", async () => {
-  await setup(30);
-  await putBlob({
-    hash: "img-old",
-    kind: "cover",
-    bytes: 20,
-    pinned: 0,
-    mtime: 1,
-    present: 1,
-    data: buf("12345678901234567890"),
-  });
-  await putBlob({
-    hash: "txt-old",
-    kind: "text",
-    bytes: 8,
-    pinned: 0,
-    mtime: 2,
-    present: 1,
-    data: buf("abcdefgh"),
-  });
-  await putBlob({
-    hash: "pin-keep",
-    kind: "text",
-    bytes: 4,
-    pinned: 1,
-    mtime: 0,
-    present: 1,
-    data: buf("KEEP"),
-  });
-  await putBlob({
-    hash: "img-new",
-    kind: "card-backdrop",
-    bytes: 20,
-    pinned: 0,
-    mtime: 9,
-    present: 1,
-    data: buf("12345678901234567890"),
-  });
-  assert.equal(await getBlobRecord("pin-keep") !== undefined, true);
-  assert.ok(await getBlobRecord("img-new"));
-  const oldImg = await getBlobRecord("img-old");
-  const oldTxt = await getBlobRecord("txt-old");
-  assert.equal(oldImg === undefined || oldTxt === undefined, true);
-});
-
 test("replica modules never getAll() blobs", async () => {
   const files = [
     "blobs.ts",
     "manifest.ts",
     "agg.ts",
     "gc.ts",
-    "evict.ts",
+    "adopt.ts",
+    "path-index.ts",
+    "storage.ts",
+    "update.domain.ts",
     "known-bodies.ts",
     "worklist.ts",
     "sync.ts",
@@ -649,15 +562,16 @@ test("replica resolve miss fetches the absolute URL and puts", async () => {
   });
   const fetchMock = installFetch((url) => {
     assert.equal(url, "https://example.test/api/blob/h2");
-    return new Response("body", { status: 200 });
+    return new Response(CHAPTER, { status: 200 });
   });
   try {
     const res = await replicaContentFetch("/api/blob/h2");
     assert.equal(res.status, 200);
-    assert.equal(await res.text(), "body");
+    assert.equal(await res.text(), CHAPTER);
+    await keptReads();
     const stored = await getBlob("h2");
     assert.ok(stored);
-    assert.equal(new TextDecoder().decode(stored), "body");
+    assert.equal(new TextDecoder().decode(stored), CHAPTER);
     assert.deepEqual(fetchMock.calls, ["https://example.test/api/blob/h2"]);
   } finally {
     fetchMock.restore();
@@ -798,7 +712,7 @@ test("cover blob URL helper materializes from a local IDB body", async () => {
   assert.equal(artworkBlobSrc("cover", "book"), url);
 });
 
-test("artwork blob URL is dropped when applyDag changes the hash", async () => {
+test("artwork blob URL is dropped when its replacement is stored", async () => {
   await setup();
   const png = buf("PNG1");
   await applyDag({
@@ -834,7 +748,19 @@ test("artwork blob URL is dropped when applyDag changes the hash", async () => {
       url: "/api/cover?book=book",
     }],
   });
+  assert.equal(artworkBlobSrc("cover", "book"), url, "the old cover stays until the new one is stored");
+  await putBlob({
+    hash: "cov-new",
+    kind: "cover",
+    bytes: 4,
+    pinned: 0,
+    mtime: 1,
+    present: 1,
+    data: buf("PNG2"),
+  });
+  await adoptStoredUpdates();
   assert.equal(artworkBlobSrc("cover", "book"), undefined);
+  assert.equal(await getBlobRecord("cov-old"), undefined);
 });
 
 test("persist failure after a 200 still returns the body", async () => {
@@ -850,12 +776,14 @@ test("persist failure after a 200 still returns the body", async () => {
       url: "/api/blob/big",
     }],
   });
-  const body = "x".repeat(64);
+  const body = CHAPTER;
   const fetchMock = installFetch(() => new Response(body, { status: 200 }));
   try {
     const res = await replicaContentFetch("/api/blob/big");
     assert.equal(res.status, 200);
     assert.equal(await res.text(), body);
+    await keptReads();
+    assert.equal(await getBlob("big"), undefined);
   } finally {
     fetchMock.restore();
   }
@@ -977,12 +905,12 @@ test("contentFetch in the native shell never hits lvsync://resolve", async () =>
   const fetchMock = installFetch((url) => {
     assert.equal(url.includes("lvsync://localhost/resolve"), false);
     assert.equal(url.startsWith("https://example.test/"), true);
-    return new Response("ok", { status: 200 });
+    return new Response(CHAPTER, { status: 200 });
   });
   try {
     const res = await contentFetch("/api/blob/h4");
     assert.equal(res.status, 200);
-    assert.equal(await res.text(), "ok");
+    assert.equal(await res.text(), CHAPTER);
     assert.equal(
       fetchMock.calls.some((u) => u.includes("lvsync://localhost/resolve")),
       false,
@@ -1051,6 +979,9 @@ function installFetchWithInit(
     },
   };
 }
+
+/** What the server answers for a chapter's text. */
+const CHAPTER = JSON.stringify({ path: "book/01.md", content: "Text." });
 
 function textResource(hash: string, path = `book/text/en/${hash}.md`) {
   return { path, hash, kind: "text", bytes: 2, url: `/api/blob/${hash}` };
@@ -1158,28 +1089,6 @@ test("audio cap eviction skips placeholders, enforces the cap, and keeps the row
   assert.equal((await replicaStats()).audioBytes, 12);
 });
 
-test("quota LRU eviction skips present=0 placeholder rows", async () => {
-  await setup();
-  await applyDag({
-    protocol_version: 1,
-    root: "r",
-    resources: [textResource("ph"), textResource("real")],
-  });
-  await putBlob({
-    hash: "real",
-    kind: "text",
-    bytes: 2,
-    pinned: 0,
-    mtime: Date.now() + 1000,
-    present: 1,
-    data: buf("ab"),
-  });
-  const n = await evictUnpinnedLru({ limit: 1 });
-  assert.equal(n, 1);
-  assert.ok(await getBlobRecord("ph"));
-  assert.equal(await getBlobRecord("real"), undefined);
-});
-
 test("QuotaExceededError is recognized when WebKit leaves txn.error null", async () => {
   const handle = await setup(30);
   handle.setWebkitErrorQuirk(true);
@@ -1193,7 +1102,7 @@ test("QuotaExceededError is recognized when WebKit leaves txn.error null", async
       present: 1,
       data: buf("12345678901234567890"),
     });
-    await putBlob({
+    const stored = await storeBody({
       hash: "new",
       kind: "text",
       bytes: 20,
@@ -1202,8 +1111,8 @@ test("QuotaExceededError is recognized when WebKit leaves txn.error null", async
       present: 1,
       data: buf("12345678901234567890"),
     });
-    assert.ok(await getBlob("new"));
-    assert.equal(await getBlobRecord("old"), undefined);
+    assert.equal(stored, false);
+    assert.ok(await getBlob("old"), "text is never given up for room");
   } finally {
     handle.setWebkitErrorQuirk(false);
   }
@@ -1517,7 +1426,7 @@ test("eager text fill is single-flight and backs off failing hashes", async () =
     if (url.endsWith("/api/blob/bad")) {
       return new Response(null, { status: 500 });
     }
-    return new Response("ok", { status: 200 });
+    return new Response(CHAPTER, { status: 200 });
   });
   try {
     await Promise.all([pullMissingTextArt(), pullMissingTextArt()]);
@@ -1555,7 +1464,7 @@ test("browser download opt-out preserves queued content until downloads resume",
       value: values[index],
     })
   );
-  const fetchMock = installFetch(() => new Response("ok"));
+  const fetchMock = installFetch(() => new Response(CHAPTER));
   try {
     await replayWorklist();
     await pullMissingTextArt();
@@ -1675,20 +1584,6 @@ test("store hits refresh LRU recency through a debounced touch", async () => {
   assert.equal((await getBlobRecord("old"))?.mtime, touched?.mtime);
 });
 
-test("full-size artwork policy flips notify listeners once per change", async () => {
-  await setup();
-  const seen: boolean[] = [];
-  const off = onPersistFullSizeArtworkChange((on) => seen.push(on));
-  try {
-    setPersistFullSizeArtwork(false);
-    setPersistFullSizeArtwork(false);
-    setPersistFullSizeArtwork(true);
-    assert.deepEqual(seen, [false, true]);
-  } finally {
-    off();
-  }
-});
-
 test("without a native audio store, evictions are never queued (PWA)", async () => {
   await setup();
   await applyDag({
@@ -1698,7 +1593,7 @@ test("without a native audio store, evictions are never queued (PWA)", async () 
       { path: "a", hash: "aud", kind: "audio", bytes: 8, url: "/aud" },
     ],
   });
-  await applyDag({ protocol_version: 1, root: "r2", resources: [] });
+  await applyDag({ protocol_version: 1, root: "r2", resources: [textResource("t")] });
   assert.deepEqual((await getWorklist()).evict, []);
   // Leftovers from an older build are drained rather than kept forever.
   await setWorklist({ fetch: [], evict: ["stale-audio"] });

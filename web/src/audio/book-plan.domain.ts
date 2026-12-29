@@ -17,7 +17,7 @@ export function bookAudioPlan(
     paths: [...rows.keys()],
     jobs: [...rows].flatMap(([path, { voice }]) =>
       voice.status === "ready" && voice.audio_hash && voice.marks_hash
-        ? [{ path, hash: voice.audio_hash, marksHash: voice.marks_hash, bytes: voice.bytes ?? 0 }]
+        ? [{ path, hash: voice.audio_hash, marksHash: voice.marks_hash, bytes: voice.bytes ?? 0, voice: voice.id }]
         : []
     ),
     focus,

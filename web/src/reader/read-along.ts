@@ -586,7 +586,8 @@ function readAlongSession(
           let timer: number | undefined;
           let attempts = 0;
           let haveUnits = false;
-          let haveMarks = false;
+          // A recording of an older text has none that fit.
+          let haveMarks = nowPlaying.untimed === true;
           const q = `path=${encodeURIComponent(nowPlaying.chapterPath)}&lang=${
             encodeURIComponent(nowPlaying.lang)
           }&rendition=text`;
@@ -602,8 +603,9 @@ function readAlongSession(
             void Promise.all([
               contentFetch(`/api/units?${q}`).then((r) => (r.ok ? r.json() : null))
                 .catch(() => null),
-              contentFetch(nowPlaying.marksHash ? `/api/blob/${nowPlaying.marksHash}` : `/api/marks?${q}`).then((r) => (r.ok ? r.json() : null))
-                .catch(() => null),
+              nowPlaying.untimed ? Promise.resolve(null)
+                : contentFetch(nowPlaying.marksHash ? `/api/blob/${nowPlaying.marksHash}` : `/api/marks?${q}`).then((r) => (r.ok ? r.json() : null))
+                  .catch(() => null),
             ]).then(([u, m]: [SpokenUnits | null, Mark[] | null]) => {
               if (cancelled) return;
               const gotUnits = !!u && u.units.length > 0;

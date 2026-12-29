@@ -11,6 +11,7 @@ export interface AudioDownload {
   hash: string;
   marksHash: string;
   bytes: number;
+  voice?: string;
 }
 
 /** Keep unavailable chapters in the spine: lookahead means chapters, not files. */

@@ -2,11 +2,14 @@ import type { ReadableStore } from "@/_store/store.domain.ts";
 import { probeCachedAudio, hostAudioAvailable } from "@/native-host";
 import { contentFetch, nativeRefreshManifest, offlineWifiOnly } from "@/native-sync";
 import { pwaOfflineAvailable } from "@/pwa";
-import { getBlobRecord, hasBlob, putBlob, setPresent } from "@/replica/blobs";
+import { getBlobRecord, hasBlob, noteVoice, putBlob, setPresent } from "@/replica/blobs";
+import { retryFill } from "@/replica/sync";
 import { enqueueFetch, removeFetch } from "@/replica/worklist";
 import { enqueueCacheFromUrl, forgetCacheQueued, onCacheSettled } from "@/replica/media-bridge";
 import { remoteUrl } from "@/apiBase";
-import { AudioPreloader } from "./preload";
+import { AudioPreloader, DownloadInterrupted } from "./preload";
+import { nativeNetworkClass } from "@/connectivity";
+import { downloadLimits } from "@/retry-limits.ts";
 import type { AudioCacheState, AudioDownload } from "./preload.domain";
 import { readAgg } from "@/replica/agg";
 import { pathRecordForHash } from "@/replica/manifest";
@@ -53,6 +56,7 @@ async function inspect(job: AudioDownload): Promise<{ ready: boolean; bytesToDow
     }
   }
   await setPresent(job.hash, audio ? 1 : 0);
+  if (audio && job.voice !== undefined) await noteVoice(job.hash, job.voice);
   return { ready: audio && marks, bytesToDownload: audio ? 0 : job.bytes > 0 ? job.bytes : -1 };
 }
 
@@ -70,6 +74,7 @@ async function download(job: AudioDownload): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     let settled = false;
     const wifiOnly = offlineWifiOnly();
+    const interrupted = (): boolean => wifiOnly !== offlineWifiOnly() || nativeNetworkClass() === "none";
     const policyChanged = (): void => {
       // Installed native hosts rebuild their URLSession pool when this changes,
       // and intentionally omit completion events for the cancelled old pool.
@@ -81,7 +86,9 @@ async function download(job: AudioDownload): Promise<void> {
       stop();
       unsubscribePolicy();
       forgetCacheQueued(job.hash);
-      if (ok) resolve(); else reject(new Error("Audio download interrupted"));
+      if (ok) resolve();
+      else if (interrupted()) reject(new DownloadInterrupted());
+      else reject(new Error("Audio download failed"));
     };
     const stop = onCacheSettled((hash, ok) => {
       if (hash !== job.hash) return;
@@ -96,17 +103,20 @@ async function download(job: AudioDownload): Promise<void> {
     }
   });
   await removeFetch(job.hash);
+  if (job.voice !== undefined) await noteVoice(job.hash, job.voice);
 }
 
 export const audioPreloader = new AudioPreloader({
   inspect, download, usedBytes: async () => (await readAgg("audio")).cachedBytes,
   changed: publish, now: Date.now, yield: () => new Promise(resolve => setTimeout(resolve, 0)),
   wake: () => audioCacheWake.emit(),
+  limits: downloadLimits,
 });
 onCacheSettled(hash => audioPreloader.invalidateHash(hash));
 
 /** Try every failed file again, now. */
 export function retryAudioDownloads(): void {
+  retryFill();
   audioPreloader.retry();
   void audioPreloader.tick();
 }

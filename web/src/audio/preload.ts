@@ -1,4 +1,5 @@
 import { downloadPolicy } from "@/signals.ts";
+import type { RetryLimits } from "@/retry-limits.ts";
 import type { AudioCacheState, AudioDownload, AudioDownloadEnvironment, AudioPreloadStrategy } from "./preload.domain";
 
 const AUDIO_PRELOAD_KEY = "lv.offline.audioPreload";
@@ -21,6 +22,14 @@ export interface AudioDownloadDeps {
   wake?(): void;
   now(): number;
   yield(): Promise<void>;
+  /** How often a recording may be asked for. */
+  limits: RetryLimits;
+}
+
+/** The transfer stopped for a reason on this device. It says nothing about the
+ *  file, so it does not count against it. */
+export class DownloadInterrupted extends Error {
+  override readonly name = "DownloadInterrupted";
 }
 
 /** Two transfers, bounded inspection, one planner. Payloads stay in the host or
@@ -30,6 +39,7 @@ export class AudioPreloader {
   private inspected = new Set<string>();
   private active = new Map<string, AudioDownload>();
   private reservations = new Map<string, number>();
+  /** What failed on the device itself; the server's failures are in `limits`. */
   private failures = new Map<string, { count: number; retryAt: number }>();
   private jobs: AudioDownload[] = [];
   private order: string[] = [];
@@ -86,26 +96,35 @@ export class AudioPreloader {
   nextWakeDelay(): number | null {
     const now = this.deps.now();
     if (this.jobs.some(job => !this.inspected.has(job.hash) && !this.active.has(job.hash) &&
-      (this.failures.get(job.hash)?.retryAt ?? 0) <= now)) return 50;
+      (this.failures.get(job.hash)?.retryAt ?? 0) <= now)) return 50; // Inspection asks no server.
     const wanted = new Set(this.order);
     const canDownload = !this.environment.blocked && this.active.size < 2;
     if (canDownload && this.jobs.some(job => wanted.has(job.path) && !this.active.has(job.hash) &&
       (this.states.get(job.hash) === "queued" || this.states.get(job.hash) === "not-cached"))) return 50;
     const retries = this.jobs.flatMap(job => {
-      const failed = this.failures.get(job.hash);
-      return failed && !this.active.has(job.hash) &&
-        (!this.inspected.has(job.hash) || (canDownload && wanted.has(job.path)))
-        ? [Math.max(50, failed.retryAt - now)] : [];
+      const inspected = this.inspected.has(job.hash);
+      const retryAt = inspected ? this.retryAt(job.hash) : this.failures.get(job.hash)?.retryAt ?? 0;
+      return this.states.get(job.hash) === "failed" && !this.active.has(job.hash) && (!inspected || (canDownload && wanted.has(job.path)))
+        ? [Math.max(50, retryAt - now)] : [];
     });
     return retries.length > 0 ? Math.min(...retries) : null;
   }
 
-  retry(): void { this.failures.clear(); }
+  /** The reader asked for the files that failed. */
+  retry(): void {
+    this.failures.clear();
+    this.deps.limits.clear();
+  }
   dispose(): void { this.disposed = true; }
 
   tick(): Promise<void> {
     this.running ??= this.run().finally(() => { this.running = undefined; });
     return this.running;
+  }
+
+  /** When a file may be tried again, whatever kept it from working. */
+  private retryAt(hash: string): number {
+    return Math.max(this.failures.get(hash)?.retryAt ?? 0, this.deps.limits.retryAt(hash) ?? 0);
   }
 
   private fail(hash: string): void {
@@ -150,13 +169,13 @@ export class AudioPreloader {
       if (this.states.get(job.hash) === "cached" || !this.inspected.has(job.hash)) continue;
       this.states.set(job.hash, this.environment.blocked ??
         (this.active.has(job.hash) ? "downloading"
-          : (this.failures.get(job.hash)?.retryAt ?? 0) > this.deps.now() ? "failed"
+          : this.retryAt(job.hash) > this.deps.now() ? "failed"
           : wanted.has(job.path) ? "queued" : "not-cached"));
     }
     const candidates = this.order.flatMap(path => {
       const job = jobs.get(path);
       return job && this.inspected.has(job.hash) && this.states.get(job.hash) !== "cached" &&
-        !this.active.has(job.hash) && (this.failures.get(job.hash)?.retryAt ?? 0) <= this.deps.now() ? [job] : [];
+        !this.active.has(job.hash) && this.retryAt(job.hash) <= this.deps.now() ? [job] : [];
     });
     if (this.environment.blocked || this.active.size >= 2 || candidates.length === 0) {
       this.deps.changed();
@@ -195,13 +214,21 @@ export class AudioPreloader {
       this.states.set(job.hash, "downloading");
       void this.deps.download(job).then(() => {
         this.failures.delete(job.hash);
+        this.deps.limits.succeeded(job.hash);
         if (this.jobs.some(next => next.hash === job.hash && next.marksHash !== job.marksHash)) {
           this.inspected.delete(job.hash);
           this.states.set(job.hash, "checking");
         } else {
           this.states.set(job.hash, "cached");
         }
-      }, () => this.fail(job.hash)).finally(() => {
+      }, (error: unknown) => {
+        if (error instanceof DownloadInterrupted) {
+          this.fail(job.hash);
+          return;
+        }
+        this.deps.limits.failed(job.hash, "unanswered", this.deps.now());
+        this.states.set(job.hash, "failed");
+      }).finally(() => {
         this.active.delete(job.hash);
         if (!this.disposed) {
           this.deps.changed();

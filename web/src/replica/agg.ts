@@ -65,7 +65,10 @@ async function putAgg(txn: IDBTransaction, row: AggRecord): Promise<void> {
   await idbRequest(txn.objectStore(STORE_AGG).put(row));
 }
 
-function cachedWeight(rec: BlobRecord | undefined): {
+/** What the totals need of a row; its body is not among it. */
+type Weighed = Pick<BlobRecord, "kind" | "bytes" | "present" | "pinned">;
+
+function cachedWeight(rec: Weighed | undefined): {
   count: number;
   bytes: number;
   pinnedBytes: number;
@@ -83,8 +86,8 @@ function cachedWeight(rec: BlobRecord | undefined): {
 /** Update cached* in the same txn as the put/delete/present flip. */
 export async function applyCachedDelta(
   txn: IDBTransaction,
-  oldRec: BlobRecord | undefined,
-  newRec: BlobRecord | undefined,
+  oldRec: Weighed | undefined,
+  newRec: Weighed | undefined,
 ): Promise<void> {
   const subtract = cachedWeight(oldRec);
   const add = cachedWeight(newRec);

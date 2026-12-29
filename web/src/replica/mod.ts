@@ -20,6 +20,8 @@ import {
   pathRecordForHash,
   resetPathIndex,
 } from "./manifest.ts";
+import { scheduleAdoption } from "./adopt.ts";
+import { noticeEviction } from "./evicted.ts";
 import { scheduleEvictUnpinnedAudioToFit } from "./gc.ts";
 import { resetKnownBodies } from "./known-bodies.ts";
 import {
@@ -43,6 +45,7 @@ import {
   resetFillState,
   setReplicaRemote,
 } from "./sync.ts";
+import { listedVersion } from "./update.domain.ts";
 import { joinRemoteUrl } from "./worker.ts";
 import { installReplicaSpike } from "./spike.ts";
 
@@ -65,11 +68,15 @@ export {
   getWorklist,
   setWorklist,
 } from "./worklist.ts";
-export { evictUnpinnedLru } from "./evict.ts";
 export {
   evictUnpinnedAudioToFit,
+  keptAudioBytes,
+  removeKeptAudio,
   scheduleEvictUnpinnedAudioToFit,
 } from "./gc.ts";
+export { type Edition, fileType, listsFile, storedFile } from "./files.ts";
+export { libraryEvicted } from "./evicted.ts";
+export { storageFull } from "./storage.ts";
 export {
   deleteBlob,
   getBlobRecord,
@@ -81,6 +88,7 @@ export {
   enqueueMissingAudio,
   pauseReplicaFill,
   pullMissingTextArt,
+  retryFill,
   setReplicaRemote,
   storedTextPaths,
 } from "./sync.ts";
@@ -99,7 +107,6 @@ export {
   setReplicaOfflineProbe,
   STALE_HEADER,
 } from "./resolve.ts";
-export { contentReplicaStats } from "./agg.ts";
 export { currentReplicaPolicy } from "./policy.ts";
 export type {
   BlobRecord,
@@ -197,11 +204,19 @@ export async function initReplica(mode?: DataMode, opts?: {
   if (!policy.wifiOnly) applyCellularPolicy(true);
   else applyCellularPolicy(false);
   if (!mediaUnsub) {
-    mediaUnsub = installMediaBridge(() => scheduleEvictUnpinnedAudioToFit());
+    mediaUnsub = installMediaBridge(() => {
+      scheduleAdoption();
+      scheduleEvictUnpinnedAudioToFit();
+    });
   }
   await hydratePathIndex();
+  noticeEviction();
   // Heal totals written under an older counting rule; normally a no-op.
-  await reconcileTotals(allPathRecords());
+  await reconcileTotals(
+    allPathRecords().filter((rec) => !rec.unlisted).map(listedVersion),
+  );
+  // An update may have been complete when the app was closed.
+  scheduleAdoption();
   await replayWorklist();
 }
 

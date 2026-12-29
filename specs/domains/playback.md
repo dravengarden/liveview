@@ -83,4 +83,12 @@ A changed voice or timing identity MUST invalidate prior readiness. Check physic
 - Verified-by: `test:web/src/audio/preload.test.ts::completion for an old timing identity must be checked again after a snapshot changes`
 - Verified-by: `test:web/src/audio/preload.test.ts::cached audio can repair missing timing even when the audio budget is full`
 
+### req-py0011: A kept recording plays
+
+While the selected recording is not on the device, the stored recording of the same chapter and voice MUST play in its place, in the page and in the native queue, and is never replaced by another voice. When the text changed since, it plays without highlighting, because its timings belong to the older text.
+
+- Verified-by: `test:web/src/audio/kept-audio.test.ts::a kept recording stands in for its replacement, never for another voice`
+- Verified-by: `test:web/src/audio/kept-audio.test.ts::the queue of the native player names kept files, untimed when the text changed`
+- Verified-by: `test:web/src/audio/kept-audio.test.ts::the device knows its kept recording, its voice, and whether its marks still fit`
+
 See [cache retention](cache-retention.md) for payload accounting and [native host](../architecture/native-host.md) for compatibility and known validation differences.

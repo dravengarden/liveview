@@ -1,23 +1,20 @@
 import { applyCachedDelta, rewriteTotals } from "./agg.ts";
 import { forEachCursor, idbRequest, withTxn } from "./idb.ts";
-import {
-  mutateWorklistInTxn,
-  mutateWorklistUnlocked,
-  withWorklistLock,
-} from "./worklist.ts";
+import { mutateWorklistInTxn, withWorklistLock } from "./worklist.ts";
 import { forgetKnownBodies } from "./known-bodies.ts";
-import {
-  enqueueCacheDelete,
-  nativeAudioCacheAvailable,
-} from "./media-bridge.ts";
+import { nativeAudioCacheAvailable } from "./media-bridge.ts";
+import { adoptPathIndex } from "./path-index.ts";
+import { currentReplicaPolicy } from "./policy.ts";
 import {
   type BlobRecord,
   type Manifest,
   MANIFEST_PROTOCOL_VERSION,
+  META_PENDING_ROOT,
   META_PROTOCOL_VERSION,
   META_ROOT,
   type MetaRecord,
   type PathRecord,
+  type PendingRoot,
   type PinnedFlag,
   type PresentFlag,
   protocolError,
@@ -29,87 +26,18 @@ import {
   STORE_PATHS,
   isAudioKind,
 } from "./schema.domain.ts";
+import { awaitsBodies, planUpdate } from "./update.domain.ts";
+import { postEvictions } from "./worklist-evictions.ts";
 
-let pathIndex = new Map<string, PathRecord>();
-let hashUrls = new Map<string, string>();
-let urlIndex = new Map<string, PathRecord>();
-let hashIndex = new Map<string, PathRecord>();
-
-/** Percent-decode so encodeURIComponent reads match DAG URLs. */
-export function percentDecode(url: string): string {
-  // Blob URLs dominate a production DAG and contain no escapes. Avoid
-  // rebuilding every hash URL character by character when adopting an index.
-  if (!url.includes("%")) return url;
-  let out = "";
-  for (let i = 0; i < url.length; i++) {
-    const ch = url[i];
-    if (ch === "%" && i + 2 < url.length) {
-      const hi = Number.parseInt(url.slice(i + 1, i + 3), 16);
-      if (!Number.isNaN(hi)) {
-        out += String.fromCharCode(hi);
-        i += 2;
-        continue;
-      }
-    }
-    out += ch ?? "";
-  }
-  return out;
-}
-
-/** Origin-relative path+query, percent-decoded, for by-url lookup. */
-export function normalizeReplicaUrl(url: string): string {
-  let path = url.trim();
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(path)) {
-    try {
-      const parsed = new URL(path);
-      path = parsed.pathname + parsed.search;
-    } catch {
-      // keep the raw string
-    }
-  }
-  return percentDecode(path);
-}
-
-function rememberUrl(url: string, rec: PathRecord): void {
-  const norm = normalizeReplicaUrl(url);
-  if (norm && !urlIndex.has(norm)) urlIndex.set(norm, rec);
-}
-
-function indexRecord(rec: PathRecord): void {
-  pathIndex.set(rec.path, rec);
-  if (!hashUrls.has(rec.hash)) hashUrls.set(rec.hash, rec.url);
-  if (!hashIndex.has(rec.hash)) hashIndex.set(rec.hash, rec);
-  rememberUrl(rec.url, rec);
-  rememberUrl(`/api/blob/${rec.hash}`, rec);
-}
-
-export function pathByHashUrl(hash: string): string | undefined {
-  return hashUrls.get(hash);
-}
-
-export function pathRecord(path: string): PathRecord | undefined {
-  return pathIndex.get(path);
-}
-
-export function pathRecordForHash(hash: string): PathRecord | undefined {
-  return hashIndex.get(hash);
-}
-
-export function pathRecordByUrl(url: string): PathRecord | undefined {
-  const norm = normalizeReplicaUrl(url);
-  return urlIndex.get(norm) ?? hashIndex.get(norm.replace(/^\/api\/blob\//, ""));
-}
-
-export function allPathRecords(): PathRecord[] {
-  return [...pathIndex.values()];
-}
-
-export function resetPathIndex(): void {
-  pathIndex = new Map();
-  hashUrls = new Map();
-  urlIndex = new Map();
-  hashIndex = new Map();
-}
+export {
+  allPathRecords,
+  normalizeReplicaUrl,
+  onPathIndexAdopted,
+  onPathsUpdated,
+  pathRecordByUrl,
+  pathRecordForHash,
+  resetPathIndex,
+} from "./path-index.ts";
 
 export function rejectNewerProtocol(version: number): void {
   if (protocolTooNew(version)) throw protocolError(version);
@@ -146,7 +74,9 @@ export function parseManifest(json: string): Manifest {
   }
   const resources: Resource[] = [];
   for (const item of resourcesIn) {
-    if (!item || typeof item !== "object") continue;
+    // An entry that cannot be read would look like a resource the server
+    // dropped, so nothing of such a manifest is applied.
+    if (!item || typeof item !== "object") throw new Error("manifest parse: bad resource");
     const r = item as Record<string, unknown>;
     if (
       typeof r["path"] !== "string" ||
@@ -154,7 +84,7 @@ export function parseManifest(json: string): Manifest {
       typeof r["kind"] !== "string" ||
       typeof r["url"] !== "string"
     ) {
-      continue;
+      throw new Error("manifest parse: bad resource");
     }
     const bytes = typeof r["bytes"] === "number" ? r["bytes"] : 0;
     resources.push({
@@ -186,12 +116,34 @@ function mergeBlob(old: BlobRecord, resource: Resource): BlobRecord | null {
     present: flagMax(old.present, 0) as PresentFlag,
   };
   if (old.data !== undefined) next.data = old.data;
+  if (old.voice !== undefined) next.voice = old.voice;
   return next;
 }
 
+/** What the update needs to know of a stored row, without its body. */
+type StoredRow = Pick<BlobRecord, "hash" | "kind" | "bytes" | "pinned" | "present">;
+
+function sameVersion(a: PathRecord["next"], b: PathRecord["next"]): boolean {
+  if (!a || !b) return a === b;
+  return a.hash === b.hash && a.kind === b.kind && a.bytes === b.bytes && a.url === b.url;
+}
+
+function sameRecord(a: PathRecord, b: PathRecord): boolean {
+  return sameVersion(a, b) && sameVersion(a.next, b.next) &&
+    a.unlisted === b.unlisted && a.madeFor === b.madeFor;
+}
+
+/** A server that lost its catalog answers with an empty library. Taking that
+ *  for "every book was removed" would empty every device that asks. */
+function namesNoContent(manifest: Manifest): boolean {
+  return manifest.resources.every((resource) => resource.kind === "list");
+}
+
 /**
- * Merge a DAG snapshot. `present`/`pinned` are max(old, incoming) so a later
- * apply with default 0 cannot hide a blob that is already local.
+ * Take over what the server publishes. Nothing that is stored and still useful
+ * goes: a path keeps its stored version until the new one is stored
+ * (`planUpdate`), and only bodies that no path names any more are deleted.
+ * `present`/`pinned` of a stored row never drop.
  */
 export async function applyDag(manifest: Manifest): Promise<void> {
   rejectNewerProtocol(manifest.protocol_version);
@@ -199,175 +151,154 @@ export async function applyDag(manifest: Manifest): Promise<void> {
   for (const resource of manifest.resources) {
     if (!byHash.has(resource.hash)) byHash.set(resource.hash, resource);
   }
-  const droppedAudio: string[] = [];
-  const droppedBodies: string[] = [];
-  const nextPaths = new Map<string, PathRecord>();
-  const nextUrls = new Map<string, string>();
-  // Only a native shell has an audio store to drain; a PWA must not accumulate
-  // evictions nothing will ever consume.
-  const queueNativeEvict = nativeAudioCacheAvailable();
+  const complete = currentReplicaPolicy().mode === "eager";
+  // Without an audio store nothing would ever consume these evictions.
+  const queueEvictions = nativeAudioCacheAvailable();
 
   await withWorklistLock(async () => {
-    await withTxn(
+    const applied = await withTxn(
       [STORE_BLOBS, STORE_PATHS, STORE_AGG, STORE_META],
       "readwrite",
       async (txn) => {
         const blobs = txn.objectStore(STORE_BLOBS);
         const paths = txn.objectStore(STORE_PATHS);
         const meta = txn.objectStore(STORE_META);
-        const seen = new Set<string>();
         const now = Date.now();
 
-        await forEachCursor<BlobRecord>(blobs, null, async (value, cursor) => {
-          const resource = byHash.get(value.hash);
-          if (!resource) {
-            if (isAudioKind(value.kind)) {
-              if (queueNativeEvict) droppedAudio.push(value.hash);
-            } else {
-              droppedBodies.push(value.hash);
-            }
-            await applyCachedDelta(txn, value, undefined);
-            cursor.delete();
-            return true;
-          }
-          seen.add(value.hash);
-          const next = mergeBlob(value, resource);
-          if (!next) return true;
+        const previous = new Map<string, PathRecord>();
+        await forEachCursor<PathRecord>(paths, null, (rec) => {
+          previous.set(rec.path, rec);
+        });
+        if (previous.size > 0 && namesNoContent(manifest)) {
+          throw new Error("manifest names no content; the stored library stands");
+        }
+
+        const rows = new Map<string, StoredRow>();
+        await forEachCursor<BlobRecord>(blobs, null, async (value) => {
+          const { hash, kind, bytes, pinned, present } = value;
+          rows.set(hash, { hash, kind, bytes, pinned, present });
+          const resource = byHash.get(hash);
+          const next = resource && mergeBlob(value, resource);
+          if (!next) return;
           await idbRequest(blobs.put(next));
           await applyCachedDelta(txn, value, next);
-          return true;
         });
 
+        const records = planUpdate(
+          previous,
+          manifest.resources,
+          (hash) => rows.get(hash)?.present === 1,
+          { complete },
+        );
+
+        const named = new Set<string>();
+        for (const rec of records.values()) {
+          named.add(rec.hash);
+          if (rec.next) named.add(rec.next.hash);
+        }
+        const droppedAudio: string[] = [];
+        const droppedBodies: string[] = [];
+        for (const row of rows.values()) {
+          if (named.has(row.hash)) continue;
+          (isAudioKind(row.kind) ? droppedAudio : droppedBodies).push(row.hash);
+          void blobs.delete(row.hash);
+          await applyCachedDelta(txn, row, undefined);
+        }
+
         for (const [hash, resource] of byHash) {
-          if (seen.has(hash)) continue;
-          const next: BlobRecord = {
+          if (rows.has(hash)) continue;
+          // Queued, not awaited: a failed put aborts the transaction, and a
+          // round trip per resource kept the stores locked against chapter
+          // reads for the whole corpus.
+          void blobs.put({
             hash,
             kind: resource.kind,
             bytes: resource.bytes,
             pinned: 0,
             mtime: now,
             present: 0,
-          };
-          // Queued, not awaited: a failed put aborts the transaction, and a
-          // round trip per resource kept the stores locked against chapter
-          // reads for the whole corpus.
-          void blobs.put(next);
-          await applyCachedDelta(txn, undefined, next);
+          } satisfies BlobRecord);
         }
 
         // Rewrite only the paths that changed; a deploy usually touches a
         // handful of the corpus's resources.
-        const previous = new Map<string, PathRecord>();
-        await forEachCursor<PathRecord>(paths, null, (rec) => {
-          previous.set(rec.path, rec);
-          return true;
-        });
-        for (const resource of manifest.resources) {
-          const rec: PathRecord = {
-            path: resource.path,
-            hash: resource.hash,
-            kind: resource.kind,
-            bytes: resource.bytes,
-            url: resource.url,
-          };
+        for (const rec of records.values()) {
           const old = previous.get(rec.path);
-          previous.delete(rec.path);
-          if (
-            !old ||
-            old.hash !== rec.hash ||
-            old.kind !== rec.kind ||
-            old.bytes !== rec.bytes ||
-            old.url !== rec.url
-          ) {
-            void paths.put(rec);
-          }
-          nextPaths.set(resource.path, rec);
-          if (!nextUrls.has(resource.hash)) {
-            nextUrls.set(resource.hash, resource.url);
-          }
+          if (!old || !sameRecord(old, rec)) void paths.put(rec);
         }
-
-        for (const stale of previous.keys()) void paths.delete(stale);
+        for (const path of previous.keys()) if (!records.has(path)) void paths.delete(path);
 
         await rewriteTotals(txn, manifest.resources);
-        await idbRequest(
-          meta.put({
-            key: META_ROOT,
-            value: manifest.root,
-          } satisfies MetaRecord),
-        );
+        await writeRoot(meta, manifest.root, awaitsBodies(records.values()));
         await idbRequest(
           meta.put({
             key: META_PROTOCOL_VERSION,
             value: manifest.protocol_version,
           } satisfies MetaRecord),
         );
+        const evictions = queueEvictions ? droppedAudio : [];
         await mutateWorklistInTxn(txn, (wl) => {
-          for (const hash of droppedAudio) {
+          for (const hash of evictions) {
             if (!wl.evict.includes(hash)) wl.evict.push(hash);
-            wl.fetch = wl.fetch.filter((item) => item.hash !== hash);
           }
+          const dropped = new Set(droppedAudio);
+          wl.fetch = wl.fetch.filter((item) => !dropped.has(item.hash));
         });
+        return { records, evictions, droppedBodies };
       },
     );
 
-    forgetKnownBodies(droppedBodies);
-    adoptPathIndex(nextPaths, nextUrls);
-
-    const posted: string[] = [];
-    for (const hash of droppedAudio) {
-      if (enqueueCacheDelete(hash)) posted.push(hash);
-    }
-    if (posted.length > 0) {
-      const done = new Set(posted);
-      await mutateWorklistUnlocked((wl) => {
-        wl.evict = wl.evict.filter((hash) => !done.has(hash));
-      });
-    }
+    forgetKnownBodies(applied.droppedBodies);
+    adoptPathIndex(applied.records.values(), manifest.root);
+    await postEvictions(applied.evictions);
   });
+}
+
+/** Record the applied root. While bodies of it are missing it stands beside the
+ *  previous one, which is what an older bundle reads: it then sees that its
+ *  library is behind, instead of taking the stored versions for current. */
+export async function writeRoot(
+  meta: IDBObjectStore,
+  root: string,
+  incomplete: boolean,
+): Promise<void> {
+  if (!incomplete) {
+    await idbRequest(meta.put({ key: META_ROOT, value: root } satisfies MetaRecord));
+    await idbRequest(meta.delete(META_PENDING_ROOT));
+    return;
+  }
+  const from = rootValue(await idbRequest(meta.get(META_ROOT) as IDBRequest<MetaRecord | undefined>));
+  const value: PendingRoot = { from, root };
+  await idbRequest(meta.put({ key: META_PENDING_ROOT, value } satisfies MetaRecord));
+}
+
+const rootValue = (rec: MetaRecord | undefined): string | null =>
+  typeof rec?.value === "string" ? rec.value : null;
+
+/** The root last applied here, or null when a manifest must be fetched in full. */
+export async function readRootFrom(meta: IDBObjectStore): Promise<string | null> {
+  const [complete, pending] = await Promise.all([
+    idbRequest(meta.get(META_ROOT) as IDBRequest<MetaRecord | undefined>),
+    idbRequest(meta.get(META_PENDING_ROOT) as IDBRequest<MetaRecord | undefined>),
+  ]);
+  const base = rootValue(complete);
+  const value = pending?.value;
+  if (typeof value !== "object" || value === null) return base;
+  const { from, root } = value as Partial<PendingRoot>;
+  return from === base && typeof root === "string" ? root : null;
 }
 
 export async function hydratePathIndex(): Promise<void> {
-  const nextPaths = new Map<string, PathRecord>();
-  const nextUrls = new Map<string, string>();
-  await withTxn([STORE_PATHS], "readonly", async (txn) => {
+  const records: PathRecord[] = [];
+  const root = await withTxn([STORE_PATHS, STORE_META], "readonly", async (txn) => {
     await forEachCursor<PathRecord>(txn.objectStore(STORE_PATHS), null, (value) => {
-      nextPaths.set(value.path, value);
-      if (!nextUrls.has(value.hash)) nextUrls.set(value.hash, value.url);
+      records.push(value);
     });
+    return await readRootFrom(txn.objectStore(STORE_META));
   });
-  adoptPathIndex(nextPaths, nextUrls);
-}
-
-const pathIndexListeners = new Set<() => void>();
-
-/** Fires after the in-memory path/url index is replaced (applyDag / hydrate). */
-export function onPathIndexAdopted(fn: () => void): () => void {
-  pathIndexListeners.add(fn);
-  return () => {
-    pathIndexListeners.delete(fn);
-  };
-}
-
-function adoptPathIndex(
-  nextPaths: Map<string, PathRecord>,
-  nextUrls: Map<string, string>,
-): void {
-  pathIndex = nextPaths;
-  hashUrls = nextUrls;
-  urlIndex = new Map();
-  hashIndex = new Map();
-  for (const rec of nextPaths.values()) indexRecord(rec);
-  for (const fn of pathIndexListeners) fn();
+  adoptPathIndex(records, root);
 }
 
 export async function readRoot(): Promise<string | null> {
-  return withTxn([STORE_META], "readonly", async (txn) => {
-    const rec = await idbRequest(
-      txn.objectStore(STORE_META).get(META_ROOT) as IDBRequest<
-        MetaRecord | undefined
-      >,
-    );
-    return typeof rec?.value === "string" ? rec.value : null;
-  });
+  return withTxn([STORE_META], "readonly", (txn) => readRootFrom(txn.objectStore(STORE_META)));
 }

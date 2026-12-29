@@ -1,7 +1,11 @@
 import { onSessionToken } from "../session-token.ts";
 import { readAgg } from "./agg.ts";
 import { pwaDownloadsEnabled, pwaNetworkAvailable, pwaOfflineAvailable } from "../pwa.ts";
-import { deleteBlob, getBlobRecord, hasBlob, putBlob } from "./blobs.ts";
+import { downloadLimits } from "../retry-limits.ts";
+import { serverGate } from "../server-gate.ts";
+import { cancelAdoption, scheduleAdoption } from "./adopt.ts";
+import { deleteBlob, getBlobRecord, hasBlob } from "./blobs.ts";
+import { fetchBody } from "./fetch-body.ts";
 import { bodyKnownPresent, noteBodyPresent, seedKnownBodies } from "./known-bodies.ts";
 import { forEachCursor, withTxn } from "./idb.ts";
 import {
@@ -10,13 +14,21 @@ import {
   isCacheQueued,
   nativeAudioCacheAvailable,
 } from "./media-bridge.ts";
-import { allPathRecords, pathRecordForHash } from "./manifest.ts";
+import { replicaIsOffline } from "./offline-probe.ts";
+import { allPathRecords, pathRecordForHash, pathRecords } from "./path-index.ts";
 import {
   currentReplicaPolicy,
   persistBodyForKind,
   replicaUsable,
-  setPersistFullSizeArtwork,
 } from "./policy.ts";
+import {
+  forgetFullDevice,
+  makeRoom,
+  noteStored,
+  storeBody,
+  waitForRoomMs,
+} from "./storage.ts";
+import { listedVersion } from "./update.domain.ts";
 import {
   getWorklist,
   mutateWorklistUnlocked,
@@ -35,6 +47,7 @@ import {
   joinRemoteUrl,
   type ReplicaWorkerFill,
   type ReplicaWorkerFillItem,
+  type ReplicaWorkerOut,
   runWithTimeBudget,
   replicaWorkerSessionMessage,
   spawnReplicaWorker,
@@ -53,7 +66,11 @@ export function setReplicaRemote(
   origins = [...remoteOrigins];
 }
 
-onSessionToken(() => worker?.postMessage(replicaWorkerSessionMessage()));
+onSessionToken(() => {
+  worker?.postMessage(replicaWorkerSessionMessage());
+  signInNeeded = false;
+  schedulePull(0);
+});
 
 export function replicaRemoteBase(): string {
   return remoteBase;
@@ -64,38 +81,43 @@ export function absoluteReplicaUrl(pathOrUrl: string): string {
 }
 
 // ── Eager text/art fill bookkeeping ────────────────────────────────────────
-// Callers (Downloads panel poll, foreground, startup) may ask for a pull every
-// few seconds. A batch already handed to the worker must not be re-posted, and
-// a hash that keeps failing must not be hammered.
+// A batch already handed to the worker must not be posted again, and neither a
+// body that keeps failing nor a server that does may be hammered.
 
 /** Hash → time it was handed to the worker. */
 const inFlight = new Map<string, number>();
 /** A worker message that never arrives must not wedge the pump forever. */
 export const IN_FLIGHT_STALE_MS = 120_000;
-/** Hash → consecutive failures and earliest retry time. */
-const failures = new Map<string, { count: number; retryAt: number }>();
-export const FILL_BACKOFF_BASE_MS = 5_000;
-export const FILL_BACKOFF_MAX_MS = 10 * 60_000;
 /** Hashes posted by replayWorklist; only those live on the persisted worklist. */
 const replayPosted = new Set<string>();
 let pullRunning: Promise<void> | null = null;
+let pullTimer: ReturnType<typeof setTimeout> | undefined;
+/** The server refused the last batch for want of a session. */
+let signInNeeded = false;
 
-function noteFillFailure(hash: string, now = Date.now()): void {
-  const count = (failures.get(hash)?.count ?? 0) + 1;
-  const delay = Math.min(
-    FILL_BACKOFF_BASE_MS * 2 ** (count - 1),
-    FILL_BACKOFF_MAX_MS,
-  );
-  failures.set(hash, { count, retryAt: now + delay });
+/** Fill again later: a failed body's wait is over, the server may be back, or a
+ *  batch left work behind. The earliest wish wins. */
+let pullDueAt = Infinity;
+function schedulePull(delayMs: number): void {
+  if (currentReplicaPolicy().mode !== "eager") return;
+  const dueAt = Date.now() + delayMs;
+  if (dueAt >= pullDueAt) return;
+  clearTimeout(pullTimer);
+  pullDueAt = dueAt;
+  pullTimer = setTimeout(() => {
+    pullDueAt = Infinity;
+    void pullMissingTextArt().catch((error: unknown) => {
+      console.warn("replica: fill failed", error);
+    });
+  }, delayMs);
 }
 
-function noteFillSuccess(hash: string): void {
-  failures.delete(hash);
-}
-
-function inBackoff(hash: string, now: number): boolean {
-  const entry = failures.get(hash);
-  return entry !== undefined && entry.retryAt > now;
+/** An item of the batch is settled. After the last one, take over what is now
+ *  complete and look for what is left. */
+function settle(hash: string): void {
+  if (!inFlight.delete(hash)) return;
+  scheduleAdoption();
+  if (inFlight.size === 0) schedulePull(0);
 }
 
 function pruneStaleInFlight(now: number): void {
@@ -107,9 +129,12 @@ function pruneStaleInFlight(now: number): void {
 /** Test seam: forget fill bookkeeping between cases. */
 export function resetFillState(): void {
   inFlight.clear();
-  failures.clear();
   replayPosted.clear();
   pullRunning = null;
+  clearTimeout(pullTimer);
+  pullDueAt = Infinity;
+  signInNeeded = false;
+  cancelAdoption();
 }
 
 export function fillInFlightCount(): number {
@@ -126,43 +151,56 @@ export function pauseReplicaFill(): void {
   worker = null;
   inFlight.clear();
   replayPosted.clear();
+  clearTimeout(pullTimer);
+  pullDueAt = Infinity;
 }
 
 async function fillOne(item: ReplicaWorkerFillItem): Promise<void> {
-  if (browserDownloadsPaused()) return;
+  if (browserDownloadsPaused() || signInNeeded) return;
   const url = joinRemoteUrl(remoteBase, item.url);
   if (isAudioKind(item.kind)) {
     if (await hasBlob(item.hash)) return;
     enqueueCacheFromUrl(item.hash, url, item.bytes);
     return;
   }
-  if (!persistBodyForKind(item.kind)) return;
+  if (!persistBodyForKind(item.kind) || waitForRoomMs(Date.now()) > 0) return;
   if (await hasBlob(item.hash)) return;
-  try {
-    const response = await fetch(url, { cache: "no-store" });
-    if (!response.ok) {
-      noteFillFailure(item.hash);
+  const answer = await fetchBody(item, url);
+  switch (answer.kind) {
+    case "body":
+      if (
+        await storeBody({
+          hash: item.hash,
+          kind: item.kind,
+          bytes: item.bytes || answer.data.byteLength,
+          pinned: 0,
+          mtime: Date.now(),
+          present: 1,
+          data: answer.data,
+        })
+      ) downloadLimits.succeeded(item.hash);
       return;
-    }
-    const buffer = await response.arrayBuffer();
-    await putBlob({
-      hash: item.hash,
-      kind: item.kind,
-      bytes: item.bytes || buffer.byteLength,
-      pinned: 0,
-      mtime: Date.now(),
-      present: 1,
-      data: buffer,
-    });
-    noteFillSuccess(item.hash);
-  } catch {
-    // One bad item must not abort the rest of the batch.
-    noteFillFailure(item.hash);
+    case "refused":
+    case "unanswered":
+      downloadLimits.failed(item.hash, answer.kind, Date.now());
+      return;
+    case "sign-in":
+      signInNeeded = true;
+      return;
+    case "resting":
+      return;
   }
 }
 
 async function fillOnMainThread(items: ReplicaWorkerFillItem[]): Promise<void> {
-  await runWithTimeBudget(items, fillOne);
+  await runWithTimeBudget(items, async (item) => {
+    try {
+      await fillOne(item);
+    } catch (error) {
+      // One bad item must not abort the rest of the batch.
+      console.warn("replica: storing a body failed", error);
+    }
+  });
 }
 
 async function hashesDone(
@@ -187,61 +225,56 @@ async function fillOnMainThreadAndDrain(
     await removeFetches(await hashesDone(items));
   } finally {
     for (const item of items) {
-      inFlight.delete(item.hash);
       replayPosted.delete(item.hash);
+      settle(item.hash);
     }
   }
 }
-
-type WorkerOut = {
-  type?: string;
-  hash?: string;
-  url?: string;
-  bytes?: number;
-  items?: ReplicaWorkerFillItem[];
-  persistFullSizeArtwork?: boolean;
-};
 
 async function dropFromWorklist(hash: string): Promise<void> {
   if (replayPosted.delete(hash)) await removeFetch(hash);
 }
 
-async function onWorkerMessage(msg: WorkerOut | undefined): Promise<void> {
+async function onWorkerMessage(msg: ReplicaWorkerOut): Promise<void> {
   if (browserDownloadsPaused()) return;
-  if (msg?.type === "media" && msg.hash && msg.url) {
-    enqueueCacheFromUrl(msg.hash, msg.url, msg.bytes);
-    await dropFromWorklist(msg.hash);
-    return;
+  switch (msg.type) {
+    case "ready":
+      return;
+    case "media":
+      enqueueCacheFromUrl(msg.hash, msg.url, msg.bytes);
+      await dropFromWorklist(msg.hash);
+      return;
+    case "filled":
+      serverGate.answered();
+      downloadLimits.succeeded(msg.hash);
+      noteBodyPresent(msg.hash);
+      noteStored(Date.now());
+      settle(msg.hash);
+      await dropFromWorklist(msg.hash);
+      return;
+    case "failed":
+      if (msg.failure === "refused") serverGate.answered();
+      else serverGate.failed(Date.now(), msg.retryAfterMs);
+      downloadLimits.failed(msg.hash, msg.failure, Date.now());
+      settle(msg.hash);
+      return;
+    case "full":
+      try {
+        await makeRoom(msg.kind, Date.now());
+      } finally {
+        settle(msg.hash);
+      }
+      return;
+    case "skipped":
+      if (msg.signIn) signInNeeded = true;
+      settle(msg.hash);
+      return;
+    case "fallback":
+      workerFailed = true;
+      worker?.terminate();
+      worker = null;
+      await fillOnMainThreadAndDrain(msg.items);
   }
-  if (msg?.type === "filled" && msg.hash) {
-    inFlight.delete(msg.hash);
-    noteFillSuccess(msg.hash);
-    noteBodyPresent(msg.hash);
-    await dropFromWorklist(msg.hash);
-    return;
-  }
-  if (msg?.type === "error" && msg.hash) {
-    inFlight.delete(msg.hash);
-    noteFillFailure(msg.hash);
-    return;
-  }
-  if (msg?.type === "skipped" && msg.hash) {
-    inFlight.delete(msg.hash);
-    return;
-  }
-  if (msg?.type === "policy" && typeof msg.persistFullSizeArtwork === "boolean") {
-    setPersistFullSizeArtwork(msg.persistFullSizeArtwork);
-    return;
-  }
-  if (msg?.type !== "fallback") return;
-  workerFailed = true;
-  try {
-    worker?.terminate();
-  } catch {
-    // already dead
-  }
-  worker = null;
-  await fillOnMainThreadAndDrain(msg.items ?? []);
 }
 
 function ensureWorker(): Worker | null {
@@ -252,7 +285,7 @@ function ensureWorker(): Worker | null {
     workerFailed = true;
     return null;
   }
-  worker.addEventListener("message", (event: MessageEvent<WorkerOut>) => {
+  worker.addEventListener("message", (event: MessageEvent<ReplicaWorkerOut>) => {
     void onWorkerMessage(event.data).catch((error: unknown) => {
       console.warn("replica: worker message handling failed", error);
     });
@@ -288,34 +321,40 @@ export async function storedTextPaths(): Promise<Set<string> | null> {
   }
   const out = new Set<string>();
   for (const rec of allPathRecords()) {
-    if (rec.kind === "text" && bodyKnownPresent(rec.hash)) out.add(rec.path);
+    if (rec.kind !== "text") continue;
+    if (bodyKnownPresent(rec.hash) || (rec.next && bodyKnownPresent(rec.next.hash))) out.add(rec.path);
   }
   return out;
 }
 
+/** What a reader needs first: the way into a book, its card, its text. */
+const FILL_ORDER = ["list", "card-backdrop", "text", "spoken", "units"];
+function fillRank(kind: string): number {
+  const at = FILL_ORDER.indexOf(kind);
+  return at < 0 ? FILL_ORDER.length : at;
+}
+
+/** Listed bodies that are not stored, in the order to fetch them. */
 export async function missingTextArt(): Promise<ReplicaWorkerFillItem[]> {
   const out: ReplicaWorkerFillItem[] = [];
   const seen = new Set<string>();
   await seedKnownBodies();
   for (const rec of allPathRecords()) {
-    if (isAudioKind(rec.kind) || seen.has(rec.hash)) continue;
-    if (!persistBodyForKind(rec.kind)) continue;
-    seen.add(rec.hash);
+    if (rec.unlisted) continue;
+    const { hash, kind, url, bytes } = listedVersion(rec);
+    if (isAudioKind(kind) || seen.has(hash)) continue;
+    if (!persistBodyForKind(kind)) continue;
+    seen.add(hash);
     // Skip the body read for hashes already confirmed local this session.
-    if (bodyKnownPresent(rec.hash)) continue;
-    const row = await getBlobRecord(rec.hash);
+    if (bodyKnownPresent(hash)) continue;
+    const row = await getBlobRecord(hash);
     if (row?.present === 1 && row.data) {
-      noteBodyPresent(rec.hash);
+      noteBodyPresent(hash);
       continue;
     }
-    out.push({
-      hash: rec.hash,
-      url: rec.url,
-      kind: rec.kind,
-      bytes: rec.bytes,
-    });
+    out.push({ hash, url, kind, bytes });
   }
-  return out;
+  return out.sort((a, b) => fillRank(a.kind) - fillRank(b.kind));
 }
 
 async function presentAudioHashes(): Promise<Set<string>> {
@@ -357,8 +396,9 @@ export async function enqueueMissingAudio(): Promise<void> {
   let remaining = Math.max(0, cap - reserved);
   const missing: { hash: string; url: string; bytes: number }[] = [];
   const seen = new Set<string>();
-  for (const rec of allPathRecords()) {
-    if (!isAudioKind(rec.kind) || seen.has(rec.hash)) continue;
+  for (const { unlisted, ...path } of allPathRecords()) {
+    const rec = listedVersion(path);
+    if (unlisted || !isAudioKind(rec.kind) || seen.has(rec.hash)) continue;
     seen.add(rec.hash);
     if (
       present.has(rec.hash) || queued.has(rec.hash) || isCacheQueued(rec.hash)
@@ -391,8 +431,8 @@ export async function enqueueMissingAudio(): Promise<void> {
 
 /**
  * Eager text/art fill. Single-flight, and while a posted batch is still being
- * filled the call is a no-op: the next pull after it drains rescans. Hashes in
- * failure backoff are left for a later pass.
+ * filled the call is a no-op: the end of the batch looks for more work itself.
+ * Bodies that failed, a server that rests and a full device each have to wait.
  */
 export function pullMissingTextArt(): Promise<void> {
   pullRunning ??= runPull().finally(() => {
@@ -401,23 +441,49 @@ export function pullMissingTextArt(): Promise<void> {
   return pullRunning;
 }
 
+/** The reader asked for the downloads again: nothing has to wait any longer. */
+export function retryFill(): void {
+  downloadLimits.clear();
+  serverGate.expectAnswer(Date.now());
+  signInNeeded = false;
+  forgetFullDevice();
+  schedulePull(0);
+}
+
 async function runPull(): Promise<void> {
-  if (!replicaUsable() || browserDownloadsPaused()) return;
+  if (!replicaUsable() || browserDownloadsPaused() || replicaIsOffline() || signInNeeded) return;
+  if (pathRecords().size === 0) return;
   const now = Date.now();
   pruneStaleInFlight(now);
   if (inFlight.size > 0) return;
-  const items = (await missingTextArt()).filter((item) =>
-    !inBackoff(item.hash, now)
-  );
-  if (items.length === 0 || browserDownloadsPaused()) return;
-  const w = ensureWorker();
-  if (w) {
-    for (const item of items) inFlight.set(item.hash, now);
-    w.postMessage(fillMessage(items));
+  if (waitForRoomMs(now) > 0) {
+    schedulePull(waitForRoomMs(now));
     return;
   }
-  for (const item of items) inFlight.set(item.hash, now);
-  await fillOnMainThreadAndDrain(items);
+  const missing = await missingTextArt();
+  // Bodies may have arrived in another tab, or before the app was closed.
+  scheduleAdoption();
+  const items = missing.filter((item) => downloadLimits.mayTry(item.hash, now));
+  if (browserDownloadsPaused()) return;
+  if (items.length === 0) {
+    const next = Math.min(...missing.map((item) => downloadLimits.retryAt(item.hash) ?? Infinity));
+    if (Number.isFinite(next)) schedulePull(Math.max(next - now, 1_000));
+    return;
+  }
+  const w = ensureWorker();
+  let batch = items;
+  if (serverGate.resting(now)) {
+    // The gate does not see the worker's requests, so the batch asks for them.
+    if (serverGate.nextAt(now) > now || (w && !serverGate.admit(now))) {
+      schedulePull(Math.max(serverGate.nextAt(now) - now, 1_000));
+      return;
+    }
+    // A resting server gets a single request.
+    batch = items.slice(0, 1);
+  }
+  for (const item of batch) inFlight.set(item.hash, now);
+  if (w) w.postMessage(fillMessage(batch));
+  else await fillOnMainThreadAndDrain(batch);
 }
 
 export async function replayWorklist(): Promise<void> {
@@ -426,6 +492,8 @@ export async function replayWorklist(): Promise<void> {
     const keepEvict: string[] = [];
     const nativeStore = nativeAudioCacheAvailable();
     for (const hash of wl.evict) {
+      // Listed again since: the file is wanted after all.
+      if (pathRecordForHash(hash)) continue;
       const existed = await getBlobRecord(hash);
       await deleteBlob(hash);
       const posted = enqueueCacheDelete(hash);

@@ -76,6 +76,10 @@ DAG resources. The TypeScript replica (native host + PWA) must be able to
 verify, synchronize, retain, garbage-collect, and serve them offline without a
 URL-keyed side cache becoming an alternate source of truth.
 
+What a device holds stays readable without a network. An update that is
+interrupted, a server that fails or refuses, and a full device MUST NOT take away
+a chapter that opened before, and opening it waits for no request.
+
 ## Reading and listening survive lifecycle changes
 
 The native shell owns background audio, lock-screen controls, and durable local

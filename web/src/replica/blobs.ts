@@ -1,17 +1,10 @@
 import { applyCachedDelta } from "./agg.ts";
-import { evictUnpinnedLru, unpinnedLruRange } from "./evict.ts";
-import {
-  forEachCursor,
-  idbRequest,
-  isQuotaExceeded,
-  withTxn,
-} from "./idb.ts";
+import { idbRequest, withTxn } from "./idb.ts";
 import { dropKnownBody, noteBodyPresent } from "./known-bodies.ts";
-import { persistBodyForKind, setPersistFullSizeArtwork } from "./policy.ts";
+import { persistBodyForKind } from "./policy.ts";
 import {
   type BlobRecord,
-  GC_BATCH,
-  INDEX_LRU,
+  INDEX_PRESENT,
   isAudioKind,
   STORE_AGG,
   STORE_BLOBS,
@@ -63,32 +56,10 @@ export function prepareBlobRecord(
   return record;
 }
 
-const PUT_ATTEMPTS = 4;
-
+/** Store one row. A full device rejects with `QuotaExceededError`: what to give
+ *  up for it is decided where the whole library is known (`storage.ts`). */
 export async function putBlob(incoming: BlobRecord): Promise<void> {
-  const record = prepareBlobRecord(incoming);
-  let lastError: unknown;
-  for (let attempt = 0; attempt < PUT_ATTEMPTS; attempt++) {
-    try {
-      await putOnce(record);
-      return;
-    } catch (error) {
-      if (!isQuotaExceeded(error)) throw error;
-      lastError = error;
-      const evicted = await evictUnpinnedLru({ limit: GC_BATCH });
-      if (evicted === 0) {
-        setPersistFullSizeArtwork(false);
-        if (record.data !== undefined && persistBodyForKind(record.kind) === false) {
-          await putOnce(prepareBlobRecord(stripBody(record), false));
-          return;
-        }
-        throw error;
-      }
-    }
-  }
-  // Every round evicted something yet the put still did not fit. Surface the
-  // quota failure instead of reporting a write that never happened.
-  throw lastError ?? new Error("putBlob: quota exceeded after eviction");
+  await putOnce(prepareBlobRecord(incoming));
 }
 
 export async function getBlobRecord(
@@ -129,6 +100,28 @@ export async function deleteBlob(hash: string): Promise<boolean> {
     await idbRequest(store.delete(hash));
     await applyCachedDelta(txn, old, undefined);
     return true;
+  });
+}
+
+/** Hashes of every stored body and audio file, read without their contents. */
+export async function presentHashes(): Promise<ReadonlySet<IDBValidKey>> {
+  return withTxn([STORE_BLOBS], "readonly", (txn) => presentHashesIn(txn.objectStore(STORE_BLOBS)));
+}
+
+export async function presentHashesIn(blobs: IDBObjectStore): Promise<Set<IDBValidKey>> {
+  return new Set(
+    await idbRequest(blobs.index(INDEX_PRESENT).getAllKeys(IDBKeyRange.only(1))),
+  );
+}
+
+/** Remember whose voice a stored recording is; its file does not say. */
+export async function noteVoice(hash: string, voice: string): Promise<void> {
+  await withTxn([STORE_BLOBS], "readwrite", async (txn) => {
+    const store = txn.objectStore(STORE_BLOBS);
+    const old = await idbRequest(
+      store.get(hash) as IDBRequest<BlobRecord | undefined>,
+    );
+    if (old && old.voice !== voice) await idbRequest(store.put({ ...old, voice }));
   });
 }
 
@@ -216,20 +209,4 @@ export async function flushBlobTouches(): Promise<void> {
   const hashes = [...pendingTouches];
   pendingTouches.clear();
   await touchBlobs(hashes);
-}
-
-export async function iterateUnpinnedLru(
-  visit: (value: BlobRecord, cursor: IDBCursorWithValue) => boolean | void,
-  limit = Infinity,
-): Promise<number> {
-  return withTxn([STORE_BLOBS], "readonly", async (txn) => {
-    const index = txn.objectStore(STORE_BLOBS).index(INDEX_LRU);
-    let seen = 0;
-    await forEachCursor<BlobRecord>(index, unpinnedLruRange(), (value, cursor) => {
-      if (seen >= limit) return false;
-      seen += 1;
-      return visit(value, cursor);
-    });
-    return seen;
-  });
 }

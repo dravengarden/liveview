@@ -6,7 +6,10 @@ import type { ReadableStore } from "@/_store/store.domain.ts";
 import { voicePreference } from "@/signals.ts";
 import { cacheReplicaMetadata } from "@/replica/resolve";
 import { onPathIndexAdopted, pathRecordByUrl } from "@/replica/manifest";
-import { getBlobRecord, putBlob } from "@/replica/blobs";
+import { scheduleAdoption } from "@/replica/adopt";
+import { getBlobRecord } from "@/replica/blobs";
+import { storeBody } from "@/replica/storage";
+import { listedVersion } from "@/replica/update.domain";
 import { contentsSnapshotScope } from "./contents.domain";
 
 /** Titles and audio metadata have the same load and offline-cache lifecycle. */
@@ -17,18 +20,22 @@ export async function loadContentsTree(book: string, rendition: string, fresh = 
     : contentFetch(path)).catch(() => null);
   if (response?.ok) {
     const tree = await response.json() as TreeNode[];
+    if (!Array.isArray(tree)) throw new Error("Contents unavailable");
     if (fresh) {
       // Contents is a synthetic DAG list identity. Persist in the same blob row
       // that a cold offline read resolves, not the URL-only metadata fallback.
-      const record = pathRecordByUrl(path);
-      if (record?.kind === "list") {
+      const known = pathRecordByUrl(path);
+      if (known?.kind === "list") {
+        // The answer is what the server lists, so it completes a waiting update.
+        const record = listedVersion(known);
         try {
           const data = new TextEncoder().encode(JSON.stringify(tree)).buffer;
           const previous = await getBlobRecord(record.hash);
-          await putBlob({
+          await storeBody({
             hash: record.hash, kind: record.kind, bytes: data.byteLength, data,
             pinned: previous?.pinned ?? 0, present: 1, mtime: Date.now(),
           });
+          scheduleAdoption();
         } catch { /* A cache failure must not hide a successful server snapshot. */ }
       } else {
         await cacheReplicaMetadata(path, tree);

@@ -215,7 +215,7 @@ test("one refresh of the contents lasts as long as the edition is open, and feed
   registry.mount(openBookPreload);
   assert.deepEqual(registry.get(contentsTree), refreshed);
   assert.equal(registry.get(chapterAudio).get(OPEN)?.voice.id, "narrator");
-  const job = { path: OPEN, hash: "sound", marksHash: "marks", bytes: 9 };
+  const job = { path: OPEN, hash: "sound", marksHash: "marks", bytes: 9, voice: "narrator" };
   assert.deepEqual(plans.at(-1), { paths: [OPEN], jobs: [job], focus: OPEN });
   const started = plans.length;
 

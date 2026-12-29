@@ -1,0 +1,32 @@
+---
+type: adr
+status: accepted
+description: Decision to keep serving stored versions until their replacements are stored, and to bound retries.
+---
+
+# ADR 0013: Updates that take nothing away
+
+## Status
+
+Accepted. Extends [ADR 0007](adr-0007-retention-bounded-offline-availability.md): retention is still bounded, but an update is no longer a reason to lose a body.
+
+## Context
+
+Applying a manifest used to delete the bodies it no longer named and to point every path at its new hash. Until the new bodies arrived, the old ones were gone. Lists were addressed by the deploy root, so every publication replaced the shelf and the contents of every book. An update followed by a lost connection could therefore leave a complete library that did not open. Queued progress was dropped on any answer below 500, a full device deleted its oldest texts, and audio that left the library was deleted from devices that could never fetch it again.
+
+## Decision
+
+- **Two versions of a path.** The path row keeps the served version where it always was (`hash`) and names the listed one in an optional `next`. The served version moves when its replacement is stored, chapter by chapter. The database version is unchanged.
+- **Content addresses for lists.** The server hashes what a list says.
+- **Audio outlives the manifest.** Unlisted audio stays until the reader deletes it, and plays in place of a recording that is not here yet.
+- **Only audio makes room.** A full device otherwise stops downloading and says so.
+- **Only a 204 retires a queued write**, and the queue has two copies.
+- **Two limits on asking**: one for each address and one for the whole server.
+
+Rejected: keeping the new version in `hash` and the old one in a `prev` field. An earlier reader bundle knows only `hash`, so after going back to it every chapter still outstanding would not open. Also rejected: a second set of stores for the new version, which needs a database version that earlier bundles were not written for, and twice the space.
+
+## Consequences
+
+During an update some chapters are of the older version, and the root counts as complete only once all bodies other than audio are stored. Stored audio can exceed the cap by what the library no longer has; the reader sees how much. The manifest costs the server a few small queries for each book when the root moves; it is built once for each root. A server without content addresses for lists still works: its lists are fetched again after each publication, and the old ones serve until then.
+
+See [content replica](../architecture/content-replica.md), [cache retention](../domains/cache-retention.md) and [connectivity](../domains/connectivity.md).

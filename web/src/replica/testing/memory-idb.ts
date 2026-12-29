@@ -342,13 +342,14 @@ class MemoryObjectStore {
     schedule(() => {
       try {
         const key = keyFromPath(value, this.keyPath);
+        if (this.db.factory.failPut?.(this.name)) throw new Error("the write failed");
         const cloned = cloneValue(value);
         this.db.checkQuota(this.name, this.data.get(encodeKey(key)), cloned);
         this.db.factory.putCounts.set(
           this.name,
           (this.db.factory.putCounts.get(this.name) ?? 0) + 1,
         );
-        this.data.set(encodeKey(key), { key, value: cloned });
+        this.set(key, { key, value: cloned });
         req.result = key;
         req.readyState = "done";
         req.dispatch("success");
@@ -393,7 +394,7 @@ class MemoryObjectStore {
     const req = new MemoryRequest<undefined>();
     this.txn.addPending();
     schedule(() => {
-      this.data.clear();
+      for (const row of this.rows()) this.remove(row.key);
       req.result = undefined;
       req.readyState = "done";
       req.dispatch("success");
@@ -403,7 +404,21 @@ class MemoryObjectStore {
   }
 
   remove(key: Key): void {
-    this.data.delete(encodeKey(key));
+    this.set(key, undefined);
+  }
+
+  /** Every write goes through here, so an aborted transaction undoes it. */
+  private set(key: Key, row: StoredRow | undefined): void {
+    if (this.txn.aborted) return;
+    const encoded = encodeKey(key);
+    const { data } = this;
+    const before = data.get(encoded);
+    const write = (value: StoredRow | undefined): void => {
+      if (value) data.set(encoded, value);
+      else data.delete(encoded);
+    };
+    this.txn.onUndo(() => write(before));
+    write(row);
   }
 
   openCursor(range?: MemoryKeyRange | IDBKeyRange | null): MemoryRequest<
@@ -445,6 +460,8 @@ class MemoryTransaction extends Emitter {
   private pending = 0;
   private commitRequested = false;
   private finished = false;
+  private readonly undo: (() => void)[] = [];
+  aborted = false;
   error: Error | null = null;
   readonly objectStoreNames: MemoryStringList;
 
@@ -475,9 +492,19 @@ class MemoryTransaction extends Emitter {
     this.maybeFinish();
   }
 
+  onUndo(fn: () => void): void {
+    this.undo.push(fn);
+  }
+
+  private rollBack(): void {
+    this.aborted = true;
+    for (const fn of this.undo.splice(0).reverse()) fn();
+  }
+
   abort(): void {
     if (this.finished) return;
     this.finished = true;
+    this.rollBack();
     this.dispatch("abort");
   }
 
@@ -487,6 +514,7 @@ class MemoryTransaction extends Emitter {
       // `txn.error` is still null; it is only populated for the abort.
       if (!this.finished) {
         this.finished = true;
+        this.rollBack();
         this.dispatch("error", source);
         this.error = error as Error;
         this.dispatch("abort");
@@ -496,6 +524,7 @@ class MemoryTransaction extends Emitter {
     this.error = error as Error;
     if (!this.finished) {
       this.finished = true;
+      this.rollBack();
       this.dispatch("error");
       this.dispatch("abort");
     }
@@ -648,6 +677,8 @@ export class MemoryFactory extends Emitter {
   quotaBytes: number | null = null;
   /** Mimic WebKit's null `txn.error` during a bubbled request error. */
   webkitErrorQuirk = false;
+  /** Makes a put() fail, for a transaction that breaks half-way. */
+  failPut: ((store: string) => boolean) | undefined;
   /** Successful put() count per object store, for write-amplification tests. */
   readonly putCounts = new Map<string, number>();
 

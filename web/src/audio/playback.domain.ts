@@ -22,6 +22,9 @@ export interface NowPlaying {
   rendition: string;
   voice?: string | undefined;
   marksHash?: string | undefined;
+  /** The recording is of an older text, so nothing says which sentence is being
+   *  read: the reader shows no position rather than a wrong one. */
+  untimed?: true | undefined;
 }
 
 /** Read-along state of the playing chapter. Kept apart from the transport because

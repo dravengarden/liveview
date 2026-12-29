@@ -11,7 +11,7 @@ import { type AudioDownloadEnvironment, audioPreloadOrder } from "./preload.doma
 
 type Preloader = Pick<
   AudioPreloader,
-  "configure" | "invalidate" | "nextWakeDelay" | "pause" | "retry" | "tick"
+  "configure" | "invalidate" | "nextWakeDelay" | "pause" | "tick"
 >;
 
 function downloadsBlocked(): AudioDownloadEnvironment["blocked"] {
@@ -64,9 +64,8 @@ export function bookPreloadDriver(preloader: Preloader, available: () => boolean
     policy();
     const unsubscribeNetwork = onNativeNetworkClass(policy);
     const unsubscribeIndex = onPathIndexAdopted(() => {
-      if (owner !== self) return;
-      preloader.retry();
-      policy();
+      // A new manifest names new files; it does not make an old one downloadable.
+      if (owner === self) policy();
     });
     const connection = (navigator as Navigator & { connection?: EventTarget }).connection;
     connection?.addEventListener("change", policy);

@@ -1,7 +1,6 @@
 import {
   ensureAutoSync,
   nativeAudioIndex,
-  nativeCacheStats,
   nativeRefreshManifest,
   offlineDownloadsAvailable,
   offlineWifiOnly,
@@ -10,9 +9,11 @@ import { setAllowsCellular } from "@/native-audio";
 import { contentFetch } from "@/native-sync";
 import { pwaAudioSupported, pwaDownloadsEnabled, pwaNetworkAvailable, pwaOfflineAvailable } from "@/pwa";
 import { ingestDag } from "@/audioMediaIndex";
+import { onPathIndexAdopted } from "@/replica/manifest.ts";
 import { downloadPolicy } from "@/signals.ts";
 import {
   evictUnpinnedAudioToFit,
+  libraryEvicted,
   loadPolicy,
   pauseReplicaFill,
   persistPolicy,
@@ -91,36 +92,34 @@ export function startLibraryAudioSync(): () => void {
     }
   };
 
-  void refreshWorkingSet();
-
-  const ensureTextSync = async (): Promise<void> => {
-    if (cancelled) return;
-    try {
-      const cs = await nativeCacheStats();
-      if (!cancelled && cs && cs.cached < cs.total) void ensureAutoSync();
-    } catch {
-      /* stats unavailable → skip this round */
-    }
+  // The manifest says what to download, so every one of them starts the text
+  // fill: the first of a new device too, whoever fetched it.
+  const ensureTextSync = (): void => {
+    if (!cancelled) void ensureAutoSync();
   };
+  const unsubscribeManifest = onPathIndexAdopted(ensureTextSync);
 
-  void ensureTextSync();
+  // The books were warmed for a library that is gone.
+  if (libraryEvicted.get()) globalThis.localStorage?.removeItem(AUDIO_INDEX_ROOT_KEY);
+  // What an earlier run left missing does not wait for the server's manifest.
+  ensureTextSync();
+  void refreshWorkingSet();
 
   const onVisible = (): void => {
     if (globalThis.document?.visibilityState === "visible") {
-      void refreshWorkingSet().then(() => {
-        if (!cancelled) void ensureTextSync();
-      });
+      void refreshWorkingSet().then(ensureTextSync);
     }
   };
   globalThis.document?.addEventListener("visibilitychange", onVisible);
   const onPolicy = (): void => {
     if (pwaOfflineAvailable() && (!pwaDownloadsEnabled() || !pwaNetworkAvailable())) pauseReplicaFill();
-    void refreshWorkingSet().then(() => { if (!cancelled) void ensureTextSync(); });
+    void refreshWorkingSet().then(ensureTextSync);
   };
   const unsubscribePolicy = downloadPolicy.subscribe(onPolicy);
   globalThis.addEventListener("online", onPolicy);
   return () => {
     cancelled = true;
+    unsubscribeManifest();
     globalThis.document?.removeEventListener("visibilitychange", onVisible);
     unsubscribePolicy();
     globalThis.removeEventListener("online", onPolicy);

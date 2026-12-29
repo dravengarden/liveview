@@ -13,10 +13,13 @@ import {
   voicePreferenceKey,
 } from "./voice-model.domain";
 
-export async function speechCatalog(np: Pick<NowPlaying, "bookSlug">, fresh = false): Promise<SpeechCatalog | null> {
+/** The voices of a book. By default as this device stored them; `"listed"` as
+ *  the manifest lists them, waiting a moment for what is not stored yet; `true`
+ *  as the server has them now. */
+export async function speechCatalog(np: Pick<NowPlaying, "bookSlug">, fresh: boolean | "listed" = false): Promise<SpeechCatalog | null> {
   const path = `/api/speech/${encodeURIComponent(np.bookSlug)}`;
-  if (!fresh) {
-    const response = await contentFetch(path, { cacheFirst: true, connectMs: 2000 });
+  if (fresh !== true) {
+    const response = await contentFetch(path, { cacheFirst: true, connectMs: 2000, fresh: fresh === "listed" });
     return response.ok ? await response.json() as SpeechCatalog : null;
   }
   // The offline catalog is a hashed DAG resource: even a network-first replica
