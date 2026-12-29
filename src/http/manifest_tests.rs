@@ -404,35 +404,13 @@ async fn an_html_chapter_is_listed_without_a_transcript_or_units() {
     assert_eq!(listed("lantern"), ["text", "spoken", "units"]);
 }
 
-/// The queries behind the manifest, on PostgreSQL itself (`just test-db`).
+/// The queries behind the manifest, on the store of a server.
 mod on_a_real_store {
     use super::*;
-    use crate::store::model::{BookUpsert, ChapterRecord};
-    use crate::store::pg::PgStore;
+    use crate::store::model::ChapterRecord;
+    use crate::store::testing::{Fixture, chapter};
 
-    const SLUG: &str = "t-manifest";
-
-    async fn chapter(pg: &PgStore, rel_path: &str, file_type: &str, source: &str) {
-        pg.upsert_chapter(&ChapterRecord {
-            book_slug: SLUG.into(),
-            rendition: "text".into(),
-            lang: "en".into(),
-            rel_path: rel_path.into(),
-            file_type: file_type.into(),
-            html: Some(format!("<p>{source}</p>")),
-            markdown: Some(source.into()),
-            asset_hash: None,
-            audio_hash: None,
-            marks_hash: None,
-            content_hash: source.into(),
-            render_version: 1,
-            audio_voice: None,
-        })
-        .await
-        .unwrap();
-    }
-
-    /// The addresses of this book's resources and of the shared lists, by path.
+    /// The addresses of all resources, by path.
     async fn addresses(app: &Router) -> BTreeMap<String, String> {
         let response = get(app, "/api/dag", &[]).await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -444,58 +422,38 @@ mod on_a_real_store {
             .unwrap()
             .iter()
             .map(|r| (text(r, "path"), text(r, "hash")))
-            .filter(|(path, _)| path.contains(SLUG) || path == "/api/books")
             .collect()
     }
 
     #[tokio::test]
-    async fn the_manifest_names_what_the_database_has() {
-        let Some(url) = crate::store::test_database_url("http::manifest") else {
-            return;
+    async fn the_manifest_names_what_the_store_has() {
+        let store = Fixture::new().await;
+        store.book("tide").await;
+        store.chapter(&chapter("tide", "01.md", "a", "one")).await;
+        let table = ChapterRecord {
+            file_type: "html".into(),
+            ..chapter("tide", "table.html", "table", "table")
         };
-        let pg = PgStore::open(&url).await.expect("open");
-        pg.migrate().await.expect("migrate");
-        pg.delete_book(SLUG).await.unwrap();
-        pg.upsert_book(&BookUpsert {
-            slug: SLUG,
-            label: "Harbour",
-            description: None,
-            tags: &[],
-            collection: None,
-            author: None,
-            cover_hash: None,
-            backdrop_hash: None,
-            card_backdrop_hash: None,
-            default_rendition: "text",
-        })
-        .await
-        .unwrap();
-        pg.upsert_rendition(SLUG, "text", "Text", "en", None, true, 0)
-            .await
-            .unwrap();
-        pg.upsert_edition(SLUG, "text", "en", "English", 0)
-            .await
-            .unwrap();
-        chapter(&pg, "01.md", "markdown", "tide").await;
-        chapter(&pg, "table.html", "html", "table").await;
-        let root = pg.deploy_root().await.unwrap();
-        pg.set_deploy_root("t-manifest-root-1").await.unwrap();
+        store.chapter(&table).await;
 
-        let blobs = Arc::new(FsStore::new(Vec::new()));
-        let store = Arc::new(pg.clone());
-        let app = app(state_over(store, blobs, Catalog::default(), None));
+        let blobs = Arc::new(store.files().clone());
+        let content = Arc::new(store.reopen().await);
+        let app = app(state_over(content, blobs, Catalog::default(), None));
         let first = addresses(&app).await;
         assert_eq!(
             first.keys().map(String::as_str).collect::<Vec<_>>(),
             [
                 "/api/books",
-                "/api/contents/t-manifest?rendition=audio",
-                "/api/contents/t-manifest?rendition=text",
-                "/api/speech/t-manifest",
-                "t-manifest/text/en/01.md",
-                "t-manifest/text/en/01.md#spoken",
-                "t-manifest/text/en/01.md#units",
-                "t-manifest/text/en/table.html",
+                "/api/contents/tide?rendition=audio",
+                "/api/contents/tide?rendition=text",
+                "/api/speech/tide",
+                "/api/tree",
+                "/api/tree?rendition=audio",
+                "/api/tree?rendition=text",
+                "tide/text/en/01.md",
+                "tide/text/en/01.md#spoken",
+                "tide/text/en/01.md#units",
+                "tide/text/en/table.html",
             ]
         );
         for path in first.keys().filter(|path| path.starts_with("/api/")) {
@@ -507,8 +465,7 @@ mod on_a_real_store {
         }
 
         // Another deploy, which changes one chapter's words and no list.
-        chapter(&pg, "01.md", "markdown", "ebb").await;
-        pg.set_deploy_root("t-manifest-root-2").await.unwrap();
+        store.chapter(&chapter("tide", "01.md", "b", "two")).await;
         let second = addresses(&app).await;
         let moved: Vec<_> = second
             .iter()
@@ -518,15 +475,10 @@ mod on_a_real_store {
         assert_eq!(
             moved,
             [
-                "t-manifest/text/en/01.md",
-                "t-manifest/text/en/01.md#spoken",
-                "t-manifest/text/en/01.md#units",
+                "tide/text/en/01.md",
+                "tide/text/en/01.md#spoken",
+                "tide/text/en/01.md#units",
             ]
         );
-
-        pg.delete_book(SLUG).await.unwrap();
-        pg.set_deploy_root(root.as_deref().unwrap_or(""))
-            .await
-            .unwrap();
     }
 }

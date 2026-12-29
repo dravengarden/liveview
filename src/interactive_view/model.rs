@@ -24,7 +24,7 @@ pub struct Document {
     /// Schema major version; the renderer refuses an unknown major.
     #[serde(rename = "interactiveView")]
     pub version: u32,
-    /// Named datasets (small schema here; big rows live in rustfs by `source`).
+    /// Named datasets (small schema here; big rows live in an object named by `source`).
     #[serde(default)]
     pub data: BTreeMap<String, DataSet>,
     /// The reactive signal graph — the single source of mutable state.

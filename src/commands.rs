@@ -43,26 +43,12 @@ pub(crate) fn run_targets(args: &cli::TargetsArgs) -> i32 {
     0
 }
 
-/// `liveview sync` entry point: resolve the corpus, gather connection params,
-/// reconcile into pg + rustfs.
+/// `liveview sync` entry point: resolve the corpus, gather the settings,
+/// publish to the store.
 pub(crate) async fn run_sync(args: cli::SyncArgs) -> Result<(), String> {
     let resolved = resolve_config(args.config.as_deref())?;
-    let s3_access_key = read_cred(
-        "access",
-        args.s3_access_key.clone(),
-        args.s3_access_key_file.as_deref(),
-    )?;
-    let s3_secret_key = read_cred(
-        "secret",
-        args.s3_secret_key.clone(),
-        args.s3_secret_key_file.as_deref(),
-    )?;
     let cfg = sync::run::SyncCfg {
-        database_url: args.database_url,
-        s3_endpoint: args.s3_endpoint,
-        s3_access_key,
-        s3_secret_key,
-        s3_bucket: args.s3_bucket,
+        store: args.store.dir,
         tts_voice: args.tts_voice,
         text_audio: args.pregen_text_audio,
         render_version: args.render_version,
@@ -100,22 +86,8 @@ pub(crate) async fn run_sync(args: cli::SyncArgs) -> Result<(), String> {
 }
 
 pub(crate) async fn run_audio_optimize(args: cli::AudioOptimizeArgs) -> Result<(), String> {
-    let access = read_cred(
-        "access",
-        args.s3_access_key,
-        args.s3_access_key_file.as_deref(),
-    )?;
-    let secret = read_cred(
-        "secret",
-        args.s3_secret_key,
-        args.s3_secret_key_file.as_deref(),
-    )?;
-    let pg = PgStore::open(&args.database_url)
-        .await
-        .map_err(|e| format!("connect postgres: {e}"))?;
-    pg.migrate().await.map_err(|e| format!("migrate: {e}"))?;
-    let obj = ObjStore::connect(&args.s3_endpoint, &access, &secret, &args.s3_bucket);
-    let report = audio_optimize::run(&pg, &obj).await?;
+    let store = SqliteStore::open(&args.store.dir).await?;
+    let report = audio_optimize::run(&store).await?;
     println!(
         "audio-optimize: {} assets / {} chapter refs promoted, {:.2} GiB MP3 -> {:.2} GiB canonical CAF ({} retranscoded, {} tails preserved); run sync to publish the new root and GC source MP3",
         report.promoted,
@@ -131,19 +103,16 @@ pub(crate) async fn run_audio_optimize(args: cli::AudioOptimizeArgs) -> Result<(
 /// `liveview tasks` entry point: print the audio-generation rollup, or `--retry`
 /// re-queues failed tasks.
 pub(crate) async fn run_tasks(args: cli::TasksArgs) -> Result<(), String> {
-    let pg = PgStore::open(&args.database_url)
-        .await
-        .map_err(|e| format!("connect postgres: {e}"))?;
-    pg.migrate().await.map_err(|e| format!("migrate: {e}"))?;
+    let store = SqliteStore::open(&args.store.dir).await?;
     if args.retry {
-        let n = pg
+        let n = store
             .retry_failed_audio_tasks(args.book.as_deref())
             .await
             .map_err(|e| e.to_string())?;
         println!("tasks: re-queued {n} failed task(s)");
         return Ok(());
     }
-    let mut rows = pg.audio_task_rollup().await.map_err(|e| e.to_string())?;
+    let mut rows = store.audio_task_rollup().await.map_err(|e| e.to_string())?;
     rows.sort_by(|a, z| a.book_slug.cmp(&z.book_slug));
     for r in &rows {
         let who = r.book_slug.as_deref().unwrap_or("(global)");
@@ -156,23 +125,6 @@ pub(crate) async fn run_tasks(args: cli::TasksArgs) -> Result<(), String> {
         println!("tasks: queue empty");
     }
     Ok(())
-}
-
-/// Resolve an S3 credential: a key file (rustfs writes its keys to files) wins
-/// over a direct value; error if neither is given.
-pub(crate) fn read_cred(
-    which: &str,
-    direct: Option<String>,
-    file: Option<&Path>,
-) -> Result<String, String> {
-    if let Some(f) = file {
-        return std::fs::read_to_string(f)
-            .map(|s| s.trim().to_string())
-            .map_err(|e| format!("read s3 {which} key file {}: {e}", f.display()));
-    }
-    direct.ok_or_else(|| {
-        format!("missing s3 {which} key (set --s3-{which}-key or --s3-{which}-key-file)")
-    })
 }
 
 pub(crate) async fn run_dir(args: cli::DirArgs) -> Result<(), String> {

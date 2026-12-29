@@ -6,7 +6,7 @@
 //! the per-sentence MP3s, and pairs them with a `marks` list of per-sentence
 //! time ranges. Audio + marks + the read-along `data-sent` spans all derive
 //! from the one sentence list, so they align by construction. The bytes are
-//! stored as content-addressed assets in rustfs; the server only reads them.
+//! stored as content-addressed assets as objects; the server only reads them.
 //!
 //! Timing: a clip's duration is summed from its real MP3 frame headers — the
 //! exact timebase the browser decodes against — NOT estimated from byte length.

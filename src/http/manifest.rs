@@ -13,7 +13,7 @@ pub(crate) async fn api_tasks(State(state): State<SharedState>) -> impl IntoResp
 }
 
 /// `GET /api/blob/<content_hash>` — an immutable content-addressed blob (audio,
-/// marks, image bytes) from rustfs, for the SW's offline cache. `immutable` ⇒
+/// marks, image bytes) from the object store, for the SW's offline cache. `immutable` ⇒
 /// the SW caches forever, never revalidates; Range supports audio seeking.
 pub(crate) async fn api_blob(
     State(state): State<SharedState>,

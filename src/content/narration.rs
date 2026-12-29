@@ -95,7 +95,7 @@ impl Sidecar {
     }
 }
 
-/// The resolve-time view: key → spoken text. Built from the pg `narration` table
+/// The resolve-time view: key → spoken text. Built from the store's `narration` table
 /// (the server) or a sidecar (offline tools). Resolution is the only operation.
 #[derive(Debug, Clone, Default)]
 pub struct NarrationStore {
@@ -104,14 +104,14 @@ pub struct NarrationStore {
 
 impl NarrationStore {
     /// Nothing narrated — every non-prose resource resolves to a silent
-    /// step-over. The runtime default until the pg table is populated.
+    /// step-over. The runtime default until the table is populated.
     pub fn empty() -> Self {
         Self {
             map: HashMap::new(),
         }
     }
 
-    /// Build from `(key, text)` pairs (pg rows, or a sidecar's entries).
+    /// Build from `(key, text)` pairs (table rows, or a sidecar's entries).
     pub fn from_pairs(pairs: impl IntoIterator<Item = (String, String)>) -> Self {
         Self {
             map: pairs.into_iter().collect(),

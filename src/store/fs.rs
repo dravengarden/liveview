@@ -1,6 +1,6 @@
 //! Filesystem content backend for `liveview preview` — serves ONE local corpus
 //! through the SAME reader + render engines as the deployed server, with no
-//! `sync`/postgres/rustfs. Chapters render on demand (same `render_file`),
+//! `sync` and no store on disk. Chapters render on demand (same `render_file`),
 //! binary assets are content-addressed into an in-memory map, the sidebar comes
 //! from the same `build_virtual_tree`. So "looks right in preview" == "looks
 //! right deployed" — which is the whole point of the chart-review visual QA.

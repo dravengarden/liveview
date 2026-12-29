@@ -202,7 +202,7 @@ fn artwork_resource_is_content_addressed_and_book_scoped() {
     assert_eq!(card["url"], "/api/card-backdrop?book=field-guide");
 }
 
-/// Minimal AppState over an empty in-memory FsStore (no pg/rustfs, no audio
+/// Minimal AppState over an empty in-memory FsStore (no store on disk, no audio
 /// worker) with the given APM sink — enough to exercise `api_ingest` directly.
 pub(super) async fn state_with(apm: Option<ApmSink>) -> SharedState {
     let fs = Arc::new(FsStore::new(Vec::new()));

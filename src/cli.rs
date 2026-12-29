@@ -5,7 +5,7 @@ use std::path::PathBuf;
 ///
 /// A reader for Markdown books, documentation and audiobooks: a local
 /// filesystem preview, a content checker, the incremental `sync` deploy, and
-/// the PostgreSQL-backed server. Driven by a config file declaring one or more
+/// the server. Driven by a config file declaring one or more
 /// books, each with its own sources, filters and ordering.
 ///
 /// Config formats supported: `.toml`, `.yaml` / `.yml`, `.json`. Format is
@@ -46,14 +46,12 @@ pub struct Cli {
 }
 
 #[derive(Subcommand, Debug, Clone)]
-// `Sync` carries many connection/credential flags and is much larger than
-// `Check`; this enum is parsed once at startup and immediately destructured, so
+// `Sync` carries many flags and is much larger than `Check`; this enum is parsed once at startup and immediately destructured, so
 // the size difference has no runtime cost worth boxing for.
 #[allow(clippy::large_enum_variant)]
 pub enum Command {
-    /// Reconcile the book corpus into the postgres + rustfs content store
-    /// (the git-driven incremental deploy). Connection params default to the
-    /// env vars the systemd unit sets.
+    /// Publish the book corpus to the content store (the git-driven incremental
+    /// deploy). A running server notices it.
     Sync(SyncArgs),
 
     /// Inspect or atomically organize user-owned library directories.
@@ -83,7 +81,7 @@ pub enum Command {
     /// liveview says what/where, the skill + Chrome MCP do the screenshotting.
     Targets(TargetsArgs),
 
-    /// Serve ONE local corpus straight from the filesystem — no postgres/rustfs,
+    /// Serve ONE local corpus straight from the filesystem — no content store,
     /// no `sync`. The SAME reader + render engines as the deployed server,
     /// rendering each chapter on demand. For local preview and the visual-QA
     /// loop (`chart-review`), which needs a real reader URL without deploying.
@@ -148,9 +146,8 @@ pub struct NarrateAuditArgs {
 /// Args for `liveview tasks`.
 #[derive(Args, Debug, Clone)]
 pub struct TasksArgs {
-    /// `postgres://…` URL for the private liveview db.
-    #[arg(long, env = "DATABASE_URL")]
-    pub database_url: String,
+    #[command(flatten)]
+    pub store: StoreArgs,
 
     /// Re-queue failed tasks (instead of printing status).
     #[arg(long)]
@@ -253,35 +250,24 @@ pub enum OutputFormat {
     Json,
 }
 
-/// Args for `liveview sync`. The S3 credentials accept either a direct value
-/// or a file path (rustfs writes its keys to files); the file wins if both are
-/// given. Most fields read their env var when the flag is omitted.
+/// Where the content store is.
+#[derive(Args, Debug, Clone)]
+pub struct StoreArgs {
+    /// Directory of the content store: the database and the objects.
+    #[arg(long = "store", env = "LIVEVIEW_STORE_DIR", value_name = "DIRECTORY")]
+    pub dir: PathBuf,
+}
+
+/// Args for `liveview sync`. Most fields read their env var when the flag is
+/// omitted.
 #[derive(Args, Debug, Clone)]
 pub struct SyncArgs {
     /// Corpus config (same format as the server's). Auto-discovered if omitted.
     #[arg(short, long)]
     pub config: Option<PathBuf>,
 
-    /// `postgres://…` URL for the private liveview db.
-    #[arg(long, env = "DATABASE_URL")]
-    pub database_url: String,
-
-    /// rustfs S3 endpoint, e.g. `http://127.0.0.1:9001`.
-    #[arg(long, env = "LIVEVIEW_S3_ENDPOINT")]
-    pub s3_endpoint: String,
-
-    /// Bucket for book blobs.
-    #[arg(long, env = "LIVEVIEW_S3_BUCKET", default_value = "liveview")]
-    pub s3_bucket: String,
-
-    #[arg(long, env = "LIVEVIEW_S3_ACCESS_KEY")]
-    pub s3_access_key: Option<String>,
-    #[arg(long, env = "LIVEVIEW_S3_ACCESS_KEY_FILE")]
-    pub s3_access_key_file: Option<PathBuf>,
-    #[arg(long, env = "LIVEVIEW_S3_SECRET_KEY")]
-    pub s3_secret_key: Option<String>,
-    #[arg(long, env = "LIVEVIEW_S3_SECRET_KEY_FILE")]
-    pub s3_secret_key_file: Option<PathBuf>,
+    #[command(flatten)]
+    pub store: StoreArgs,
 
     /// Optional fallback voice; a book's `[renditions.audio].voice` overrides it.
     #[arg(long, env = "LIVEVIEW_TTS_VOICE")]
@@ -306,11 +292,10 @@ pub struct SyncArgs {
     #[arg(long, default_value_t = 2)]
     pub render_version: i32,
 
-    /// Plan against an empty deployed DAG, so every leaf is a candidate, and
-    /// re-apply only the leaves whose content row is missing or drifted;
-    /// unchanged, present content is still skipped, so it is cheap and safe to
-    /// run anytime. (A normal sync already re-applies drifted chapter rows
-    /// under an unchanged root.) Also reconciles STALE audio: for each already-baked audio leaf it checks the baked marks count
+    /// Also check that every object exists, and write the lost ones again.
+    /// Content that is right is skipped, so it is cheap and safe to run anytime.
+    /// (A normal sync already re-applies chapter rows that differ from the
+    /// corpus.) Also reconciles STALE audio: for each already-baked audio leaf it checks the baked marks count
     /// against the current text's segment count and, on a mismatch (a chapter
     /// edited after its bake, so the read-along highlight tracks the wrong
     /// paragraph), drops the stale mp3/marks and re-enqueues the chapter for the
@@ -333,26 +318,8 @@ pub struct SyncArgs {
 /// DAG and reclaims them through the ordinary orphan-asset GC.
 #[derive(Args, Debug, Clone)]
 pub struct AudioOptimizeArgs {
-    /// `postgres://…` URL for the private liveview db.
-    #[arg(long, env = "DATABASE_URL")]
-    pub database_url: String,
-
-    /// S3-compatible object-store endpoint.
-    #[arg(long, env = "LIVEVIEW_S3_ENDPOINT")]
-    pub s3_endpoint: String,
-
-    /// Bucket for book blobs.
-    #[arg(long, env = "LIVEVIEW_S3_BUCKET", default_value = "liveview")]
-    pub s3_bucket: String,
-
-    #[arg(long, env = "LIVEVIEW_S3_ACCESS_KEY")]
-    pub s3_access_key: Option<String>,
-    #[arg(long, env = "LIVEVIEW_S3_ACCESS_KEY_FILE")]
-    pub s3_access_key_file: Option<PathBuf>,
-    #[arg(long, env = "LIVEVIEW_S3_SECRET_KEY")]
-    pub s3_secret_key: Option<String>,
-    #[arg(long, env = "LIVEVIEW_S3_SECRET_KEY_FILE")]
-    pub s3_secret_key_file: Option<PathBuf>,
+    #[command(flatten)]
+    pub store: StoreArgs,
 }
 
 #[derive(Args, Debug, Clone)]

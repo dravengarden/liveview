@@ -80,14 +80,19 @@ non-prose resources and silent step-over where no speech is available.
 ### req-sp0007: Durable default-audio workers
 
 Sync MUST enqueue default-audio work rather than synchronously synthesize
-the corpus. The deployed server drains durable PostgreSQL audio_tasks with
+the corpus. The deployed server drains the durable audio_tasks with
 bounded parallelism, priority and an interactive slot, requeues interrupted
 running tasks on startup, retries transient failures within bounded attempt
 and revival policies, and supports manual retry. A completed bake records
 audio and marks only against the matching chapter content and voice policy;
 superseded jobs must not complete newer tasks. Successful generation
 notifies readers with ChapterReady. See `src/server/audio_worker.rs` and
-`src/store/pg.rs`.
+`src/store/tasks.rs`.
+
+- Verified-by: `test:src/store/tasks.rs::workers_that_claim_at_once_get_different_tasks`
+- Verified-by: `test:src/store/tasks.rs::finishing_a_superseded_task_leaves_the_new_one_queued`
+- Verified-by: `test:src/store/tasks.rs::audio_is_recorded_only_for_the_text_and_voice_it_was_made_from`
+- Verified-by: `test:src/store/tasks.rs::failed_tasks_get_one_more_attempt_after_resting`
 
 ### req-sp0008: Durable speech variants and preparation
 
@@ -108,6 +113,9 @@ See `src/store/preparation.rs`, `src/store/speech.rs` and
 `src/server/speech_worker.rs`.
 
 - Verified-by: `test:src/store/preparation.rs::an_unchanged_library_is_neither_written_nor_read_in_full`
+- Verified-by: `test:src/store/speech.rs::a_worker_whose_lease_ended_changes_nothing`
+- Verified-by: `test:src/store/speech.rs::settings_changed_at_once_are_both_kept`
+- Verified-by: `test:src/store/speech.rs::an_article_setting_removes_only_its_own_variants`
 - Verified-by: `test:src/store/preparation.rs::every_change_is_still_picked_up_and_finished_audio_is_kept`
 
 ### req-sp0009: Compatibility with on-demand audio

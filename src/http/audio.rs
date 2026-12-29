@@ -15,7 +15,7 @@ async fn serve_stored_audio(state: &AppState, key: &str, headers: &HeaderMap) ->
         .unwrap_or_else(|_| (StatusCode::INTERNAL_SERVER_ERROR, "read audio").into_response())
 }
 
-/// Chapter narration audio from rustfs, with `Content-Length` + HTTP Range
+/// Chapter narration audio from the object store, with `Content-Length` + HTTP Range
 /// support (seeking). Stored audio is read per range; the derived book-end tail
 /// loads the whole chapter once to build its cached variant.
 pub(crate) async fn api_audio(
@@ -212,7 +212,7 @@ async fn record_chapter_audio(
 
 /// On-demand audio fallback (ISR-style): if the backfill hasn't pre-generated
 /// this chapter's audio yet, synthesize it now (edge-tts) from the stored spoken
-/// markdown, store mp3 + marks in rustfs, and record them on the chapter.
+/// markdown, store mp3 + marks as objects, and record them on the chapter.
 /// Already-generated chapters are a no-op. Returns `(audio_hash, marks_hash)`.
 async fn ensure_chapter_audio(
     state: &AppState,
@@ -253,7 +253,7 @@ async fn ensure_chapter_audio(
 /// Read-aloud for the TEXT rendition (any document, not a curated audiobook).
 /// Synthesizes from the chapter's `spoken_units` so each clip is one unit, in
 /// order — the marks are therefore indexed by UNIT, matching `/api/units` and the
-/// in-place highlight. Result is content-addressed in rustfs and recorded on the
+/// in-place highlight. Result is content-addressed and recorded on the
 /// TEXT chapter row's (until-now-unused) audio/marks hashes, so it's generated
 /// once and a re-sync (which resets those hashes) regenerates it. Never touches
 /// the `audio` rendition path. Returns `(audio_hash, marks_hash)`.

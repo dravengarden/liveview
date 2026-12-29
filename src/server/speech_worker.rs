@@ -2,13 +2,12 @@
 use super::synthesis;
 use crate::config::RenditionKind;
 use crate::shared::WsMessage;
-use crate::store::objstore::ObjStore;
-use crate::store::{pg::PgStore, speech::SpeechAsset};
+use crate::store::{content::ContentStore, speech::SpeechAsset, sqlite::SqliteStore};
 use std::time::Duration;
 use tokio::sync::broadcast;
 
-pub fn spawn(pg: PgStore, obj: ObjStore, command: String, tx: broadcast::Sender<String>) {
-    let scanner = pg.clone();
+pub fn spawn(store: SqliteStore, command: String, tx: broadcast::Sender<String>) {
+    let scanner = store.clone();
     tokio::spawn(async move {
         let mut cursor = Default::default();
         loop {
@@ -25,19 +24,19 @@ pub fn spawn(pg: PgStore, obj: ObjStore, command: String, tx: broadcast::Sender<
     });
     // One interactive-only slot remains available during a long backfill.
     for interactive in [false, true] {
-        let (pg, obj, command, tx) = (pg.clone(), obj.clone(), command.clone(), tx.clone());
+        let (store, command, tx) = (store.clone(), command.clone(), tx.clone());
         tokio::spawn(async move {
             loop {
-                match pg.claim_speech_slot(interactive).await {
+                match store.claim_speech(interactive).await {
                     Ok(Some(job)) => {
-                        let work = generate(&pg, &obj, &command, &job);
+                        let work = generate(&store, &command, &job);
                         tokio::pin!(work);
                         let mut heartbeat = tokio::time::interval(Duration::from_secs(30));
                         let result = loop {
                             tokio::select! {
                                 result = &mut work => break result,
                                 _ = heartbeat.tick() => {
-                                    if let Err(error) = pg.renew_speech(&job).await {
+                                    if let Err(error) = store.renew_speech(&job).await {
                                         tracing::warn!(%error,"speech lease renewal failed");
                                     }
                                 }
@@ -46,7 +45,7 @@ pub fn spawn(pg: PgStore, obj: ObjStore, command: String, tx: broadcast::Sender<
                         if let Err(error) = &result {
                             tracing::warn!(%error,book=%job.book_slug,path=%job.rel_path,"voice generation failed");
                         }
-                        match pg.finish_speech(&job, result).await {
+                        match store.finish_speech(&job, result).await {
                             Ok(true) => {
                                 let _ = tx.send(
                                     WsMessage::ChapterReady {
@@ -74,12 +73,11 @@ pub fn spawn(pg: PgStore, obj: ObjStore, command: String, tx: broadcast::Sender<
 }
 
 async fn generate(
-    pg: &PgStore,
-    obj: &ObjStore,
+    store: &SqliteStore,
     command: &str,
     job: &SpeechAsset,
 ) -> Result<(String, String), String> {
-    let row = pg
+    let row = store
         .get_chapter(&job.book_slug, &job.rendition, &job.lang, &job.rel_path)
         .await
         .map_err(|e| e.to_string())?
@@ -93,6 +91,6 @@ async fn generate(
     } else {
         RenditionKind::Text
     };
-    let texts = synthesis::speech_texts(pg, kind, &md, &job.lang).await?;
-    synthesis::synthesize_chapter(pg, obj, command, &job.recipe, &texts).await
+    let texts = synthesis::speech_texts(store, kind, &md, &job.lang).await?;
+    synthesis::synthesize_chapter(store, store.files(), command, &job.recipe, &texts).await
 }

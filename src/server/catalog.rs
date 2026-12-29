@@ -1,4 +1,4 @@
-//! In-memory book catalog, loaded from the postgres content store.
+//! In-memory book catalog, loaded from the content store.
 //!
 //! Holds the structure the server needs to answer `/api/books` and to resolve a
 //! request (slug + rendition token + lang) to a concrete `(rendition, lang)`
@@ -34,7 +34,7 @@ pub struct BookMeta {
     pub card_backdrop_hash: Option<String>,
     pub default_rendition: RenditionKind,
     pub renditions: Vec<RenditionMeta>,
-    /// Deploy-time stamps (unix ms), 0 when unstamped. See `PgStore::mark_book`.
+    /// Deploy-time stamps (unix ms), 0 when unstamped. See `store::publish`.
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -58,7 +58,7 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    /// Build the catalog from any content store (postgres or filesystem).
+    /// Build the catalog from any content store (SQLite or filesystem).
     pub async fn load(store: &dyn ContentStore) -> Result<Self, String> {
         let mut books = Vec::new();
         for b in store.list_books().await.map_err(|e| e.to_string())? {

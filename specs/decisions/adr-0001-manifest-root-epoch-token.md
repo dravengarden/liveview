@@ -14,7 +14,7 @@ an earlier deploy hash while serving different generated assets.
 
 ## Decision
 
-Keep the source-based deploy root in PostgreSQL and qualify it with a
+Keep the source-based deploy root in the store and qualify it with a
 content epoch for the live manifest token. Every root publication advances
 the epoch; serving-state changes such as audio bakes also advance it.
 Epoch zero retains the bare root for compatibility. Compare the resulting
@@ -33,4 +33,4 @@ The live token is not proof of the bytes in any individual blob; resource
 hashes provide that identity. Publication reconciliation remains
 source-based. All mutations that affect the live manifest need appropriate
 epoch invalidation. See [publication](../domains/publication.md) and
-`src/store/pg.rs` (manifest_root, set_deploy_root, set_chapter_audio).
+`src/store/sql/queries.sql` (publish_move, audio_bake_epoch).

@@ -41,7 +41,7 @@ stories-dev:
 
 # Start only the backend development server.
 dev-server:
-  cargo run --locked -- --port 4159
+  LIVEVIEW_STORE_DIR="${LIVEVIEW_STORE_DIR:-target/dev-store}" cargo run --locked -- --port 4159
 
 # Build the frontend SPA and native bundle.
 build-web: shell
@@ -100,11 +100,9 @@ stories:
   cd web && bun install --frozen-lockfile && bun run stories:build
   cd web && bun run stories:check --chromium "${CHROMIUM:?run just through nix develop}"
 
-# Run the PostgreSQL-backed store tests. Unlike `just test`, a missing
-# DATABASE_URL fails instead of skipping.
-test-db:
-  test -n "${DATABASE_URL:-}" || { echo "test-db needs DATABASE_URL (e.g. postgres:///liveview_test)" >&2; exit 1; }
-  LIVEVIEW_REQUIRE_DB=1 cargo test --locked --bin liveview -- store:: --test-threads=1
+# Only the tests of the store and of publishing; they need no service.
+test-store:
+  cargo test --locked --bin liveview -- store:: sync::
 
 # Check the native dependency graph without requiring an Apple toolchain.
 native-metadata:

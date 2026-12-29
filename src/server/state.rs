@@ -30,10 +30,10 @@ pub struct ApmSink {
     pub token: Option<String>,
 }
 
-/// Server state for the reader, abstracted over its content backend: postgres +
-/// rustfs (deployed) or the filesystem (`liveview preview`). The in-memory
+/// Server state for the reader, abstracted over its content backend: SQLite and
+/// files (deployed) or the filesystem (`liveview preview`). The in-memory
 /// catalog (books → renditions → editions) is reloaded after each `liveview
-/// sync` via pg LISTEN/NOTIFY (deployed) or built once at startup (preview).
+/// sync` when it is noticed (deployed) or built once at startup (preview).
 pub struct AppState {
     /// Live-reload broadcast (a serialized `WsMessage` per send).
     pub tx: broadcast::Sender<String>,

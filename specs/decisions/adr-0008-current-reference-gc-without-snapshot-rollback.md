@@ -8,7 +8,7 @@ description: Decision to collect aged unreferenced server blobs rather than reta
 
 ## Status
 
-Accepted.
+Accepted. [ADR 0014](adr-0014-sqlite-and-plain-files.md) replaces the row lock with a condemned mark and drops the stored DAG nodes; the rest stands.
 
 ## Context
 
@@ -22,4 +22,4 @@ Collect only assets without current chapter, matching speech variant or book art
 
 A revert is a fresh reconciliation of the desired corpus, not a pointer flip to retained historical state. Grace is measured from last registration, not from the moment a reference disappeared. Stale client manifests can reference bodies no longer on the server; local retained bytes may still be readable until adoption of the new DAG.
 
-Evidence: [GC predicate and transaction](../../src/store/pg.rs), [sync reconciliation](../../src/sync/run.rs), and the tests orphan_gc_spares_recently_registered_blobs and prune_keeps_only_the_live_dag in the former. This does not govern local audio cap or app-shell version retention.
+Evidence: [GC predicate](../../src/store/sql/queries.sql) and [its steps](../../src/store/publish.rs), [sync reconciliation](../../src/sync/run.rs), and the test garbage_is_collected_after_its_grace_period. This does not govern local audio cap or app-shell version retention.

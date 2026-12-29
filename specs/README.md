@@ -18,7 +18,7 @@ Run `nix develop -c just spec-check` to validate the specification and documenta
 - [Server and storage](architecture/server-storage.md) — Server delivery, persistence, preview, and HTTP request policy.
 - [Sign-in](architecture/sign-in.md) — Optional sign-in with a Cardea v4 issuer, sessions, route access, and the credentials of each client.
 - [TypeScript](architecture/typescript.md) — How reader TypeScript expresses failures, parsing, dependencies, resources and time, with Effect as the default and its limits.
-- [Web modules](architecture/web-modules.md) — Dependency direction, shared domain modules and acyclic imports across the web reader sources.
+- [Web modules](architecture/web-modules.md) — Layers, composition, state bridging, playback commands and stories for the web reader sources.
 
 ## specs/decisions
 
@@ -35,6 +35,7 @@ Run `nix develop -c just spec-check` to validate the specification and documenta
 - [ADR 0011: Scroll-safe static materials](decisions/adr-0011-scroll-safe-static-materials.md) — Keep scrolling shelf content and overlapping chrome free of live filters and blend modes.
 - [ADR 0012: Optional sign-in with Cardea](decisions/adr-0012-optional-cardea-sign-in.md) — Sign in with Cardea v4 inside LiveView, with server-side sessions in a separate SQLite file.
 - [ADR 0013: Updates that take nothing away](decisions/adr-0013-updates-that-take-nothing-away.md) — Decision to keep serving stored versions until their replacements are stored, and to bound retries.
+- [ADR 0014: SQLite and plain files instead of PostgreSQL and S3](decisions/adr-0014-sqlite-and-plain-files.md) — Decision to keep the server's content and reader state in one SQLite file and plain object files.
 
 ## specs/domains
 

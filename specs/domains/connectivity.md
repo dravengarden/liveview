@@ -53,7 +53,7 @@ The server arbitrates last-write-wins using the original edit timestamp and answ
 - Verified-by: `test:web/src/queue-survives.test.ts::an edit made during a pass is sent instead of the one it replaces`
 - Verified-by: `test:web/src/session-clients.test.ts::a queued write outlives the session and is delivered with the next`
 - Verified-by: `test:web/src/queue-survives.test.ts::an acknowledgement removes no other edit, not even one of the same millisecond`
-- Verified-by: `test:src/store/pg.rs::progress_and_settings_roundtrip`
+- Verified-by: `test:src/store/sqlite.rs::the_newest_progress_and_setting_win`
 
 ### req-cn0007: Retry on recovery
 

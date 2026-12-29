@@ -148,7 +148,7 @@ pub(crate) async fn api_file(
     let content = if matches!(file_type, FileType::Image | FileType::Pdf) {
         String::new()
     } else {
-        // HTML was pre-rendered at sync time and stored in pg.
+        // HTML was pre-rendered at sync time and stored as an object.
         row.html.unwrap_or_default()
     };
     Json(FileContent {
@@ -160,7 +160,7 @@ pub(crate) async fn api_file(
     .into_response()
 }
 
-/// Resolve a chapter's **narration source** over pg: for the text rendition,
+/// Resolve a chapter's **narration source**: for the text rendition,
 /// prefer the distilled `<id>.spoken.md` chapter, else the raw `<id>.md`; for
 /// audio, the `<aid>.spoken.md` chapter IS the script. Returns the chapter +
 /// the served lang (overlay → base).
@@ -283,7 +283,7 @@ pub(crate) async fn api_units(
     }
 }
 
-/// Raw binary (image / PDF) bytes for a chapter, streamed from rustfs.
+/// Raw binary (image / PDF) bytes for a chapter, streamed from the object store.
 pub(crate) async fn api_raw(
     State(state): State<SharedState>,
     Query(query): Query<FileQuery>,

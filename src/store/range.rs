@@ -1,8 +1,8 @@
 //! Single byte-range requests over content-addressed blobs.
 //!
 //! The HTTP `Range` header is parsed before the blob's size is known so a
-//! backend that supports native range reads (S3 `GetObject` with `Range`) can
-//! fetch only the requested bytes instead of the whole object.
+//! backend that reads ranges itself can read only the requested bytes instead of
+//! the whole object.
 
 /// One `Range: bytes=…` request, independent of the object size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,18 +46,6 @@ impl RangeSpec {
             Self::Suffix(n) => Some((total.saturating_sub(n), last)),
         }
     }
-
-    /// The header value that requests this range from an upstream store.
-    pub fn header_value(self) -> String {
-        match self {
-            Self::From { start, end: None } => format!("bytes={start}-"),
-            Self::From {
-                start,
-                end: Some(end),
-            } => format!("bytes={start}-{end}"),
-            Self::Suffix(n) => format!("bytes=-{n}"),
-        }
-    }
 }
 
 /// The result of a ranged blob read.
@@ -94,13 +82,6 @@ impl RangedBlob {
             None => Self::Unsatisfiable { total },
         }
     }
-}
-
-/// Parse an upstream `Content-Range: bytes start-end/total` value.
-pub fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
-    let (span, total) = value.trim().strip_prefix("bytes ")?.split_once('/')?;
-    let (start, end) = span.split_once('-')?;
-    Some((start.parse().ok()?, end.parse().ok()?, total.parse().ok()?))
 }
 
 #[cfg(test)]
@@ -149,13 +130,6 @@ mod tests {
     }
 
     #[test]
-    fn header_value_round_trips() {
-        for value in ["bytes=0-1", "bytes=10-", "bytes=-5"] {
-            assert_eq!(RangeSpec::parse(value).unwrap().header_value(), value);
-        }
-    }
-
-    #[test]
     fn slices_a_loaded_object() {
         let bytes: Vec<u8> = (0..10).collect();
         assert_eq!(
@@ -171,14 +145,5 @@ mod tests {
             RangedBlob::from_full(bytes, RangeSpec::parse("bytes=20-").unwrap()),
             RangedBlob::Unsatisfiable { total: 10 }
         );
-    }
-
-    #[test]
-    fn parses_upstream_content_range() {
-        assert_eq!(
-            parse_content_range("bytes 10-19/4096"),
-            Some((10, 19, 4096))
-        );
-        assert_eq!(parse_content_range("bytes */4096"), None);
     }
 }

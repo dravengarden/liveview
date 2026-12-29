@@ -7,27 +7,42 @@ description: Server delivery, persistence, preview, and HTTP request policy.
 
 ### req-sv0001: Deployed storage boundary
 
-The deployed Axum server MUST load its catalog from PostgreSQL and serve binary
-assets from S3-compatible object storage. Startup requires database and object
-store configuration and successful schema migration and bucket initialization;
-it does not fall back to a local book directory. PostgreSQL holds book, rendition,
-edition, chapter, asset, reading-state and job metadata; textual chapter rows
-hold source and rendered content. See `src/bootstrap.rs` and
-`src/store/schema.sql`.
+The deployed Axum server MUST load its catalog and its content from one store
+directory, `LIVEVIEW_STORE_DIR`: the SQLite file `liveview.db` and the objects
+under `objects/`. It creates what is missing and brings the schema up to date;
+it refuses a schema that it does not know, and it does not fall back to a local
+book directory. SQLite holds book, rendition, edition, chapter, asset,
+reading-state and job rows. A chapter's source and rendered content are one
+compressed object, named by the BLAKE3 hash of its content before compression.
+See `src/bootstrap.rs`, `src/store/sql/schema.sql` and
+[ADR 0014](../decisions/adr-0014-sqlite-and-plain-files.md).
+
+Every write MUST be one batch of statements that applies as a whole or not at
+all, with no read in between, so that the same statements run on Cloudflare D1.
+Acknowledged writes survive a power failure. Reading does not wait for writing.
+The sign-in database is a separate file.
+
+- Verified-by: `test:src/store/db.rs::an_error_undoes_the_whole_batch`
+- Verified-by: `test:src/store/db.rs::every_statement_fits_the_schema`
+- Verified-by: `test:src/store/db.rs::a_file_is_reopened_private_and_a_newer_one_is_refused`
+- Verified-by: `test:src/store/sqlite.rs::a_lost_body_is_an_error_and_not_an_empty_chapter`
 
 ### req-sv0002: Content-addressed bytes
 
 Shared blob writes MUST register an asset by BLAKE3 hash, MIME type and byte
-size before uploading the bytes under that hash. Registration refreshes the
-GC grace window. Artwork routes serve stored bytes rather than a URL-derived
-identity; absent artwork returns 404.
+size before storing the bytes under that hash. Registration refreshes the
+GC grace window; an object that is being deleted cannot be registered, and its
+writer waits until it is gone. An object's file is complete or absent, and never
+changes. Artwork routes serve stored bytes rather than a URL-derived identity;
+absent artwork returns 404.
 
 - Verified-by: `test:src/http/tests.rs::artwork_routes_serve_stored_bytes_and_404_when_absent`
+- Verified-by: `test:src/store/publish.rs::a_condemned_object_is_written_again_only_after_it_is_gone`
 
 ### req-sv0003: Preview delivery
 
 `liveview preview` MUST use the same HTTP router over filesystem content and
-blob adapters, without requiring PostgreSQL or an object store. Preview renders
+blob adapters, without requiring a content store. Preview renders
 local source on demand. Request paths must remain within the book; absolute
 components and traversal are rejected.
 
@@ -88,7 +103,11 @@ are immutable, while entry HTML and the service worker revalidate.
 
 ### req-sv0009: Catalog refresh
 
-After sync, the PostgreSQL reload notification triggers catalog replacement
-and a WebSocket tree update. Because notifications are not durable, the
-listener MUST reload after reconnecting as well as on receipt. Failed reloads
-must not replace the last successfully loaded catalog.
+After sync, the server replaces its catalog and sends a WebSocket tree update.
+It MUST notice every sync by itself, also one that ran while the server started
+or could not read the store: it compares the deployment in the store with the
+one its catalog was loaded from. A failed reload must not replace the last
+successfully loaded catalog, and is tried again.
+
+- Verified-by: `test:src/store/db.rs::a_watch_sees_the_writes_of_others`
+- Verified-by: `test:src/bootstrap.rs::a_running_server_notices_a_sync`
