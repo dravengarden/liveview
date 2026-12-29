@@ -5,6 +5,7 @@ import { NoticeView } from "./notice.view.tsx";
 import { notice } from "./reader.model.ts";
 
 const TEXTS = {
+  unmatched: "reader.unmatched",
   noAudiobook: "audiobook.empty",
   downloadsRemoved: "offline.removedBySystem",
 } as const;

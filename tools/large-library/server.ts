@@ -83,10 +83,10 @@ async function seedPage(origin: string, packs: number): Promise<void> {
 
 const normalized = (url: URL): string => url.pathname + decodeURIComponent(url.search);
 
-export function startLibraryServer(dist: string, port = 0): LibraryServer {
+export function startLibraryServer(dist: string, port = 0, books?: number): LibraryServer {
   const editions = new Map<1 | 2, Library>();
   const editionOf = (edition: 1 | 2): Library => {
-    const known = editions.get(edition) ?? library(edition);
+    const known = editions.get(edition) ?? library(edition, books);
     editions.set(edition, known);
     return known;
   };
@@ -130,8 +130,8 @@ ${seeding("")}.then(() => { document.title = "seeded"; }, (error) => { document.
     requests.push(address);
     if (address.startsWith("/api/")) {
       if (server.held) return new Response("later", { status: 503, headers: open });
-      if (address === "/api/root") return json(JSON.stringify({ protocol_version: 1, root: published.root }));
-      if (address === "/api/dag") return json(dag);
+      if (address === "/api/root?body=2") return json(JSON.stringify({ protocol_version: 1, root: published.root }));
+      if (address === "/api/dag?body=2") return json(dag);
       if (address === "/api/pack" || address.startsWith("/api/pack/")) {
         const lines = packLines(published, address);
         if (lines === undefined) return new Response("no pack", { status: 404, headers: open });

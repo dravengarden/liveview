@@ -1,5 +1,6 @@
 import { ingestDag } from "../audioMediaIndex.ts";
 import { contentReplicaStats } from "./agg.ts";
+import { pwaNetworkAvailable } from "../pwa.ts";
 import { downloadLimits } from "../retry-limits.ts";
 import { serverGate } from "../server-gate.ts";
 import { noteLibraryAnswered, scheduleAdoption } from "./adopt.ts";
@@ -13,6 +14,7 @@ import { applyDag, parseManifest, parseRoot } from "./manifest.ts";
 import { replicaIsOffline, setReplicaOfflineProbe } from "./offline-probe.ts";
 import {
   allPathRecords,
+  indexedRoot,
   normalizeReplicaUrl,
   onPathIndexAdopted,
   onPathsUpdated,
@@ -473,6 +475,10 @@ async function fetchVersion(rec: PathRecord, budget: number): Promise<Response |
 async function fetchUpdate(rec: PathRecord): Promise<void> {
   if (currentReplicaPolicy().mode === "eager") return;
   for (const path of groupPaths(rec)) await fetchListed(path);
+  const page = pathRecord(`${groupPaths(rec)[0]}#document`);
+  if (page) {
+    for (const hash of listedVersion(page).dependencies ?? []) await fetchListed(`@document/${hash}`);
+  }
   const text = pathRecord(rec.path);
   if (text?.kind !== "text" || !text.next) return;
   // The new text is taken over with the images it names. It may have come just
@@ -486,7 +492,7 @@ async function fetchUpdate(rec: PathRecord): Promise<void> {
   }
 }
 
-async function fetchListed(path: string): Promise<void> {
+export async function fetchListed(path: string): Promise<void> {
   const known = pathRecord(path);
   if (!known || known.unlisted) return;
   const version = { path, ...listedVersion(known) };
@@ -577,7 +583,11 @@ async function resolveKeyed(
     const hit = (await copy())?.value;
     if (hit) return new Response(hit, { status: 200 });
   }
-  const budget = replicaFetchBudgetMs(opts);
+  // A stored library needs no metadata refresh in airplane mode. A live
+  // socket overrides a false browser hint. Explicit content misses can
+  // still try the origin, including a first visit without a local root.
+  const defer = opts?.fresh && indexedRoot() && !pwaNetworkAvailable();
+  const budget = defer ? 0 : replicaFetchBudgetMs(opts);
   if (budget <= 0) {
     const local = await copy();
     if (!local) return unreadable504();
@@ -682,10 +692,11 @@ export async function replicaAppliedRoot(): Promise<string | null> {
  *  url-keyed replica cache: a stale cached root would mask a deploy). Null when
  *  offline or on any failure. */
 export async function fetchServerRoot(): Promise<string | null> {
+  if (indexedRoot() && !pwaNetworkAvailable()) return null;
   const budget = replicaFetchBudgetMs();
   if (budget <= 0) return null;
   try {
-    const { response, data } = await fetchAbsolute(absoluteUrl("/api/root"), budget);
+    const { response, data } = await fetchAbsolute(absoluteUrl("/api/root?body=2"), budget);
     if (!response.ok) return null;
     const { root } = parseRoot(new TextDecoder().decode(data));
     noteLibraryAnswered();
@@ -717,7 +728,7 @@ async function runManifestRefresh(): Promise<string> {
   if (current && serverRoot === current) return current;
   try {
     const { response, data } = await fetchAbsolute(
-      absoluteUrl("/api/dag"),
+      absoluteUrl("/api/dag?body=2"),
       REPLICA_DAG_MS,
       // The server's DAG ETag is the quoted deploy root.
       current ? { "If-None-Match": `"${current}"` } : undefined,

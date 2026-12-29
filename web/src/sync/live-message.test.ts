@@ -81,11 +81,16 @@ test("the socket hands on what it understands and only that", async () => {
     const logged: unknown[] = [];
     const realError = console.error;
     console.error = (...args: unknown[]) => void logged.push(args[0]);
+    Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
     const stop = openLiveUpdates({
       onContentUpdate: (...args) => void contents.push(args),
       onTreeUpdate: (tree) => void trees.push(tree),
     });
     try {
+      assert.equal(sockets.length, 0, "an airplane-mode launch waits for a network");
+      Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+      globalThis.dispatchEvent(new Event("online"));
+      assert.equal(sockets.length, 1);
       const push = (message: unknown): void =>
         sockets[0]?.onmessage?.({ data: JSON.stringify(message) });
       push({ type: "ContentUpdate", path: "a.md", lang: "en" });

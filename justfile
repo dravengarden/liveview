@@ -127,6 +127,7 @@ stories:
 # Open chapters of a large made-up library during an update, in WebKit, with this
 # source or with the bundle that --dist names. Needs `nix develop .#webkit` and a quiet machine.
 library-gate *flags: build-web
+  bun tools/large-library/reader.ts {{flags}}
   bun tools/large-library/gate.ts {{flags}}
 
 # Only the tests of the store and of publishing; they need no service.

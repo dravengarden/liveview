@@ -1,5 +1,6 @@
 // The audio switch of each book, as the server and this device's queue have it.
 
+import { isLikelyOffline } from "@/connectivity.ts";
 import { memoryStore, type ReadableStore, type Store } from "@/_store/store.domain.ts";
 import { onPathIndexAdopted } from "@/replica/manifest.ts";
 import { mutationDelivered } from "@/signals.ts";
@@ -52,7 +53,7 @@ function follow(slug: string, book: Followed): () => void {
     if (!stopped && isWorking(book.store.get())) timer = setTimeout(refresh, POLL_MS);
   };
   const refresh = (): void => {
-    if (stopped || document.hidden) return;
+    if (stopped || document.hidden || isLikelyOffline()) return;
     if (asking) {
       again = true;
       return;

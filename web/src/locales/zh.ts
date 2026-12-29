@@ -4,6 +4,10 @@
 import type { Dict } from "./registry.domain.ts";
 
 export const zh: Dict = {
+  "reader.inChapter": "本章目录",
+  "reader.search": "在本章中查找",
+  "reader.noMatch": "未找到匹配内容",
+  "reader.unmatched": "录音与正文不一致，继续播放但不高亮。",
   "speech.title": "音频设置",
   "speech.automatic": "音频自动生成",
   "speech.all": "全部提前生成",

@@ -64,6 +64,7 @@ export type AggKind = typeof AGG_ALL | typeof AGG_AUDIO | typeof AGG_TEXT | type
 
 /** One content resource — same fields as protocol v1 `Resource`. */
 export interface Resource {
+  readonly dependencies?: readonly string[];
   path: string;
   hash: string;
   kind: string;
@@ -91,6 +92,7 @@ export interface BlobRecord {
 
 /** One version of a path's body. */
 export interface BodyVersion {
+  readonly dependencies?: readonly string[];
   hash: string;
   kind: string;
   bytes: number;

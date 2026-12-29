@@ -1,6 +1,7 @@
 // The live WebSocket: the server pushes content, tree, setting, library and
 // audio changes, and announces its app-bundle version on every connect.
 
+import { isLikelyOffline, onConnectivityChange } from "@/connectivity.ts";
 import { BUNDLED, REMOTE } from "@/apiBase.ts";
 import { connectionLost, connectionReady } from "@/connectionStore.ts";
 import { dispatchLibraryUpdate, setLiveSocketConnected } from "@/liveSocket.ts";
@@ -61,7 +62,7 @@ export function openLiveUpdates(
 
   const connect = (): void => {
     // Signed out: the server would refuse the socket. Signing in connects again.
-    if (stopped || needsSignIn(sessionState.get())) return;
+    if (stopped || activeSocket || isLikelyOffline() || needsSignIn(sessionState.get())) return;
 
     // The native shell runs from lvsync://localhost, so its WebSocket must use
     // the backend selected by selectRemote(). Browser/PWA stays same-origin.
@@ -131,6 +132,11 @@ export function openLiveUpdates(
     setLiveSocketConnected(false);
   };
   window.addEventListener("offline", onOffline);
+  // A cold offline launch waits for connectivity instead of attempting
+  // handshakes and probing for a version on each failed attempt.
+  const stopConnectivity = onConnectivityChange(() => {
+    if (!activeSocket && !reconnectTimeout && !isLikelyOffline()) connect();
+  });
   const stopFollowingSession = sessionState.subscribe(() => {
     if (needsSignIn(sessionState.get())) activeSocket?.close();
     else if (activeSocket === null && reconnectTimeout === null) connect();
@@ -139,6 +145,7 @@ export function openLiveUpdates(
 
   return () => {
     stopped = true;
+    stopConnectivity();
     stopFollowingSession();
     window.removeEventListener("offline", onOffline);
     setPwaBackendConnected(false);

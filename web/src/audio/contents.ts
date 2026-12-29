@@ -1,3 +1,4 @@
+import { isLikelyOffline } from "@/connectivity.ts";
 import { voicePreferenceKey } from "./voice-model.domain";
 import type { TreeNode } from "@/types/content.domain";
 import { contentFetch } from "@/native-sync";
@@ -69,7 +70,7 @@ export function watchContents(
   let dirty = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const refresh = async (): Promise<void> => {
-    if (cancelled || document.hidden) return;
+    if (cancelled || document.hidden || isLikelyOffline()) return;
     if (inFlight) { dirty = true; return; }
     clearTimeout(timer);
     inFlight = true;

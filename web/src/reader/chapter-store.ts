@@ -7,6 +7,7 @@ import { contentFetch } from "@/native-sync";
 import { resolveFirstChapter } from "@/readerTree";
 import type { FileType } from "@/types/content.domain";
 import { type ChapterRequest, type ChapterState, NO_CHAPTER } from "./chapter.domain.ts";
+import { openPublished } from "./published.ts";
 import { loadChapter } from "./chapter.ts";
 
 export interface ChapterStore {
@@ -50,11 +51,24 @@ export function createChapterStore(redirect: (req: ChapterRequest) => void): Cha
     shown.set((prev) => ({ ...prev, ...next }));
   // The edition actually shown, for matching live pushes.
   let shownLang = "";
+  let release = (): void => undefined;
 
   return {
     shown,
     load: async (req, current) => {
-      patch({ error: null });
+      if (shown.get().error) patch({ error: null });
+      const ready = await openPublished(req);
+      if (!current()) {
+        ready?.dispose();
+        return;
+      }
+      if (ready) {
+        release();
+        release = ready.dispose;
+        shownLang = req.lang;
+        patch({ fileType: "markdown", content: ready.html, published: ready.page, untranslated: null });
+        return;
+      }
       const outcome = await loadChapter(req, {
         fetch: (url) =>
           withLimit(() => fetchChapterResponse(url, contentFetch, isLikelyOffline), CHAPTER_LIMIT_MS, "The chapter"),
@@ -76,7 +90,9 @@ export function createChapterStore(redirect: (req: ChapterRequest) => void): Cha
           shownLang = outcome.data.lang;
           crossFade(() => {
             if (!current()) return;
+            release();
             patch({
+              published: undefined,
               fileType: outcome.data.file_type,
               content: outcome.data.content,
               untranslated: outcome.untranslated,
@@ -84,10 +100,10 @@ export function createChapterStore(redirect: (req: ChapterRequest) => void): Cha
           });
       }
     },
-    reset: () => patch({ content: null, untranslated: null }),
+    reset: () => { release(); patch({ content: null, published: undefined, untranslated: null }); },
     clearUntranslated: () => patch({ untranslated: null }),
     applyLive: (lang, fileType, content) => {
-      if (lang === shownLang) patch({ fileType, content });
+      if (lang === shownLang && !shown.get().published) patch({ fileType, content });
     },
   };
 }

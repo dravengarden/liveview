@@ -32,6 +32,9 @@ import {
   LatexDocument,
   LatexWithoutTypesetter,
   LoadingChapter,
+  LegacyChapter,
+  IncompleteChapter,
+  StaticChapter,
   NewerInteractive,
   NothingOpen,
   OpenChapter,
@@ -71,6 +74,15 @@ export const ChapterHuge = meta.story({
 });
 export const ChapterLoading = meta.story({
   ...scene({ fixtureName: "loading-chapter", fixtures: LoadingChapter }),
+});
+export const Legacy = meta.story({
+  ...scene({ fixtureName: "version-one", fixtures: LegacyChapter }),
+});
+export const Incomplete = meta.story({
+  ...scene({ fixtureName: "incomplete-download", fixtures: IncompleteChapter }),
+});
+export const BrokenComponent = meta.story({
+  ...scene({ fixtureName: "broken-component", fixtures: StaticChapter }),
 });
 export const Offline = meta.story({
   ...scene({ fixtureName: "offline", fixtures: ChapterOffline }),

@@ -1,5 +1,6 @@
 /** A transient message over the reader. */
 export type Notice =
+  | { readonly kind: "unmatched" }
   /** The listen button led to no chapters (they were removed after the book
    *  list loaded): say so instead of leaving a silent dead tap. */
   | { readonly kind: "noAudiobook" }

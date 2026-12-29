@@ -9,6 +9,8 @@ import { createReactions, domHost } from "./dom-host.ts";
 import { enrichArticle, followRootTheme } from "./enrich.ts";
 import { createChapterImages, wireFigures } from "./figures.ts";
 import type { ReadAlong } from "./read-along.ts";
+import { destination, remember, restorePlace, revealBlock, searchBlocks } from "./places.ts";
+import { mountPublished } from "./published.ts";
 import { holdWakeLock } from "./wake-lock.ts";
 import type { Article } from "./reader.service.ts";
 
@@ -66,8 +68,12 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
 
   const update = (
     el: HTMLElement,
-    { html, fences, path, edition, section, narrated }: ArticleInput,
+    { html, fences, path, edition, section, narrated, published }: ArticleInput,
   ): void => {
+    const root = published ? el.querySelector<HTMLElement>(".doc") : null;
+    const position = `lv.block:${edition.rendition}:${edition.lang}:${path}`;
+    const find = (id: string): Element | null =>
+      root ? destination(root, id) : document.getElementById(id);
     const redraw = (): void => {
       drawing += 1;
       if (scroller.current === el && input) update(el, input);
@@ -86,9 +92,9 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
 
     // The section that the link to this chapter named, until the reader moves on
     // from it. Null while the previous chapter's text is still on the page.
-    const namedSection = (): HTMLElement | null =>
+    const namedSection = (): Element | null =>
       section !== undefined && !moved && shown?.path === path
-        ? document.getElementById(section)
+        ? find(section)
         : null;
     // Read-along owns the scroll while it is narrating this chapter and following.
     const followsVoice = (): boolean => narrated && deps.readAlong.following.get();
@@ -111,8 +117,12 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
           return;
         }
         // Read each time: the server's row may come just after the chapter.
-        const ratio = deps.savedScroll(path) ?? 0;
-        el.scrollTop = max > 0 ? ratio * max : 0;
+        const share = deps.savedScroll(path);
+        const ratio = share ?? 0;
+        if (!root || share === undefined || !restorePlace(root, el, position, ratio)) {
+          el.scrollTop = max > 0 ? ratio * max : 0;
+          if (root && share !== undefined) remember(root, el, position, ratio);
+        }
         placed = offset();
         showProgress(ratio);
       };
@@ -126,6 +136,11 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
           else run();
         }, ms));
       };
+      if (root) {
+        apply();
+        restoring = false;
+        return;
+      }
       later(apply, 250);
       later(apply, 600);
       later(() => {
@@ -151,6 +166,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
       unsaved = false;
       const ratio = Math.min(1, Math.max(0, el.scrollTop / max));
       showProgress(ratio);
+      if (root) remember(root, el, position, ratio);
       deps.saveScroll(path, ratio);
     };
 
@@ -159,7 +175,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
       // the screen for minutes.
       { on: [], run: holdWakeLock },
       { on: [], run: () => deps.readAlong.attach(el) },
-      { on: [html], run: () => enrichArticle(el, redraw) },
+      { on: [html, published], run: () => published ? mountPublished(el, published, path) : enrichArticle(el, redraw) },
       {
         on: [html, fences],
         run: () => {
@@ -169,7 +185,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
           }));
         },
       },
-      { on: [], run: () => followRootTheme(el, redraw) },
+      { on: [published], run: () => published ? undefined : followRootTheme(el, redraw) },
       {
         // As long as the text itself: a redraw must not load its images again.
         on: [html],
@@ -179,8 +195,9 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
         },
       },
       {
-        on: [html, path, drawing],
+        on: [html, path, drawing, published],
         run: () => {
+          if (published) { figures.set(NO_FIGURES); return undefined; }
           const body = el.querySelector<HTMLElement>(".markdown-body");
           if (!body) return undefined;
           const { gallery, dispose } = wireFigures(body, path, images, openFigure.set);
@@ -209,7 +226,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
         // Progress persistence is deliberately NOT part of the display-frame
         // path: modern WebKit emits `scrollend`, so the hot scroll path stays
         // entirely native. Older engines get a small trailing debounce.
-        on: [path],
+        on: [path, published],
         run: () => {
           let timer: number | undefined;
           const fallbackScroll = (): void => {
@@ -247,7 +264,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
       {
         // The server may answer long after the chapter has opened. Its position
         // still counts while the reader has not moved, and never moves one who has.
-        on: [path],
+        on: [path, published],
         run: () => {
           let timer: ReturnType<typeof setTimeout> | undefined;
           const arrive = (): void => {
@@ -277,7 +294,7 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
       },
       {
         // Restore the saved position when a document opens.
-        on: [html, path],
+        on: [html, path, section, published],
         run: () => {
           if (shown?.path !== path && shown?.html !== html) {
             moved = false;
@@ -292,12 +309,12 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
           // the top instead of a stale saved position. A manual scroll flips
           // following off, after which a normal open restores again. Not an input
           // of this effect, so toggling follow never yanks a reader back.
-          if (!followsVoice()) restore();
+          if (shown?.path === path && !followsVoice()) restore();
           return () => stopRestoring();
         },
       },
       {
-        on: [path],
+        on: [path, published],
         run: () => {
           const onClick = (e: MouseEvent): void => {
             const href = (e.target as HTMLElement).closest("a")?.getAttribute("href");
@@ -306,13 +323,35 @@ export function createArticleHost(deps: ArticleDeps): ArticleHost {
             if (target.kind === "external") return;
             e.preventDefault();
             if (target.kind === "anchor") {
-              document.getElementById(target.id)?.scrollIntoView({ behavior: "smooth" });
+              tools?.removeAttribute("open");
+              find(target.id)?.scrollIntoView({ behavior: "smooth" });
             } else if (target.kind === "chapter") {
               deps.openChapter(target.path, target.section);
             }
           };
+          const tools = root && el.querySelector<HTMLDetailsElement>("[data-chapter-tools]");
+          const search = (event: Event): void => {
+            event.preventDefault();
+            if (!root || !tools) return;
+            const field = tools.querySelector("input");
+            const notice = tools.querySelector("output");
+            const hit = searchBlocks(root, field?.value ?? "");
+            if (notice) notice.hidden = !!hit;
+            if (!hit) return;
+            tools.open = false;
+            hit.scrollIntoView({ block: "center" });
+          };
+          tools?.addEventListener("submit", search);
+          const match = (event: Event): void => {
+            if (root && event.target instanceof Element) revealBlock(root, event.target);
+          };
           el.addEventListener("click", onClick);
-          return () => el.removeEventListener("click", onClick);
+          root?.addEventListener("beforematch", match);
+          return () => {
+            el.removeEventListener("click", onClick);
+            root?.removeEventListener("beforematch", match);
+            tools?.removeEventListener("submit", search);
+          };
         },
       },
     ]);

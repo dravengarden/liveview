@@ -69,6 +69,7 @@ const Reader = Layer.unwrap(Effect.sync(() => {
   const readAlong = createReadAlong({
     seekToSentence: enginePort.commands.seekToSentence,
     buzz: () => haptic("medium"),
+    unmatched: () => notices.set({ kind: "unmatched" }),
   });
   const article = createArticleHost({
     savedScroll: progress.savedScroll,

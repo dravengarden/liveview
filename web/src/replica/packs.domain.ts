@@ -27,7 +27,7 @@ export interface FillStep {
 }
 
 /** What a reader needs first: the way into a book, its card, its text. */
-const FILL_ORDER = ["list", "card-backdrop", "text", "spoken", "units", "marks"];
+const FILL_ORDER = ["list", "card-backdrop", "dependency", "document", "text", "spoken", "units", "marks"];
 const TEXT_RANK = FILL_ORDER.indexOf("text");
 
 function fillRank(kind: string): number {

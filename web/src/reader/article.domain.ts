@@ -16,7 +16,14 @@ export interface Figure {
 }
 
 /** A chapter's HTML with its Interactive View fences taken out. */
+export interface Published {
+  readonly hash: string;
+  readonly lang: string;
+  readonly outline: readonly { readonly text: string; readonly block: string }[];
+}
+
 export interface ArticleHtml {
+  readonly published?: Published | undefined;
   /** One HTML string with an empty placeholder per fence. */
   readonly html: string;
   /** The JSON of each fence; fence `i` belongs in `[data-iv-slot="i"]`. */

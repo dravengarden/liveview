@@ -2,6 +2,8 @@ import { memo, type ReactNode, type RefCallback, useMemo } from "react";
 import { Box } from "@mui/material";
 
 export interface MarkdownArticleProps {
+  readonly labels?: { readonly contents: string; readonly search: string; readonly missing: string };
+  readonly published?: import("./article.domain.ts").Published | undefined;
   /** Server-rendered markdown. Empty shows an empty page. */
   readonly html: string;
   /** Fixed comfortable column cap in px (centred). */
@@ -29,6 +31,8 @@ export interface MarkdownArticleProps {
  *  write it again, or it would wipe what `mountArticle` drew into it. */
 export const MarkdownArticle = memo(function MarkdownArticle({
   html,
+  published,
+  labels,
   columnWidth,
   contentMaxWidth,
   lineHeight,
@@ -166,7 +170,46 @@ export const MarkdownArticle = memo(function MarkdownArticle({
           /* One node (fence placeholders included) — keeps the structure the
             read-along highlight + sourcepos anchors depend on. */
         }
-        <Box className="markdown-body" sx={innerSx} dangerouslySetInnerHTML={inner} />
+        {published && labels && (
+          <Box
+            key={`tools-${published.hash}`}
+            component="details"
+            data-chapter-tools=""
+            sx={{
+              maxWidth: columnWidth, mx: "auto", mb: 1.5, fontSize: "0.875rem", color: "text.secondary",
+              "& summary": { cursor: "pointer", width: "fit-content" },
+              "& a": { display: "block", py: 0.75, color: "text.primary" },
+              "& input": { p: 1, my: 1, width: "100%", font: "inherit", color: "inherit",
+                bgcolor: "background.paper", border: 1, borderRadius: 1, borderColor: "divider" },
+            }}
+          >
+            <summary>{labels.contents}</summary>
+            <form role="search">
+              <input type="search" aria-label={labels.search} placeholder={labels.search} required />
+              <output hidden>{labels.missing}</output>
+            </form>
+            <nav aria-label={labels.contents}>
+              {published.outline.map(({ block, text }) => <a key={block} href={`#${block}`}>{text}</a>)}
+            </nav>
+          </Box>
+        )}
+        <Box
+          key={published?.hash}
+          className={published ? "doc" : "markdown-body"}
+          lang={published?.lang}
+          sx={published ? { ...innerSx, "--doc-leading": String(lineHeight), "--doc-font": "var(--lv-reading-font, system-ui)",
+            "--doc-page": "var(--lv-page-bg)", color: "text.primary",
+            "& h1": { fontSize: "var(--doc-h1)" },
+            "& h2": { fontSize: "var(--doc-h2)" },
+            "& h3": { fontSize: "var(--doc-h3)" },
+            // Lay out the opening blocks in full. Estimating their height can
+            // move visible headings when the browser first paints the chapter.
+            ...(html.length > 100_000 ? { "& > :is(p, div, ul, ol, blockquote, figure):nth-child(n+10)": {
+              contentVisibility: "auto", containIntrinsicBlockSize: "auto 5em",
+            } } : {}),
+          } : innerSx}
+          dangerouslySetInnerHTML={inner}
+        />
         {embeds}
         {footer && (
           <Box sx={{ maxWidth: `${columnWidth}px`, mx: "auto" }}>

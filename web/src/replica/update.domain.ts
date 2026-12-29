@@ -14,7 +14,7 @@ export function listedVersion(rec: PathRecord): BodyVersion {
 
 const isMedia = (kind: string): boolean => kind === "audio" || kind === "marks";
 const isChapterText = (kind: string): boolean =>
-  kind === "text" || kind === "spoken" || kind === "units";
+  kind === "document" || kind === "text" || kind === "spoken" || kind === "units";
 /** What a reader opens a book and a chapter through. */
 const isReading = (kind: string): boolean => kind === "list" || isChapterText(kind);
 
@@ -37,7 +37,7 @@ export function chapterOf(path: string): string {
 export function groupPaths(rec: Pick<PathRecord, "path" | "kind">): readonly string[] {
   if (isChapterText(rec.kind)) {
     const doc = withoutFragment(rec.path);
-    return [doc, `${doc}#spoken`, `${doc}#units`];
+    return [doc, `${doc}#spoken`, `${doc}#units`, `${doc}#document`];
   }
   if (isMedia(rec.kind)) {
     const doc = withoutFragment(rec.path);
@@ -110,12 +110,12 @@ export function planUpdate(
   // What the last update left ready is what this device has now.
   const previous = applied(before, settle(before, stored, options).changes);
   const records = new Map<string, PathRecord>();
-  for (const { path, hash, kind, bytes, url } of resources) {
-    const listed: PathRecord = { path, hash, kind, bytes, url };
+  for (const listed of resources) {
+    const { path, hash, ...rest } = listed;
     const old = previous.get(path);
     const kept = old !== undefined && old.hash !== hash &&
       groupStored(groupMembers(previous, old), stored);
-    records.set(path, kept ? { ...served(previous, old), next: { hash, kind, bytes, url } } : listed);
+    records.set(path, kept ? { ...served(previous, old), next: { hash, ...rest } } : listed);
   }
   for (const [path, old] of previous) {
     if (records.has(path)) continue;
@@ -144,7 +144,7 @@ export function applied(
 function served(previous: ReadonlyMap<string, PathRecord>, old: PathRecord): PathRecord {
   const { path, hash, kind, bytes, url } = old;
   const madeFor = isMedia(kind) ? old.madeFor ?? transcriptHash(previous, path) : undefined;
-  return { path, hash, kind, bytes, url, ...(madeFor === undefined ? {} : { madeFor }) };
+  return { path, hash, kind, bytes, url, ...(old.dependencies ? { dependencies: old.dependencies } : {}), ...(madeFor === undefined ? {} : { madeFor }) };
 }
 
 export interface PathChange {
@@ -202,11 +202,15 @@ export function settle(
     // The rest of a group is of no use without its text or its recording.
     const leader = members.find(({ kind }) => kind === "text" || kind === "audio");
     const orphaned = leader?.next !== undefined && !stored(leader.hash) && stored(leader.next.hash);
-    const ready = orphaned || !groupStored(members, stored) || listed.every((member) => {
+    const completeDocument = listed.every((member) => {
+      const version = listedVersion(member);
+      return version.kind !== "document" || (stored(version.hash) && version.dependencies?.every(stored));
+    });
+    const ready = completeDocument && (orphaned || !groupStored(members, stored) || listed.every((member) => {
       const { hash, kind } = listedVersion(member);
       if (kind === "text") return stored(hash) && imagesHere(files, member.path, hash, stored, options);
       return stored(hash) || (isChapterText(kind) && options.givenUp(hash));
-    });
+    }));
     if (!ready) {
       readingWaits ||= isReading(rec.kind);
       continue;
@@ -219,6 +223,13 @@ export function settle(
   if (lists.length > 0 && options.complete && replacementsMissing(records, files, stored, options)) readingWaits = true;
   else changes.push(...lists);
   if (readingWaits) return { changes };
+  // A publisher can turn V2 off while this device holds only the rendered
+  // document. Keep its dependencies too, in any iteration order.
+  for (const rec of records.values()) {
+    if (!rec.unlisted || rec.kind !== "document") continue;
+    const chapter = records.get(chapterOf(rec.path));
+    if (chapter && !chapter.unlisted && !stored(listedVersion(chapter).hash)) return { changes };
+  }
   // Everything a reader navigates by is current: what only the old lists and
   // chapters led to can go. Audio stays while its chapter is in the library.
   for (const rec of records.values()) {

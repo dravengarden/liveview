@@ -178,6 +178,11 @@ and hashes. Unknown dimensions are null. Verify the uncompressed body before
 storing it. Keep the old chapter available until every required dependency
 of the new one is stored.
 
+The capable DAG also includes `legacy` with the hash, byte count and URL
+of the version 1 file response. The replica stores this at the ordinary text
+path, the rendered body at the path with `#document` appended, and shared
+dependencies once by hash. A reader rollback still finds version 1.
+
 The DAG entry and manifest document also give a separate `blocks` descriptor
 with `hash`, `bytes` and `url`. Its hash matches `blocksHash`. Fetch it on demand
 for the renderer's exact block index (contract, language and records including

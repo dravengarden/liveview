@@ -36,7 +36,7 @@ const WORDS = (
 ).split(" ");
 
 const encoder = new TextEncoder();
-const digest = (body: string): string => bytesToHex(blake3(encoder.encode(body)));
+export const digest = (body: string): string => bytesToHex(blake3(encoder.encode(body)));
 
 /** Deterministic and quick; the words only have to differ. */
 function words(seed: number, size: number): string {
@@ -149,8 +149,8 @@ function listFiles(editions: readonly number[]): PublishedBody[] {
 }
 
 /** The library as it was downloaded (1), or after half of its books changed (2). */
-export function library(edition: 1 | 2): Library {
-  const editions = Array.from({ length: BOOKS }, (_, at) => at < CHANGED_BOOKS ? edition : 1);
+export function library(edition: 1 | 2, count = BOOKS): Library {
+  const editions = Array.from({ length: count }, (_, at) => at < CHANGED_BOOKS ? edition : 1);
   return {
     root: `root-${edition}`,
     files: [...editions.flatMap((of, at) => bookFiles(at + 1, of)), ...listFiles(editions)],

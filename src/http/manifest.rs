@@ -358,6 +358,10 @@ pub(crate) async fn api_dag(
             if let Some(mut page) = pages.remove(&doc) {
                 page["path"] = doc.clone().into();
                 page["kind"] = "text".into();
+                // Keep the legacy path usable during a download and after a reader rollback.
+                page["legacy"] = serde_json::json!({
+                    "hash":hashes.text,"bytes":c.html_bytes.unwrap_or(0),"url":format!("/api/file?{q}")
+                });
                 resources.push(page);
             } else {
                 resources.push(serde_json::json!({
