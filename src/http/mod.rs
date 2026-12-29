@@ -675,7 +675,7 @@ pub(crate) async fn serve_app(app: Router, host: String, port: Option<u16>, shou
 
     tracing::info!(name: "server.listening", port = local_addr.port(), "Server running at {url}");
 
-    axum::serve(listener, app.into_make_service())
-        .await
-        .expect("Server error");
+    // Sign-in counts by the address of the connection.
+    let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    axum::serve(listener, service).await.expect("Server error");
 }

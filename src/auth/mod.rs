@@ -10,6 +10,7 @@ mod hybrid;
 mod issuer;
 #[cfg(test)]
 pub(crate) mod local_issuer;
+mod proxies;
 mod sqlite;
 mod store;
 
@@ -20,7 +21,8 @@ pub(crate) use store::{AppRequest, Session, SessionKind, StoreError};
 use cardea::{Client, Expected, random_id, sha256};
 use hybrid::decode_exact;
 use issuer::{HttpIssuer, Issuer};
-use store::{Approval, AuthStore, NewSession, NewSignIn, SignIn};
+use proxies::Proxies;
+use store::{Allowance, Approval, AuthStore, NewSession, NewSignIn, SignIn};
 
 /// The issuer keeps a request for 300 s and an opened one for up to 300 s more.
 pub(crate) const SIGN_IN_LIFETIME: i64 = 660;
@@ -28,6 +30,13 @@ pub(crate) const SIGN_IN_LIFETIME: i64 = 660;
 /// anyone can press "sign in". So stay below its limit of five in five minutes.
 const START_WINDOW: i64 = 300;
 const START_LIMIT: i64 = 4;
+/// On a public address strangers press it too. One address gets two starts, so that
+/// one of them cannot keep out a new device; all strangers together get three, so that
+/// one is always left for the browsers that signed in before.
+const STRANGERS_LIMIT: i64 = 3;
+const EACH_STRANGER_LIMIT: i64 = 2;
+/// How long a browser is known after a sign-in: the most that browsers keep a cookie.
+pub(crate) const MARKER_LIFETIME: i64 = 400 * 86_400;
 /// How long the app has to collect its session after the browser finished.
 const HANDOFF_LIFETIME: i64 = 60;
 /// Write a session's last use at most this often.
@@ -67,6 +76,13 @@ impl From<StoreError> for Failure {
     }
 }
 
+/// Who starts a sign-in, to count by.
+pub(crate) struct Starter<'a> {
+    pub(crate) client: String,
+    /// The marker of an earlier sign-in, as the browser presents it.
+    pub(crate) marker: Option<&'a str>,
+}
+
 /// A started sign-in: the ID that binds it to this browser, and where to go.
 pub(crate) struct Started {
     pub(crate) id: String,
@@ -94,6 +110,7 @@ pub(crate) struct Auth {
     pub(crate) public_origin: String,
     pub(crate) session_max: i64,
     session_idle: i64,
+    pub(crate) proxies: Proxies,
 }
 
 impl Auth {
@@ -111,6 +128,7 @@ impl Auth {
             public_origin: config.public_origin,
             session_max: config.session_max,
             session_idle: config.session_idle,
+            proxies: config.proxies,
         }
     }
 
@@ -118,6 +136,7 @@ impl Auth {
         &self,
         return_to: &str,
         app: Option<AppRequest>,
+        starter: Starter<'_>,
         now: i64,
     ) -> Result<Started, Failure> {
         if let Err(error) = self.store.prune(now).await {
@@ -135,11 +154,17 @@ impl Auth {
                     verifier: verifier.clone(),
                     return_to: return_to.into(),
                     app,
+                    client: starter.client,
+                    marker_hash: starter.marker.map(|marker| sha256(marker.as_bytes())),
                     created_at: now,
                     expires_at: now + SIGN_IN_LIFETIME,
                 },
-                now - START_WINDOW,
-                START_LIMIT,
+                Allowance {
+                    since: now - START_WINDOW,
+                    total: START_LIMIT,
+                    strangers: STRANGERS_LIMIT,
+                    each_stranger: EACH_STRANGER_LIMIT,
+                },
             )
             .await?;
         if !begun {
@@ -212,6 +237,20 @@ impl Auth {
             token,
             return_to: sign_in.return_to,
         })
+    }
+
+    /// A new marker for a browser whose sign-in finished. None when it could not be
+    /// kept: the sign-in stands without it.
+    pub(crate) async fn remember(&self, now: i64) -> Option<String> {
+        let marker = random_id::<32>();
+        let kept = self
+            .store
+            .remember(&sha256(marker.as_bytes()), now + MARKER_LIFETIME)
+            .await;
+        if let Err(error) = &kept {
+            tracing::warn!(error = %error.0, "browser was not remembered");
+        }
+        kept.is_ok().then_some(marker)
     }
 
     /// The browser came back with an error instead of a code. Only the browser that

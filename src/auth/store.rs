@@ -24,8 +24,24 @@ pub struct NewSignIn {
     pub verifier: String,
     pub return_to: String,
     pub app: Option<AppRequest>,
+    /// Whose start this is, to count by.
+    pub client: String,
+    /// What a browser that signed in before presents.
+    pub marker_hash: Option<String>,
     pub created_at: i64,
     pub expires_at: i64,
+}
+
+/// How many sign-ins may start after `since`.
+#[derive(Clone, Copy)]
+pub struct Allowance {
+    pub since: i64,
+    /// Everyone together.
+    pub total: i64,
+    /// All browsers without a marker. Less than `total`: the rest is for those with one.
+    pub strangers: i64,
+    /// One client without a marker.
+    pub each_stranger: i64,
 }
 
 /// A sign-in taken out of the store by its callback.
@@ -83,8 +99,11 @@ pub struct Session {
 
 #[async_trait]
 pub trait AuthStore: Send + Sync {
-    /// Record a sign-in, unless `limit` were already started after `since`.
-    async fn begin(&self, sign_in: NewSignIn, since: i64, limit: i64) -> StoreResult<bool>;
+    /// Record a sign-in, unless that would exceed the allowance.
+    async fn begin(&self, sign_in: NewSignIn, allowance: Allowance) -> StoreResult<bool>;
+    /// Know a browser by its marker until `expires_at`. It gives nothing but the
+    /// larger allowance.
+    async fn remember(&self, marker_hash: &str, expires_at: i64) -> StoreResult<()>;
     /// Bind the issuer's request to a sign-in that has none.
     async fn bind_request(&self, id_hash: &str, request_id: &str) -> StoreResult<bool>;
     /// Take a sign-in, once.
@@ -114,7 +133,8 @@ pub trait AuthStore: Send + Sync {
     /// Every session that can still be used, newest first.
     async fn sessions(&self, now: i64) -> StoreResult<Vec<Session>>;
     async fn revoke(&self, id: &str, now: i64) -> StoreResult<bool>;
-    /// Revoke every session, and whatever could still become one.
+    /// Revoke every session, and whatever could still become one, and forget every
+    /// marker: a lost device could use up the allowance with its own.
     async fn revoke_all(&self, now: i64) -> StoreResult<u64>;
     /// Forget what no longer decides anything.
     async fn prune(&self, now: i64) -> StoreResult<()>;

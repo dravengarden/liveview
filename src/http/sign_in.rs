@@ -3,13 +3,19 @@
 use super::access::{Access, Gate, Routes, SESSION_COOKIE, cookie};
 use super::*;
 use crate::auth::{
-    AppRequest, Failure, Finished, SIGN_IN_LIFETIME, Session, SessionKind, StoreError, escape,
-    is_token, now,
+    AppRequest, Failure, Finished, MARKER_LIFETIME, SIGN_IN_LIFETIME, Session, SessionKind,
+    Starter, StoreError, escape, is_token, now,
 };
+use axum::extract::ConnectInfo;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 /// Binds a sign-in to the browser that started it.
 const SIGN_IN_COOKIE: &str = "__Host-liveview_signin";
+/// Says that this browser signed in before. It opens nothing; `/auth/start` keeps part
+/// of its allowance for browsers that have one. An app's sign-in runs in the system's
+/// browser session, which shares only cookies with a lifetime.
+const KNOWN_COOKIE: &str = "__Host-liveview_known";
 /// Marks the sign-in of an app, so that even an expired one returns to the app.
 const APP_MARK: &str = "app.";
 /// Where the system browser session gives control back to the app. Only that
@@ -123,6 +129,7 @@ struct Start {
 /// `GET /auth/start`: a page navigation, not something another page can embed.
 async fn start(
     Extension(gate): Extension<Arc<Gate>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Query(query): Query<Start>,
     headers: HeaderMap,
 ) -> Response {
@@ -144,9 +151,23 @@ async fn start(
     };
     let is_app = app.is_some();
     let return_to = query.return_to.filter(|path| local_path(path));
+    let forwarded: Vec<&str> = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        // A line that is no text ends the reading, like any other that names nobody.
+        .map(|line| line.to_str().unwrap_or_default())
+        .collect();
+    let marker = cookie(&headers, KNOWN_COOKIE);
+    let starter = Starter {
+        client: gate.auth.proxies.client(
+            peer.map(|Extension(ConnectInfo(peer))| peer.ip()),
+            forwarded.into_iter(),
+        ),
+        marker: marker.as_deref(),
+    };
     match gate
         .auth
-        .start(return_to.as_deref().unwrap_or("/"), app, now())
+        .start(return_to.as_deref().unwrap_or("/"), app, starter, now())
         .await
     {
         Ok(started) => {
@@ -206,23 +227,28 @@ async fn callback(
             .fail(id, &state, &error.unwrap_or_default(), now())
             .await),
     };
+    let mut cookies = vec![done];
+    if finished.is_ok()
+        && let Some(marker) = gate.auth.remember(now()).await
+    {
+        // Lax: it must also come along when the app opens the page.
+        cookies.push(set_cookie(KNOWN_COOKIE, &marker, MARKER_LIFETIME, "Lax"));
+    }
     match finished {
-        Ok(Finished::Browser { token, return_to }) => leave(
-            &return_to,
-            [
-                done,
-                set_cookie(SESSION_COOKIE, &token, gate.auth.session_max, "Strict"),
-            ],
-        ),
+        Ok(Finished::Browser { token, return_to }) => {
+            let max_age = gate.auth.session_max;
+            cookies.push(set_cookie(SESSION_COOKIE, &token, max_age, "Strict"));
+            leave(&return_to, cookies)
+        }
         Ok(Finished::App { code, state }) => leave(
             &format!(
                 "{APP_CALLBACK}?code={}&state={}",
                 escape(&code),
                 escape(&state)
             ),
-            [done],
+            cookies,
         ),
-        Err(failure) => failed(app, failure, [done]),
+        Err(failure) => failed(app, failure, cookies),
     }
 }
 
