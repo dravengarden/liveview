@@ -109,7 +109,8 @@ export function createConnectionStore(opts: ConnectionStoreOptions): ConnectionS
   // foreground. A change means the server was redeployed under a now-stale tab.
   let knownVersion: string | undefined = undefined;
 
-  async function probeVersion(): Promise<void> {
+  async function probeVersion(connected = false): Promise<void> {
+    if (!connected && globalThis.navigator?.onLine === false) return;
     let probed: string | undefined = undefined;
     try {
       const res = await globalThis.fetch(versionUrl, { cache: "no-store" });
@@ -156,7 +157,7 @@ export function createConnectionStore(opts: ConnectionStoreOptions): ConnectionS
         }
       }, reconnectedDismissMs);
     }
-    void probeVersion();
+    void probeVersion(true);
   }
 
   // Called by the app on close. Raises the red banner once retries have failed
@@ -219,6 +220,8 @@ export function createConnectionStore(opts: ConnectionStoreOptions): ConnectionS
   // can land AFTER a redeploy — the tab then records the NEW build id while running
   // the OLD bundle and never detects a change → "reconnected but didn't reload")
   // closes that race: any later /version change is a genuine redeploy → reload.
+  // A cached offline launch has no server version to capture. The first
+  // successful socket connection probes again even with a stale hint.
   void probeVersion();
 
   return {

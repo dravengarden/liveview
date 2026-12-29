@@ -191,7 +191,7 @@ async function story(
     const begun = Date.now();
     await page.goto(server.origin);
     if (update) {
-      while (!server.requests.includes("/api/dag")) {
+      while (!server.requests.includes("/api/dag?body=2")) {
         if (Date.now() - begun > UPDATE_LIMIT_MS) throw new Error("the app never asked for the manifest");
         await Bun.sleep(10);
       }

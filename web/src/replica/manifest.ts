@@ -60,6 +60,14 @@ export function parseRoot(json: string): { protocol_version: number; root: strin
   return { protocol_version, root: rec["root"] };
 }
 
+function address(value: unknown): Pick<Resource, "hash" | "url" | "bytes"> {
+  if (value && typeof value === "object" && "hash" in value && typeof value.hash === "string" &&
+    "url" in value && typeof value.url === "string" && "bytes" in value && typeof value.bytes === "number") {
+    return { hash: value.hash, bytes: value.bytes, url: value.url };
+  }
+  throw new Error("Invalid chapter address");
+}
+
 export function parseManifest(json: string): Manifest {
   const raw: unknown = JSON.parse(json);
   if (!raw || typeof raw !== "object") {
@@ -78,6 +86,7 @@ export function parseManifest(json: string): Manifest {
     throw new Error("manifest parse: missing resources");
   }
   const resources: Resource[] = [];
+  const dependencies = new Set<string>();
   for (const item of resourcesIn) {
     // An entry that cannot be read would look like a resource the server
     // dropped, so nothing of such a manifest is applied.
@@ -92,6 +101,25 @@ export function parseManifest(json: string): Manifest {
       throw new Error("manifest parse: bad resource");
     }
     const bytes = typeof r["bytes"] === "number" ? r["bytes"] : 0;
+    if (r["kind"] === "text" && r["v"] === 2) {
+      const path = r["path"];
+      const legacy = address(r["legacy"]);
+      if (!legacy.url.startsWith("/api/file?") || !Array.isArray(r["resources"])) throw new Error("Invalid chapter");
+      resources.push({ path, kind: "text", ...legacy });
+      const hashes: string[] = [];
+      for (const file of r["resources"]) {
+        const asset = address(file);
+        if (asset.url !== `/api/blob/${asset.hash}`) throw new Error("Invalid chapter file");
+        hashes.push(asset.hash);
+        if (dependencies.has(asset.hash)) continue;
+        dependencies.add(asset.hash);
+        resources.push({ ...asset, path: `@document/${asset.hash}`, kind: "dependency" });
+      }
+      const page = address(item);
+      if (page.url !== `/api/blob/${page.hash}?body=2`) throw new Error("Invalid chapter URL");
+      resources.push({ ...page, path: `${path}#document`, kind: "document", dependencies: hashes });
+      continue;
+    }
     resources.push({
       path: r["path"],
       hash: r["hash"],

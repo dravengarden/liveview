@@ -335,6 +335,9 @@ export async function storedTextPaths(): Promise<Set<string> | null> {
   }
   const out = new Set<string>();
   for (const rec of allPathRecords()) {
+    if (rec.kind === "document" && bodyKnownPresent(rec.hash) && rec.dependencies?.every(bodyKnownPresent)) {
+      out.add(rec.path.slice(0, -"#document".length));
+    }
     if (rec.kind !== "text") continue;
     if (bodyKnownPresent(rec.hash) || (rec.next && bodyKnownPresent(rec.next.hash))) out.add(rec.path);
   }

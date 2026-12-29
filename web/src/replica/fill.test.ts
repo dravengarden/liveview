@@ -28,7 +28,7 @@ const until = async (done: () => boolean): Promise<void> => {
 };
 
 const bodiesAsked = (): string[] =>
-  device.server.calls.filter((url) => url !== "/api/root" && url !== "/api/dag");
+  device.server.calls.filter((url) => url !== "/api/root?body=2" && url !== "/api/dag?body=2");
 
 test("the first manifest of a new device starts the downloads at once", async () => {
   Reflect.set(globalThis, "__TAURI_INTERNALS__", {});

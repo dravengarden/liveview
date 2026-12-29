@@ -72,6 +72,9 @@ export function opensAsJson(body: ArrayBuffer): boolean {
 }
 
 export function isBodyOf({ hash, kind, url }: Named, body: ArrayBuffer): boolean {
+  if (kind === "document" || kind === "dependency") {
+    return bytesToHex(blake3(new Uint8Array(body))) === hash;
+  }
   if (DIGESTED.has(kind) && /^[0-9a-f]{64}$/.test(hash)) {
     return bytesToHex(blake3(new Uint8Array(body))) === hash;
   }

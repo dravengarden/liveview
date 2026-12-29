@@ -206,8 +206,8 @@ export function libraryServer(): LibraryServer {
         const url = normalized(input instanceof Request ? input.url : String(input));
         server.calls.push(url);
         if (server.cut) throw new TypeError("network is down");
-        if (url === "/api/root") return Response.json({ protocol_version: 1, root });
-        if (url === "/api/dag") return Response.json(manifestOf(root, files));
+        if (url === "/api/root?body=2") return Response.json({ protocol_version: 1, root });
+        if (url === "/api/dag?body=2") return Response.json(manifestOf(root, files));
         if (server.pack && url.startsWith("/api/pack")) return server.pack(packOf(files.filter(inPack(url))), url);
         const file = files.find((entry) => normalized(entry.url) === url || url === `/api/blob/${entry.hash}`);
         if (!file) return new Response("missing", { status: 404 });

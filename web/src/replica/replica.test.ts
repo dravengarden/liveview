@@ -607,12 +607,12 @@ test("refreshReplicaManifest fetches /api/dag only when /api/root changes", asyn
   const calls: string[] = [];
   const fetchMock = installFetch((url) => {
     calls.push(url);
-    if (url.endsWith("/api/root")) {
+    if (url.endsWith("/api/root?body=2")) {
       return new Response(JSON.stringify({ protocol_version: 1, root: "r1" }), {
         status: 200,
       });
     }
-    if (url.endsWith("/api/dag")) {
+    if (url.endsWith("/api/dag?body=2")) {
       return new Response(
         JSON.stringify({
           protocol_version: 1,
@@ -633,12 +633,12 @@ test("refreshReplicaManifest fetches /api/dag only when /api/root changes", asyn
   try {
     const first = await refreshReplicaManifest();
     assert.equal(first, "r1");
-    assert.equal(calls.filter((u) => u.endsWith("/api/dag")).length, 1);
+    assert.equal(calls.filter((u) => u.endsWith("/api/dag?body=2")).length, 1);
     calls.length = 0;
     const second = await refreshReplicaManifest();
     assert.equal(second, "r1");
-    assert.equal(calls.some((u) => u.endsWith("/api/dag")), false);
-    assert.equal(calls.some((u) => u.endsWith("/api/root")), true);
+    assert.equal(calls.some((u) => u.endsWith("/api/dag?body=2")), false);
+    assert.equal(calls.some((u) => u.endsWith("/api/root?body=2")), true);
   } finally {
     fetchMock.restore();
   }
@@ -1000,7 +1000,7 @@ test("replicaAppliedRoot reports the applied root and fetchServerRoot bypasses t
   );
   try {
     // Populate the url-keyed cache the old poll used to read through.
-    await replicaContentFetch("/api/root");
+    await replicaContentFetch("/api/root?body=2");
     assert.equal(await fetchServerRoot(), "r9");
   } finally {
     ok.restore();
@@ -1022,13 +1022,13 @@ test("refreshReplicaManifest is single-flight and conditional on the applied roo
   await setup();
   let serverRoot = "r1";
   const fetchMock = installFetchWithInit((url, init) => {
-    if (url.endsWith("/api/root")) {
+    if (url.endsWith("/api/root?body=2")) {
       return new Response(
         JSON.stringify({ protocol_version: 1, root: serverRoot }),
         { status: 200 },
       );
     }
-    if (url.endsWith("/api/dag")) {
+    if (url.endsWith("/api/dag?body=2")) {
       const inm = new Headers(init?.headers).get("If-None-Match");
       if (inm === `"r1"`) return new Response(null, { status: 304 });
       return new Response(
@@ -1050,14 +1050,14 @@ test("refreshReplicaManifest is single-flight and conditional on the applied roo
     assert.equal(a, "r1");
     assert.equal(b, "r1");
     const urls = fetchMock.calls.map((c) => c.url);
-    assert.equal(urls.filter((u) => u.endsWith("/api/root")).length, 1);
-    assert.equal(urls.filter((u) => u.endsWith("/api/dag")).length, 1);
+    assert.equal(urls.filter((u) => u.endsWith("/api/root?body=2")).length, 1);
+    assert.equal(urls.filter((u) => u.endsWith("/api/dag?body=2")).length, 1);
 
     fetchMock.calls.length = 0;
     serverRoot = "r2";
     // 304 on the conditional DAG keeps the applied root.
     assert.equal(await refreshReplicaManifest(), "r1");
-    const dag = fetchMock.calls.find((c) => c.url.endsWith("/api/dag"));
+    const dag = fetchMock.calls.find((c) => c.url.endsWith("/api/dag?body=2"));
     assert.equal(new Headers(dag?.init?.headers).get("If-None-Match"), `"r1"`);
   } finally {
     fetchMock.restore();
