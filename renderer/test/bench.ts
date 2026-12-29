@@ -73,6 +73,14 @@ const deeper = (line: (depth: number) => string) => (size: number): string => {
 
 /** Documents that made, or could make, the time grow faster than the length. */
 export const HOSTILE: Readonly<Record<string, (size: number) => string>> = {
+  "many tabs": repeat(":::tabs\n:::tab A\nOne\n:::tab B\nTwo\n:::\n"),
+  "many folds": repeat(":::fold Extra\nBody\n:::\n"),
+  "deep folds": repeat(":::fold Extra\n".repeat(70) + "Body\n" + ":::\n".repeat(70)),
+  "unmatched values": repeat("{{"),
+  "raw values": repeat("{{n}} "),
+  "long code line": (size) => "```json\n" + "(".repeat(size) + "\n```",
+  "long code block": (size) => "```json\n" + repeat('  "name": 42,\n')(size) + "```",
+  "small code blocks": repeat("```json\n42\n```\n"),
   "one paragraph": repeat("word \"q\" it's\n"),
   "one word": repeat("a"),
   "blank lines": repeat("\n"),
@@ -100,6 +108,7 @@ export const HOSTILE: Readonly<Record<string, (size: number) => string>> = {
   "open display": (size) => "$$" + repeat("x\n")(size),
   "many displays": repeat("$$a+b$$\n\n" + "plain ".repeat(40) + "\n\n"),
   "bare addresses": repeat("www.a.b c@d.e https://f.g/h "),
+  "addresses beside punctuation": repeat("www.example.org，"),
   "open comments": repeat("a <!-- "),
   "comments in a block": repeat("<!--"),
   "open tags": repeat("<a "),
@@ -188,16 +197,26 @@ export async function growth(make: (size: number) => string, enough: number): Pr
 /** Bytes after gzip: each stylesheet, and the package's own code without its dependencies, minified. */
 export async function sizes(): Promise<Readonly<Record<string, number>>> {
   const path = (name: string): string => fileURLToPath(new URL(`../src/${name}`, import.meta.url));
-  const { stdout } = await promisify(execFile)(
+  const bundle = async (file: string, external = false): Promise<string> => (await promisify(execFile)(
     process.execPath,
-    ["build", path("entry.ts"), "--minify", "--packages=external"],
+    ["build", path(file), "--minify", ...(external ? ["--packages=external"] : [])],
     { maxBuffer: 1 << 26 },
-  );
+  )).stdout;
   const size = (text: string | Buffer): number => gzipSync(text, { level: 9 }).length;
   return {
     "base.css": size(await readFile(path("styles/base.css"))),
     "theme.css": size(await readFile(path("styles/theme.css"))),
-    "own code": size(stdout),
+    "own code": size(await bundle("entry.ts", true)),
+    contract: size(await bundle("contract/entry.ts")),
+    languages: size(await bundle("languages/entry.ts")),
+    diagramStyles: size((await Promise.all([
+      "base.css", "theme.css", "components/diagram/base.css", "components/diagram/theme.css", "fonts/inter.css",
+    ].map(name => readFile(path(name), "utf8")))).join("\n")),
+    componentStyles: size((await Promise.all([
+      "parts/theme.css", "components/callout/theme.css", "components/tabs/base.css", "components/tabs/theme.css",
+    ].map(name => readFile(path(name), "utf8")))).join("\n")),
+    inter: (await readFile(path("fonts/inter-latin-wght-normal.woff2"))).length,
+    client: size(await bundle("client/entry.ts")),
   };
 }
 

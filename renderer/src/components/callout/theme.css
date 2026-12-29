@@ -1,0 +1,6 @@
+:where(.doc) aside:where([data-tone]) { margin: 0 0 var(--doc-gap); padding: 0 1.1em; font-size: .94em; }
+:where(.doc) aside:where([data-tone="key"], [data-tone="warning"]) { padding-block: .85em .95em; border-radius: var(--doc-corner-s); font-size: 1em; }
+:where(.doc) aside:where([data-tone="key"]) { background: color-mix(in srgb, var(--doc-accent) 9%, var(--doc-surface)); font-size: 1.05em; }
+:where(.doc) aside:where([data-tone="warning"]) { background: color-mix(in srgb, var(--doc-warning) 11%, var(--doc-surface)); }
+:where(.doc [data-tone="key"]) > p:where([data-header]) { color: color-mix(in srgb, var(--doc-accent) 78%, var(--doc-text)); }
+:where(.doc [data-tone="warning"]) > p:where([data-header]) { color: color-mix(in srgb, var(--doc-warning) 78%, var(--doc-text)); }

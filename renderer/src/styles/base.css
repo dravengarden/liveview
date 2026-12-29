@@ -20,7 +20,7 @@
 }
 
 /* What may be wider than the column scrolls in a box of its own. */
-:where(.doc) div:where([data-scroll]) {
+:where(.doc) :is(div, pre):where([data-scroll]) {
   max-width: 100%;
   box-sizing: border-box;
   overflow-x: auto;

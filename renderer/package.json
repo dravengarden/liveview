@@ -6,20 +6,33 @@
   "type": "module",
   "exports": {
     ".": "./src/entry.ts",
+    "./worker": "./src/worker.ts",
+    "./languages": "./src/languages/entry.ts",
+    "./parts": "./src/parts/entry.ts",
+    "./catalog.json": "./catalog.json",
+    "./components": "./src/catalog/entry.ts",
+    "./fonts": "./src/fonts/entry.ts",
+    "./fonts/*": "./src/fonts/*",
+    "./testing": "./src/testing/entry.ts",
+    "./client": "./src/client/entry.ts",
     "./contract": "./src/contract/entry.ts",
     "./expression": "./src/expression/entry.ts",
-    "./base.css": "./src/styles/base.css",
+    "./base.css": "./src/base.css",
     "./katex.css": "./src/styles/katex.css",
-    "./theme.css": "./src/styles/theme.css",
+    "./theme.css": "./src/theme.css",
     "./ink.css": "./src/styles/ink.css"
   },
   "files": [
     "src",
     "!src/**/*.test.ts",
+    "catalog.json",
+    "AUTHORING.md",
     "fixtures",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "THIRD-PARTY-NOTICES"
   ],
   "scripts": {
+    "catalog": "bun tools/catalog.ts",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint src test tools",
     "authoring": "construct-authoring --root src --tsconfig tsconfig.json",
@@ -27,6 +40,9 @@
     "bench": "bun test/bench.ts"
   },
   "dependencies": {
+    "@shikijs/core": "4.8.3",
+    "@shikijs/engine-javascript": "4.8.3",
+    "@shikijs/langs": "4.8.3",
     "katex": "0.16.47",
     "mdast-util-from-markdown": "2.1.0",
     "mdast-util-gfm-autolink-literal": "2.1.2",
@@ -41,7 +57,8 @@
     "micromark-extension-gfm-table": "2.1.2",
     "micromark-extension-gfm-task-list-item": "2.1.0",
     "micromark-util-sanitize-uri": "2.0.1",
-    "parse5": "8.1.1"
+    "parse5": "8.1.1",
+    "yaml": "2.8.2"
   },
   "devDependencies": {
     "@construct/core": "https://github.com/dravengarden/construct/releases/download/packages-v0.4.0/construct-core-0.4.0.tgz",

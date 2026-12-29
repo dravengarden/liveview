@@ -9,7 +9,15 @@
   --doc-muted: #6b666e;
   --doc-line: #e2ddd5;
   --doc-surface: #fffdf9;
+  --doc-code-variable: #883351;
+  --doc-code-entity: #244f97;
+  --doc-code-constant: #914112;
+  --doc-code-string: #116044;
+  --doc-code-keyword: #80348a;
+  --doc-code-comment: #605d66;
+  --doc-code-mark: #f3ede4;
   --doc-accent: #754b86;
+  --doc-warning: #9b4317;
   /* A marker stroke behind strong text. */
   --doc-mark: transparent;
   /* Behind images and drawings, which bring their own dark ink in every scheme. */
@@ -62,7 +70,15 @@
   --doc-muted: #a4a1aa;
   --doc-line: #30343e;
   --doc-surface: #1a1d26;
+  --doc-code-variable: #f5a9be;
+  --doc-code-entity: #96c6ff;
+  --doc-code-constant: #f6bc82;
+  --doc-code-string: #8bdcb4;
+  --doc-code-keyword: #d9a9fc;
+  --doc-code-comment: #b9b6c1;
+  --doc-code-mark: #282c39;
   --doc-accent: #b99be6;
+  --doc-warning: #ffb385;
   --doc-plate: #e6e6ea;
 }
 
@@ -277,4 +293,91 @@
 :where(.doc, .doc :is(blockquote, li, th, td, dd, figure, details, [data-align])) >
   :is(h1, h2, h3, h4, h5, h6, p, ul, ol, dl, blockquote, figure, details, div, hr, summary, figcaption, dd):where(:last-child) {
   margin-bottom: 0;
+}
+
+:where(.doc) figure:where([data-code]) {
+  border: var(--doc-edge, 1px solid var(--doc-line));
+  border-radius: var(--doc-corner-xs);
+  background: var(--doc-surface);
+}
+
+:where(.doc [data-code]) figcaption {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.8em;
+  flex-wrap: wrap;
+  padding: var(--doc-cell);
+  border-bottom: var(--doc-rule, 1px solid var(--doc-line));
+  color: var(--doc-muted);
+  font-size: var(--doc-code-size);
+  overflow-wrap: anywhere;
+}
+
+:where(.doc [data-code]) button {
+  margin-inline-start: auto;
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: var(--doc-edge, 1px solid var(--doc-line));
+  border-radius: var(--doc-corner-xs);
+  cursor: pointer;
+}
+
+:where(.doc [data-code]) pre {
+  margin: 0;
+  padding: 0.8em;
+  font: var(--doc-code-size) / 1.65 var(--doc-font-mono);
+  tab-size: 4;
+}
+
+:where(.doc [data-code]) code {
+  background: transparent;
+  padding: 0;
+  font: inherit;
+}
+
+:where(.doc [data-code]) span:where([data-marked]) {
+  background: var(--doc-code-mark);
+}
+
+:where(.doc [data-code]) span:where([data-number]) {
+  display: inline-block;
+  min-width: 3ch;
+  margin-inline-end: 1.2em;
+  text-align: right;
+  color: var(--doc-code-comment);
+  user-select: none;
+}
+
+:where(.doc [data-unnumbered]) span:where([data-number]) {
+  display: none;
+}
+
+:where(.doc [data-code] [data-number])::before {
+  content: attr(data-number);
+}
+
+:where(.doc) span:where([data-token="comment"]) {
+  color: var(--doc-code-comment);
+}
+
+:where(.doc) span:where([data-token="keyword"]) {
+  color: var(--doc-code-keyword);
+}
+
+:where(.doc) span:where([data-token="string"]) {
+  color: var(--doc-code-string);
+}
+
+:where(.doc) span:where([data-token="constant"]) {
+  color: var(--doc-code-constant);
+}
+
+:where(.doc) span:where([data-token="entity"]) {
+  color: var(--doc-code-entity);
+}
+
+:where(.doc) span:where([data-token="variable"]) {
+  color: var(--doc-code-variable);
 }

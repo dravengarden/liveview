@@ -38,6 +38,8 @@ export function settleText(content: readonly Inline[]): readonly Inline[] {
           }
           return done === from ? inline : { kind: "text", text: text + inline.text.slice(done - from) };
         }
+        case "value":
+        case "raw":
         case "math":
         case "code":
         case "image":
@@ -66,6 +68,8 @@ function flatten(content: readonly Inline[]): string {
     switch (inline.kind) {
       case "text":
         return inline.text;
+      case "value":
+      case "raw":
       case "math":
       case "code":
       case "image":

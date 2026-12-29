@@ -12,6 +12,9 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 /** What this package installs. All are public, with a licence as free as its own. */
 const ALLOWED = [
+  "@shikijs/core",
+  "@shikijs/engine-javascript",
+  "@shikijs/langs",
   "katex",
   "mdast-util-from-markdown",
   "mdast-util-gfm-autolink-literal",
@@ -27,6 +30,7 @@ const ALLOWED = [
   "micromark-extension-gfm-task-list-item",
   "micromark-util-sanitize-uri",
   "parse5",
+  "yaml",
 ];
 
 /** The page is built without one, so any host can use it. */

@@ -12,20 +12,22 @@ export type ProblemCode =
   | "missing-file"
   | "remote-file"
   | "stray-html"
+  | "unknown-language"
   | "unknown-element"
   | "unsafe-html"
   | "unsafe-link"
+  | "component-syntax"
   | "unsupported";
 
 /** Something the author should know. A document with an error is not published. */
 export interface Problem extends Place {
   readonly level: "error" | "information";
-  readonly code: ProblemCode;
+  readonly code: string;
   readonly message: string;
   readonly hint?: string;
 }
 
-const INFORMATION: ReadonlySet<ProblemCode> = new Set(["html-attribute", "image-without-alt"]);
+const INFORMATION: ReadonlySet<ProblemCode> = new Set(["unknown-language", "html-attribute", "image-without-alt"]);
 
 export type Report = (code: ProblemCode, place: Place, message: string, hint?: string) => void;
 

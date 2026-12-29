@@ -1,0 +1,36 @@
+{
+  "contract": 4,
+  "lang": "en",
+  "blocks": [
+    {
+      "id": "23gj00vktpn",
+      "hash": "23gj00vktpn",
+      "kind": "prose",
+      "tag": "p",
+      "text": "A message.",
+      "formulas": [],
+      "targets": [],
+      "line": 1
+    },
+    {
+      "id": "1yyydn0x93k",
+      "hash": "1yyydn0x93k",
+      "kind": "code",
+      "tag": "pre",
+      "text": "curl --json '{\n\t\"ready\": true\n}'\n",
+      "formulas": [],
+      "targets": [],
+      "line": 3
+    },
+    {
+      "id": "0ue5fg213ul",
+      "hash": "0ue5fg213ul",
+      "kind": "code",
+      "tag": "pre",
+      "text": "folded",
+      "formulas": [],
+      "targets": [],
+      "line": 10
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 // narration, search, links to a place, reading positions.
 
 /** Raised when ids, canonical text or the target grammar change. */
-export const CONTRACT = 2;
+export const CONTRACT = 4;
 
 export type BlockKind = "prose" | "code" | "table" | "math" | "image" | "component";
 
@@ -32,6 +32,7 @@ export interface BlockRecord {
   readonly tag: string;
   /**
    * Canonical text: Unicode as shown, with every run of spaces collapsed to one.
+   * Code preserves the complete Markdown body including whitespace.
    * In a table a tab separates cells and a line break rows.
    * A block inside this one, such as a list in a list item, is a record of its
    * own and not part of this text.
@@ -39,6 +40,8 @@ export interface BlockRecord {
   readonly text: string;
   /** A component's shorter draft for the narrator; empty for silence. */
   readonly spoken?: string;
+  /** Tables only. Leading rows excluded from row and cell targets, including zero. Outside the digest. */
+  readonly headerRows?: number;
   readonly formulas: readonly Formula[];
   /** The parts a component declares. Lines, rows and cells need no entry. */
   readonly targets: readonly Target[];

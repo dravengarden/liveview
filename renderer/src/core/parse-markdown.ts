@@ -11,11 +11,14 @@ import { cjkFriendlyExtension } from "micromark-extension-cjk-friendly";
 import { gfmStrikethroughCjkFriendly } from "micromark-extension-cjk-friendly-gfm-strikethrough";
 import { gfmTable } from "micromark-extension-gfm-table";
 import { gfmTaskListItem } from "micromark-extension-gfm-task-list-item";
-import { addressSyntax, addressTree, linkAddresses } from "./bare-addresses.ts";
+import { addressSyntax, addressTree, linkAddresses, splitAddress } from "./bare-addresses.ts";
+import { canonicalText } from "./canonical-text.domain.ts";
+import type { Catalog } from "./catalog.ts";
+import { componentSyntax, componentTree, groupContainers } from "./component-syntax.ts";
 import { formulaSyntax, formulaTree } from "./formula.ts";
 import { splitFrontMatter } from "./front-matter.domain.ts";
 import { limits } from "./limits.ts";
-import type { Block, Equation, Inline, ListItem, TableCell } from "./model.domain.ts";
+import type { SourceBlock as Block, RawBlock, Equation, Inline, Listing, ListItem, TableCell } from "./model.domain.ts";
 import { createHtmlReader, type Piece, paragraph } from "./parse-html.ts";
 import { createProblems, type Place, type Problem, type Report } from "./problem.domain.ts";
 import { settleText } from "./settle-text.domain.ts";
@@ -24,14 +27,19 @@ import { createUnits, type Files, type Resource } from "./units.ts";
 
 export interface ParsedDocument {
   readonly blocks: readonly Block[];
+  readonly hasRawBlocks: boolean;
   readonly problems: () => readonly Problem[];
+  readonly listings: readonly Listing[];
   readonly equations: readonly Equation[];
   readonly report: Report;
   readonly resources: readonly Resource[];
   readonly frontMatter: string | null;
 }
 
-export function parseMarkdown(text: string, files?: Files): ParsedDocument {
+export function parseMarkdown(
+  text: string, files?: Files, syntax?: Pick<Catalog, "containers" | "fences" | "alerts" | "disclosure" | "strict">,
+): ParsedDocument {
+  const containers = syntax?.containers ?? {};
   const { text: frontMatter, body: source } = splitFrontMatter(
     text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n"),
   );
@@ -39,6 +47,7 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
   const tree = fromMarkdown(source, {
     extensions: [
       ...formulaSyntax(source),
+      ...componentSyntax(source, containers, syntax?.strict),
       ...addressSyntax(source),
       gfmTable(),
       gfmTaskListItem(),
@@ -48,6 +57,7 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
     ],
     mdastExtensions: [
       formulaTree,
+      componentTree,
       addressTree,
       gfmTableFromMarkdown(),
       gfmTaskListItemFromMarkdown(),
@@ -109,6 +119,8 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
       ))
       : nodes.flatMap(inline);
 
+  let hasRawBlocks = false;
+  const listings: Listing[] = [];
   const equations: Equation[] = [];
   const equation = (node: Extract<Nodes, { type: "formula" | "display" }>): Equation => {
     const source = node.value;
@@ -126,6 +138,8 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
         return [{ kind: "text", text: node.value }];
       case "formula":
         return [equation(node)];
+      case "rawValue":
+        return [{ kind: "raw", line: lineOf(node), text: node.value }];
       case "inlineCode":
         return [{ kind: "code", text: node.value }];
       case "break":
@@ -135,8 +149,11 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
         return [{ kind: node.type, children: inlines(node.children) }];
       case "delete":
         return [{ kind: "strike", children: inlines(node.children) }];
-      case "link":
-        return link(node, node);
+      case "link": {
+        const first = typed(node)[0];
+        const parts = first === "<" || first === "[" ? null : splitAddress(node);
+        return parts ? inlines(parts) : link(node, node);
+      }
       case "linkReference": {
         const definition = definitions.get(node.identifier);
         return definition ? link(node, definition) : [{ kind: "text", text: typed(node) }];
@@ -163,7 +180,7 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
       kind: "list",
       line: lineOf(node),
       start: node.ordered === true ? node.start ?? 1 : null,
-      items: node.children.map((item): ListItem => {
+      items: node.children.map((item): ListItem<RawBlock> => {
         const [first, ...rest] = item.children;
         const own = !loose && first?.type === "paragraph" && !startsDrawing(first);
         return {
@@ -214,9 +231,25 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
       case "paragraph":
         return [paragraph(line, textOf(node))];
       case "heading":
-        return [{ kind: "heading", line, depth: node.depth, content: textOf(node) }];
-      case "blockquote":
+        return [{ kind: "heading", line, depth: node.depth, anchorText: headingText(node.children), content: textOf(node) }];
+      case "blockquote": {
+        const [first, ...rest] = node.children;
+        if (syntax?.alerts && first?.type === "paragraph") {
+          const [start, ...tail] = first.children;
+          const marker = start?.type === "text" && /^\[!(NOTE|IMPORTANT|CAUTION|TIP|WARNING)\](?=\s|$)[ \t]*\n?/i.exec(start.value);
+          const directive = marker && syntax.alerts[marker[1]!.toUpperCase()];
+          if (directive && marker && start?.type === "text") {
+            hasRawBlocks = true;
+            const [name, head = ""] = directive.split(" ", 2);
+            const value = start.value.slice(marker[0].length);
+            const children = value ? [{ ...start, value }, ...tail] : tail;
+            const body = blocks(rest);
+            return [{ kind: "raw", line, name: name!, head, preset: {},
+              body: children.length ? [paragraph(line + Number(marker[0].endsWith("\n")), textOf({ ...first, children })), ...body] : body }];
+          }
+        }
         return [{ kind: "quote", line, blocks: blocks(node.children) }];
+      }
       case "list":
         return [list(node)];
       case "thematicBreak":
@@ -227,8 +260,24 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
         return [];
       case "html":
         return blocks([node]);
-      case "code":
-        return [{ kind: "paragraph", line, content: [unsupported(node, "A code block")] }];
+      case "directive": {
+        hasRawBlocks = true;
+        const [, name = "", head = ""] = /^:::([\w-]*)[ \t]*(.*)$/.exec(node.value) ?? [];
+        return [{ kind: "raw", name, line, head, body: [] }];
+      }
+      case "code": {
+        const language = node.lang ?? "";
+        if (syntax?.fences.includes(language.toLowerCase())) {
+          hasRawBlocks = true;
+          const head = typed(node).split("\n", 1)[0]!.replace(/^(?:`+|~+)[ \t]*\S+[ \t]*/, "");
+          return [{ kind: "raw", name: language.toLowerCase(), line, head, body: node.value }];
+        }
+        const listing: Listing = {
+          kind: "listing", ...placeOf(node), language, meta: node.meta ?? "", text: node.value,
+        };
+        listings.push(listing);
+        return [listing];
+      }
       default:
         return [{ kind: "paragraph", line, content: [unsupported(node, `\`${node.type}\``)] }];
     }
@@ -236,6 +285,11 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
 
   /** Raw HTML may hold the blocks after it, so all blocks beside it are read with it. */
   const blocks = (nodes: readonly RootContent[]): readonly Block[] => {
+    const parsed = flow(nodes);
+    return nodes.some(node => node.type === "directive") ? groupContainers(parsed, containers, report) : parsed;
+  };
+
+  const flow = (nodes: readonly RootContent[]): readonly Block[] => {
     if (!nodes.some((node) => node.type === "html" || startsDrawing(node))) return nodes.flatMap(block);
     const pieces: Piece[] = [];
     let after = 0;
@@ -255,7 +309,21 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
       after = end ? last + 1 : index + 1;
       pieces.push(htmlPiece(node, end ? source.slice(startOf(node), endOf(end)) : node.type === "html" ? node.value : typed(node)));
     }
-    return html.blocks(pieces);
+    const result = html.blocks(pieces);
+    const name = syntax?.disclosure;
+    if (!name) return result;
+    const convert = (item: Block): Block => {
+      if (item.kind !== "container") return item;
+      const body = item.blocks.map(convert);
+      if (item.tag !== "details") return { ...item, blocks: body };
+      hasRawBlocks = true;
+      const first = body[0];
+      const summary = first?.kind === "container" && first.tag === "summary" ? first : undefined;
+      return { kind: "raw", name, line: item.line, head: "",
+        preset: { open: !!item.open, title: summary ? canonicalText(summary.content) : "" },
+        body: summary ? [...summary.blocks, ...body.slice(1)] : body };
+    };
+    return result.map(convert);
   };
 
   /** Whether a paragraph is a drawing: its first tag has more after it on the line. */
@@ -264,7 +332,32 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
     return first?.type === "html" && /^<svg[\s>]/i.test(first.value);
   };
 
-  return { blocks: blocks(tree.children), equations, report, problems: all, resources: units.resources(), frontMatter };
+  return { blocks: blocks(tree.children), hasRawBlocks, listings, equations, report, problems: all, resources: units.resources(), frontMatter };
+}
+
+/** Match the published heading fragments. Inline tags contribute no letters,
+ * even when the HTML reader shows an unknown tag literally. */
+function headingText(content: readonly PhrasingContent[]): string {
+  return content.map((node): string => {
+    if ("children" in node) return headingText(node.children);
+    switch (node.type) {
+      case "text":
+      case "formula":
+      case "rawValue":
+        return node.value;
+      case "inlineCode":
+        return "`" + node.value + "`";
+      case "break":
+        return " ";
+      case "image":
+      case "imageReference":
+        return "[" + (node.alt ?? "") + "]";
+      case "html":
+        return "<>";
+      case "footnoteReference":
+        return "";
+    }
+  }).join("");
 }
 
 const DEEPEST = 100;

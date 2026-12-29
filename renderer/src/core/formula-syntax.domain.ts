@@ -1,6 +1,6 @@
 import { isCjk } from "./cjk.domain.ts";
 
-/** What a formula can end with. Not a dash or a slash, as in `$10–$20` and `$A/$B`, but `\%`. */
+/** Ordinary endings exclude the dash and slash in `$10–$20` and `$A/$B`, but allow `\%`. */
 const ENDS = /(?:[\p{L}\p{N})\]}'|!*+]|\\[^\p{L}])$/u;
 
 /** Pair neighbouring unescaped signs once. A failed opener can still be a closer,
@@ -31,5 +31,8 @@ function inline(tex: string, after: string): boolean {
   // A TeX command disambiguates an expression ending in an operator or space,
   // as in a calculation followed by its result in bold. Plain `$x $` stays text.
   if (/\\[a-zA-Z]+/.test(tex) && /[= \t]$/.test(tex) && !/[\n`]/.test(tex)) return true;
+  // A trailing operator in TeX can also separate two prices or shell variables.
+  if (/[=,>?.-]$/.test(tex) && !/^[a-zA-Z_]/.test(after)) return true;
+  if (/[\p{M}°]$|\p{N}[万亿]$/u.test(tex)) return true;
   return ENDS.test(tex) && !isCjk(tex.at(-1) ?? "");
 }

@@ -1,3 +1,4 @@
+import type { Json } from "../contract/component.domain.ts";
 import type { Element } from "./tree.domain.ts";
 
 // The typed document. The Markdown kinds are closed: a new look is a component,
@@ -30,6 +31,8 @@ export interface Equation {
 
 /** A run of text, or a unit inside one. */
 export type Inline =
+  | { readonly kind: "raw"; readonly line?: number; readonly text: string }
+  | { readonly kind: "value"; readonly source: string; readonly text: string }
   | Equation
   | Image
   | {
@@ -52,12 +55,26 @@ export type Inline =
     readonly children: readonly Inline[];
   };
 
+export interface Listing {
+  readonly kind: "listing";
+  readonly line: number;
+  readonly column: number;
+  readonly text: string;
+  readonly language: string;
+  readonly meta: string;
+}
+
 /** A block, with the line of the source where it starts, from 1. */
-export type Block =
+export type Block<Extra = never> =
+  | Extra
+  | ComponentBlock
+  | Listing
   | Equation
   | { readonly kind: "paragraph"; readonly line: number; readonly content: readonly Inline[] }
   | {
     readonly kind: "heading";
+    /** Markdown heading text before whitespace and formulas are settled for narration. */
+    readonly anchorText?: string;
     readonly line: number;
     readonly depth: 1 | 2 | 3 | 4 | 5 | 6;
     readonly content: readonly Inline[];
@@ -67,15 +84,15 @@ export type Block =
     readonly line: number;
     /** Number of the first item, or null for a list without numbers. */
     readonly start: number | null;
-    readonly items: readonly ListItem[];
+    readonly items: readonly ListItem<Extra>[];
   }
-  | { readonly kind: "quote"; readonly line: number; readonly blocks: readonly Block[] }
+  | { readonly kind: "quote"; readonly line: number; readonly blocks: readonly Block<Extra>[] }
   | { readonly kind: "rule"; readonly line: number }
   | {
     readonly kind: "table";
     readonly line: number;
-    readonly head: readonly TableRow[];
-    readonly rows: readonly TableRow[];
+    readonly head: readonly TableRow<Extra>[];
+    readonly rows: readonly TableRow<Extra>[];
   }
   | { readonly kind: "image"; readonly line: number; readonly image: Image }
   | {
@@ -95,7 +112,7 @@ export type Block =
     readonly open?: boolean;
     /** Text at the start, such as the words of a `summary`; often empty. */
     readonly content: readonly Inline[];
-    readonly blocks: readonly Block[];
+    readonly blocks: readonly Block<Extra>[];
   };
 
 /** Raw HTML that holds blocks. A `div` is only here for its alignment. */
@@ -103,9 +120,9 @@ export type ContainerTag = "details" | "div" | "dd" | "dl" | "dt" | "figcaption"
 
 export type Align = "left" | "center" | "right";
 
-export type TableRow = readonly TableCell[];
+export type TableRow<Extra = never> = readonly TableCell<Extra>[];
 
-export interface TableCell {
+export interface TableCell<Extra = never> {
   /** Whether it names its row or column. */
   readonly header: boolean;
   readonly align: Align | null;
@@ -113,15 +130,38 @@ export interface TableCell {
   readonly rows: number;
   readonly content: readonly Inline[];
   /** Only raw HTML can put blocks in a cell. */
-  readonly blocks: readonly Block[];
+  readonly blocks: readonly Block<Extra>[];
 }
 
 export type TaskState = "open" | "done";
 
-export interface ListItem {
+export interface ListItem<Extra = never> {
   readonly line: number;
   readonly task: TaskState | null;
   /** The item's own text, in a list without blank lines; otherwise empty. */
   readonly content: readonly Inline[];
-  readonly blocks: readonly Block[];
+  readonly blocks: readonly Block<Extra>[];
+}
+
+export interface ComponentBlock {
+  readonly kind: "component";
+  readonly line: number;
+  readonly name: string;
+  readonly version: number;
+  readonly props: Json;
+  /** Literal input to show alongside the description on failure. */
+  readonly fallbackSource?: string;
+  readonly slots: Readonly<Record<string, readonly Block[]>>;
+}
+
+/** Before the catalog reads the page, raw blocks can also occur inside ordinary Markdown. */
+export type SourceBlock = Block<RawBlock>;
+
+export interface RawBlock {
+  readonly kind: "raw";
+  readonly line: number;
+  readonly name: string;
+  readonly head: string;
+  readonly preset?: Readonly<Record<string, Json>>;
+  readonly body: string | readonly SourceBlock[];
 }

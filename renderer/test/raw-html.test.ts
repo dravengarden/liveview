@@ -3,9 +3,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type DefaultTreeAdapterTypes, parseFragment } from "parse5";
+import { readBlocks } from "../src/core/catalog.ts";
 import { type RenderResult, render } from "../src/entry.ts";
 
-const load = (source: string): Promise<RenderResult> => render(source, { lang: "en" });
+const load = (source: string): Promise<RenderResult> => render(source, {
+  lang: "en",
+  // Exercise the HTML grammar independently of the default disclosure component.
+  catalog: {
+    containers: {}, fences: [], get: () => undefined,
+    async read(tree) { return { blocks: readBlocks(tree, { block: () => assert.fail("unexpected directive") }), problems: [] }; },
+  },
+});
 
 const bare = (html: string): string =>
   html.replace(/ data-(?:block|kind|line|sourcepos)="[^"]*"/g, "").replace(/ loading="lazy" decoding="async"/g, "");

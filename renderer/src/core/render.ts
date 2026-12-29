@@ -1,7 +1,12 @@
 import type { BlockList } from "../contract/blocks.domain.ts";
 import { blockView, type Labels } from "./block.view.ts";
-import { text, toHtml } from "./html.ts";
+import type { Catalog } from "./catalog.ts";
+import type { ComponentData, ComponentResult } from "./components.ts";
+import type { Block, ComponentBlock } from "./model.domain.ts";
+import { prepareCode } from "./code.ts";
+import { text } from "./html.ts";
 import type { Formulas } from "./inline.view.ts";
+import type { CodeLanguage } from "./language.ts";
 import { parseMarkdown } from "./parse-markdown.ts";
 import { type OutlineEntry, placeBlocks } from "./placement.domain.ts";
 import type { Problem } from "./problem.domain.ts";
@@ -16,6 +21,9 @@ export interface RenderOptions {
    * With it, an image whose file is not there is an error.
    */
   readonly files?: Files;
+  readonly catalog?: Catalog;
+  readonly defaults: Pick<Catalog, "containers" | "fences" | "alerts" | "disclosure" | "strict"> & { readonly load: (tree: readonly import("./model.domain.ts").SourceBlock[]) => Promise<Catalog> };
+  readonly languages: readonly CodeLanguage[];
 }
 
 export interface RenderResult {
@@ -34,29 +42,60 @@ export interface RenderResult {
 }
 
 const LABELS = {
-  en: { open: "To do", done: "Done", table: "Table", drawing: "Drawing", math: "Formula" },
-  zh: { open: "未完成", done: "已完成", table: "表格", drawing: "图", math: "公式" },
+  en: { open: "To do", done: "Done", table: "Table", drawing: "Drawing", math: "Formula",
+    code: "Code", copy: "Copy", copied: "Copied", failed: "Copy failed" },
+  zh: { open: "未完成", done: "已完成", table: "表格", drawing: "图", math: "公式",
+    code: "代码", copy: "复制", copied: "已复制", failed: "复制失败" },
 } satisfies Record<string, Labels>;
 
 /** The page as a tree, for a host that builds it with something else than HTML text. */
 export interface TreeResult extends Omit<RenderResult, "html"> {
   readonly tree: Root;
+  readonly components?: Readonly<Record<string, ComponentData>>;
 }
 
-/** The same source and version give the same bytes. */
-export async function render(source: string, options: RenderOptions): Promise<RenderResult> {
-  const { tree, ...rest } = await renderTree(source, options);
-  return { html: toHtml(tree), ...rest };
+async function read(source: string, { files, catalog, defaults, lang }: RenderOptions) {
+  const parsed = parseMarkdown(source, files, catalog ?? defaults);
+  if (!catalog && !parsed.hasRawBlocks) {
+    const problems: Problem[] = [];
+    // SAFETY: the parser records every raw block, even inside quotes, tables and lists.
+    const blocks = parsed.blocks as readonly Block[];
+    return { parsed, blocks, components: new Map<ComponentBlock, ComponentResult>(),
+      problems, resources: parsed.resources, listings: parsed.listings, equations: parsed.equations };
+  }
+  const { prepareComponents } = await import("./components.ts");
+  const result = await prepareComponents(parsed.blocks, catalog ?? await defaults.load(parsed.blocks), lang);
+  const resources = new Map(parsed.resources.map(resource => [resource.path, resource]));
+  for (const item of result.resources) if (!resources.has(item.path)) resources.set(item.path, item);
+  return { ...result, parsed, resources: [...resources.values()] };
 }
 
-export async function renderTree(source: string, { lang, files }: RenderOptions): Promise<TreeResult> {
-  const { blocks, equations, report, problems, resources, frontMatter } = parseMarkdown(source, files);
-  const { title, outline, list, roots } = placeBlocks(blocks, lang);
+export async function renderTree(source: string, options: RenderOptions): Promise<TreeResult> {
+  const { lang, languages } = options;
+  const { parsed, blocks, components, problems, resources, listings, equations } = await read(source, options);
+  const { report, frontMatter } = parsed;
+  const { title, outline, list, roots } = placeBlocks(blocks, lang, components);
   const formulas: Formulas = equations.length ? (await import("./typeset.ts")).typeset(equations, report) : new Map();
+  const styles = listings.length ? await prepareCode(listings, languages, report) : new Map();
   const labels = /^zh(?:-|$)/i.test(lang) ? LABELS.zh : LABELS.en;
+  const tags = new Map<string, string>();
+  const page = { roots, labels, formulas, styles, components, tags, problems };
   const children = blocks.flatMap((block, index): readonly Node[] => {
-    const view = blockView(block, { roots, labels, formulas });
+    const view = blockView(block, page);
     return index === 0 ? [view] : [text("\n"), view];
   });
-  return { tree: { type: "root", children }, title, outline, blocks: list, resources, frontMatter, problems: problems() };
+  const data: Record<string, ComponentData> = {};
+  for (const [block, { data: prepared }] of components) {
+    const { name, version, props } = block;
+    data[roots.get(block)!["data-block"]!] = { name, version, props, data: prepared };
+  }
+  return {
+    tree: { type: "root", children }, title, outline, resources, frontMatter,
+    blocks: tags.size ? { ...list, blocks: list.blocks.map(record =>
+      record.kind === "component" ? { ...record, tag: tags.get(record.id)! } : record) } : list,
+    ...(components.size ? { components: data } : {}),
+    problems: problems.length
+      ? [...parsed.problems(), ...problems].sort((a, b) => a.line - b.line || a.column - b.column)
+      : parsed.problems(),
+  };
 }

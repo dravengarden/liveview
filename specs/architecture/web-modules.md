@@ -149,3 +149,11 @@ Run `just stories-dev`. Each Connector and Frame gets a `scene()` story for the 
 - Construct reads every module that a Canvas reaches. Give `scene()` named arguments rather than a spread, and name a font file in CSS by its package (`@fontsource/…`), not by a path through `node_modules`.
 - On Hawk, `construct check <file>.canvas.ts --offline` tells whether Construct can open a Canvas. Run it for every Canvas before design work; `just verify` does not cover it.
 - When a file moves, a source-reading test follows its path. Its assertions stay.
+
+### req-wm0012: Offline renderer entry
+
+`web/worker` MUST bundle separately from the browser reader. Its JSON lines
+carry source, language and optional resource hashes to the renderer. Only the
+host chooses the catalog. The worker MUST render from those inputs without
+fetching resources or reading document paths. See the
+[worker protocol](../../renderer/README.md#offline-worker).

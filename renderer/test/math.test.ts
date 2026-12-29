@@ -65,3 +65,15 @@ test("inline HTML code shows literal math, including otherwise unreadable TeX", 
   assert.deepEqual(result.problems, []);
   assert.equal(result.blocks.blocks[0]?.text, "Try $\\bad$ or $x$.");
 });
+
+test("operators, punctuation, degrees, combining marks and units can end a formula", async () => {
+  for (const tex of ["r^-", "q,", "7°", "z\u0302", "8万", "3亿", "=", "-", ">", "a.", "p?"]) {
+    const page = await load(`A $${tex}$ here.`);
+    assert.deepEqual(page.problems, [], tex);
+    assert.equal(page.blocks.blocks[0]?.text, "A \uFFFC here.");
+    assert.deepEqual(page.blocks.blocks[0]?.formulas, [{ at: 2, tex }]);
+  }
+  for (const literal of ["$A–$B", "$A-$B", "$5-$6", "$HOME/$USER", "$5 and $6", "$FOO=$BAR"]) {
+    assert.equal((await load(literal)).blocks.blocks[0]?.text, literal);
+  }
+});

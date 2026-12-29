@@ -2,7 +2,8 @@ import { type BlockKind, type BlockList, type BlockRecord, type Formula, CONTRAC
 import { blockDigest, blockIds } from "../contract/digest.domain.ts";
 import { createAnchors } from "./anchor.domain.ts";
 import { canonicalText, tableText } from "./canonical-text.domain.ts";
-import type { Block, Inline, ListItem } from "./model.domain.ts";
+import type { Description } from "../contract/component.domain.ts";
+import type { Block, ComponentBlock, Inline, ListItem } from "./model.domain.ts";
 
 /** Attributes for the outermost element of a block or list item. */
 export interface RootAttributes {
@@ -37,8 +38,10 @@ interface Found {
   readonly record: Omit<BlockRecord, "id">;
 }
 
-export function placeBlocks(blocks: readonly Block[], lang: string): Placement {
-  const found = blocks.flatMap(recordsOf);
+type Descriptions = ReadonlyMap<ComponentBlock, { readonly description: Description }>;
+
+export function placeBlocks(blocks: readonly Block[], lang: string, components: Descriptions): Placement {
+  const found = blocks.flatMap(block => recordsOf(block, components));
   const ids = blockIds(found.map(({ record }) => record.hash));
   const anchorOf = createAnchors();
   const topLevel = new Set<Block | ListItem>(blocks.flatMap(withAligned));
@@ -53,7 +56,7 @@ export function placeBlocks(blocks: readonly Block[], lang: string): Placement {
     if (block === undefined) throw new Error("every block has an id");
     records.push({ id: block, ...record });
     const heading = "kind" in node && node.kind === "heading" ? node : null;
-    const anchor = heading && anchorOf(record.text);
+    const anchor = heading && anchorOf(heading.anchorText ?? record.text);
     if (heading && anchor !== null && topLevel.has(heading)) {
       outline.push({ depth: heading.depth, text: record.text, anchor, block });
     }
@@ -74,8 +77,23 @@ export function placeBlocks(blocks: readonly Block[], lang: string): Placement {
 }
 
 /** What a block says itself, then what the blocks inside it say, in reading order. */
-function recordsOf(block: Block): readonly Found[] {
+/** What a block says itself, then what the blocks inside it say, in reading order. */
+function recordsOf(block: Block, components: Descriptions): readonly Found[] {
+  const nested = (child: Block) => recordsOf(child, components);
   switch (block.kind) {
+    case "component": {
+      const { text, spoken, targets } = components.get(block)!.description;
+      const hash = blockDigest("component", text);
+      return [
+        { node: block, record: {
+          kind: "component", tag: "div", hash, text, line: block.line, targets, formulas: [],
+          ...(spoken === undefined ? {} : { spoken }),
+        } },
+        ...Object.values(block.slots).flatMap(slot => slot.flatMap(nested)),
+      ];
+    }
+    case "listing":
+      return recordOf(block, "code", "pre", block.text);
     case "math":
       return recordOf(block, "math", "div", block.tex);
     case "paragraph":
@@ -85,17 +103,17 @@ function recordsOf(block: Block): readonly Found[] {
     case "list":
       return block.items.flatMap((item) => [
         ...prose(item, "li", item.content),
-        ...item.blocks.flatMap(recordsOf),
+        ...item.blocks.flatMap(nested),
       ]);
     case "quote":
-      return block.blocks.flatMap(recordsOf);
+      return block.blocks.flatMap(nested);
     case "container":
-      return [...prose(block, block.tag, block.content), ...block.blocks.flatMap(recordsOf)];
+      return [...prose(block, block.tag, block.content), ...block.blocks.flatMap(nested)];
     case "table": {
       const formulas: Formula[] = [];
       return [
         ...recordOf(block, "table", "table", tableText(block, formulas), formulas),
-        ...[...block.head, ...block.rows].flat().flatMap((cell) => cell.blocks.flatMap(recordsOf)),
+        ...[...block.head, ...block.rows].flat().flatMap((cell) => cell.blocks.flatMap(nested)),
       ];
     }
     case "image":
@@ -120,5 +138,6 @@ const prose = (node: Found["node"], tag: string, content: readonly Inline[]): re
 function recordOf(node: Found["node"], kind: BlockKind, tag: string, text: string, formulas: readonly Formula[] = []): readonly Found[] {
   if (text === "") return [];
   const hash = blockDigest(kind, text, formulas);
-  return [{ node, record: { hash, kind, tag, text, formulas, targets: [], line: node.line } }];
+  const table = "kind" in node && node.kind === "table" ? { headerRows: node.head.length } : {};
+  return [{ node, record: { hash, kind, tag, text, ...table, formulas, targets: [], line: node.line } }];
 }

@@ -3,6 +3,8 @@
 import { readFile } from "node:fs/promises";
 import { mathResources } from "../src/core/math-resources.ts";
 import type { RenderResult } from "../src/core/render.ts";
+import { interResources } from "../src/fonts/entry.ts";
+import { clientScript } from "./client.ts";
 
 const styles = new URL("../src/styles/", import.meta.url);
 
@@ -10,11 +12,11 @@ const styles = new URL("../src/styles/", import.meta.url);
 const PAGE_CSS = `
 body { margin: 0; background: var(--doc-page); }
 main { max-width: 44rem; margin: 0 auto; padding: 2.5rem 1.25rem 5rem; }
-nav, aside { font: 0.8125rem/1.5 system-ui, sans-serif; color: var(--doc-muted); }
+nav, body > aside { font: 0.8125rem/1.5 system-ui, sans-serif; color: var(--doc-muted); }
 nav { display: flex; gap: 0.5rem; padding: 0.5rem 1.25rem; border-bottom: 1px solid var(--doc-line); }
 nav button { min-height: 2.5rem; padding: 0 0.9rem; border: var(--doc-edge); border-radius: var(--doc-corner-xs); background: var(--doc-surface); color: var(--doc-text); font: inherit; }
-aside { max-width: 44rem; margin: 0 auto; padding: 0 1.25rem 3rem; }
-[data-bare] :is(nav, aside) { display: none; }
+body > aside { max-width: 44rem; margin: 0 auto; padding: 0 1.25rem 3rem; }
+[data-bare] body > :is(nav, aside) { display: none; }
 `;
 
 /** `#theme=ink&scheme=dark&bare` opens it that way; `bare` hides the buttons. */
@@ -44,6 +46,24 @@ export async function previewPage(
   const names = baseOnly ? ["base.css"] : ["base.css", "theme.css", "ink.css"];
   const css = await Promise.all(names.map((name) => readFile(new URL(name, styles), "utf8")));
   const { html, title, blocks, problems } = result;
+  if (html.includes('data-component="tabs@1"')) {
+    css.push(await readFile(new URL("../components/tabs/base.css", styles), "utf8"));
+    if (!baseOnly) css.push(await readFile(new URL("../components/tabs/theme.css", styles), "utf8"));
+  }
+  if (!baseOnly && /data-(?:tone|disclosure|header)=/.test(html)) {
+    css.push(await readFile(new URL("../parts/theme.css", styles), "utf8"));
+    css.push(await readFile(new URL("../components/callout/theme.css", styles), "utf8"));
+  }
+  if (html.includes('data-component="diagram@1"')) {
+    const diagram = new URL("../src/components/diagram/", import.meta.url);
+    css.push(await readFile(new URL("base.css", diagram), "utf8"));
+    if (!baseOnly) {
+      const font = await readFile(new URL(import.meta.resolve(interResources[1])));
+      const face = await readFile(new URL(import.meta.resolve(interResources[0])), "utf8");
+      css.push(face.replace("./inter-latin-wght-normal.woff2", "data:font/woff2;base64," + font.toString("base64")));
+      css.push(await readFile(new URL("theme.css", diagram), "utf8"));
+    }
+  }
   if (html.includes("data-formula=")) css.push(await mathCss());
   return `<!doctype html>
 <html lang="${escapeHtml(blocks.lang)}" data-theme="default" data-color-scheme="light">
@@ -60,7 +80,7 @@ ${html.replace(/(<img src=")([^"]*)/g, (_, tag: string, src: string) => tag + (i
       `<li>${escapeHtml(`${level}, line ${line}, column ${column}: ${message} (${code})`)}</li>`
     ).join("")
   }</ul></aside>
-<script>${PAGE_SCRIPT}</script>
+<script>${PAGE_SCRIPT}</script>${/data-(?:copy-code|component)=/.test(html) ? `<script type="module">${await clientScript()} enhance(document.querySelector(".doc"));</script>` : ""}
 </html>
 `;
 }

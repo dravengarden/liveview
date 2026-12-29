@@ -47,17 +47,24 @@ dev-server:
 build-web: shell
   cd web && bun install --frozen-lockfile && bun run build
 
+# Standalone sibling of the Cargo binary. Nix ships the JS with its pinned Bun.
+build-worker:
+  bun install --frozen-lockfile
+  bun build web/worker/main.ts --minify --compile --outfile "${CARGO_TARGET_DIR:-target}/release/liveview-renderer"
+
 # Build the release binary with the embedded SPA.
-build: build-web
+build: build-web build-worker
   cargo build --release --features embedded --locked
 
 # Install the embedded release binary with Cargo.
-install: build-web
+install: build-web build-worker
   cargo install --locked --path . --features embedded
+  install -m755 "${CARGO_TARGET_DIR:-target}/release/liveview-renderer" "${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin/liveview-renderer"
 
 # Uninstall the Cargo binary.
 uninstall:
   cargo uninstall liveview
+  rm -f "${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin/liveview-renderer"
 
 # Format all Rust workspaces.
 fmt:
@@ -83,6 +90,7 @@ check: shell website-check spec-check
 # Check the shared renderer alone: types, lint, layers, imports, tests and budgets.
 renderer-check:
   cd renderer && bun install --frozen-lockfile && bun run typecheck
+  cd renderer && bun run catalog --check
   cd renderer && bun run lint
   cd renderer && bun run authoring
   cd renderer && bun run test
