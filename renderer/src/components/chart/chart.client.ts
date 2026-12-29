@@ -29,7 +29,9 @@ function follow(root: HTMLElement, config: Chart) {
   const paths = root.querySelectorAll("[data-path]");
   const shades = root.querySelectorAll("[data-shade]");
   const legend = root.querySelectorAll("strong");
-  const ticks = root.querySelectorAll("[data-tick]");
+  const ticks = graph.querySelector("[data-ticks]")!;
+  const grid = graph.querySelector("[data-grid]")!;
+  const caption = graph.querySelector("[data-marker-label]");
   const svg = graph.querySelector("svg")!;
   const levels = svg.querySelector("[data-levels]")!;
   const zero = root.querySelector("[data-zero]")!;
@@ -45,11 +47,17 @@ function follow(root: HTMLElement, config: Chart) {
     previous = rows;
     const m = plot(config, reading);
     marker.setAttribute("d", m.marker < 0 ? "" : "M" + m.marker + " 0V100");
+    if (caption) {
+      caption.setAttribute("x", Math.max(0, m.marker) + "%");
+      caption.setAttribute("visibility", m.marker < 0 ? "hidden" : "visible");
+      caption.setAttribute("text-anchor", m.marker < 33 ? "start" : m.marker > 67 ? "end" : "middle");
+    }
     if (same && config.type === "bar" && scale === m.scale) return;
     scale = m.scale;
     details.hidden = graph.hidden = m.empty;
     message.hidden = !m.empty;
     graph.setAttribute("aria-label", m.summary);
+    grid.setAttribute("d", m.grid);
     zero.setAttribute("d", m.zero);
     svg.setAttribute("height", String(m.height));
     while (levels.children.length > m.levels.length) levels.lastElementChild!.remove();
@@ -70,10 +78,14 @@ function follow(root: HTMLElement, config: Chart) {
       shades[i]!.setAttribute("d", shade);
       if (legend[i]) legend[i].textContent = value;
     });
-    m.ticks.forEach(({ at, text }, i) => {
-      ticks[i]!.setAttribute("x", at + "%");
-      ticks[i]!.textContent = text;
-      ticks[i]!.setAttribute("y", String(m.height + 21));
+    while (ticks.children.length > m.ticks.length) ticks.lastElementChild!.remove();
+    m.ticks.forEach(({ at, text, minor }, i) => {
+      const tick = ticks.children[i] ?? ticks.appendChild(root.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "text"));
+      tick.setAttribute("x", at + "%");
+      tick.setAttribute("y", String(m.height + 21));
+      tick.setAttribute("text-anchor", at === 0 ? "start" : at === 100 ? "end" : "middle");
+      tick.toggleAttribute("data-minor", minor);
+      tick.textContent = text;
     });
     if (same) return;
     while (body.rows.length > m.table.length) body.deleteRow(-1);

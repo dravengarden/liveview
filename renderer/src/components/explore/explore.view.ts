@@ -26,5 +26,5 @@ export const view: ComponentDefinition["view"] = ({ root, props, labels, data, s
     header(String(field(props, "title"))), slot("body"),
     names.length ? element("div", { "data-controls": "", role: "group", "aria-label": words.controls },
       names.map(name => control(name, state.controls![name]!, lang, words)),
-      element("button", { type: "button", "data-reset": "", "data-chrome": "", hidden: true }, words.reset)) : []);
+      element("button", { type: "button", "data-reset": "", "data-chrome": "", hidden: true }, words.reset)) : [], slot("tail"));
 };

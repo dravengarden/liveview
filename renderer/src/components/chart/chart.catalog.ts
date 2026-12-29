@@ -3,7 +3,7 @@ import { list, object, oneOf, text } from "../../catalog/schema.ts";
 import { input, plot } from "./chart.domain.ts";
 import { view } from "./chart.view.ts";
 
-const axis = object({ column: text("column name"), label: text("axis or series name with unit", 60) });
+const axis = object({ column: text("column name") }, { label: text("axis or series name with unit", 60) });
 const labels = {
   en: { data: "Show the data", empty: "No data for these settings" },
   zh: { data: "查看数据", empty: "当前设置下没有可用数据" },
@@ -13,9 +13,9 @@ export default {
   entry: {
     name: "chart", version: 1, live: true, syntax: "both", label: "title",
     description: "A line, area or grouped bar chart with a data table.",
-    whenToUse: "Name a dataset and its x and y columns in a scope, or supply a Markdown table. Include units in labels.",
+    whenToUse: "Name a dataset and its x and y columns in a scope, or supply a Markdown table. Axis labels are optional. Use markerLabel to name the reference line.",
     props: object({ title: text("what the chart shows", 120), type: oneOf(["line", "area", "bar"]) }, {
-      data: text("dataset"), x: axis, y: list(axis, { min: 1, max: 4 }), marker: text("name of a numeric value on the horizontal axis"),
+      markerLabel: text("reference line label", 20), data: text("dataset"), x: axis, y: list(axis, { min: 1, max: 4 }), marker: text("name of a numeric value on the horizontal axis"),
     }),
     refs: { data: "dataset", "x.column": "column", "y.*.column": "column", marker: "number" },
     content: { accepts: "table", min: 0 }, oneOf: ["data", "content"],

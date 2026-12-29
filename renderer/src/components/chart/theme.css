@@ -1,4 +1,8 @@
-:where(.doc) figure:where([data-chart]) { margin: var(--doc-gap) 0; }
+:where(.doc) figure:where([data-chart]) { margin: .5em 0; }
+:where(.doc [data-chart]) details:where([data-disclosure]) { margin: .4em 0; }
+:where(.doc [data-chart][data-follows]) details:where([data-disclosure]) { border: 0; margin: 0; }
+:where(.doc [data-chart][data-follows]) summary { justify-content: end; font-size: .85em; color: var(--doc-muted); }
+:where(.doc [data-chart]) text:where([data-marker-label]) { font-weight: 600; }
 :where(.doc [data-chart]) figcaption { font-weight: 600; text-align: start; color: var(--doc-text); }
 :where(.doc) div:where([data-key]) { display: flex; gap: .4em 1em; flex-wrap: wrap; }
 :where(.doc) div:where([data-plot]) { font-size: .85em; font-variant-numeric: tabular-nums; }

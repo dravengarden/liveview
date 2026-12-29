@@ -1,1 +1,6 @@
 :where(.doc [data-plot]) > svg { display: block; width: calc(100% - 6em); max-width: none; margin: 1.5em 0 2em 6em; overflow: visible; }
+:where(.doc) div:where([data-plot]) { container-type: inline-size; }
+:where(.doc [data-plot]) > svg:where(:has([data-marker-label])) { margin-top: 2.3em; }
+@container (max-width: 28em) {
+  :where(.doc [data-plot]) text:where([data-minor]) { display: none; }
+}
