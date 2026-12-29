@@ -31,7 +31,7 @@ interface Context {
   readonly names?: Names;
   readonly reading?: Reading;
   readonly parent?: CatalogEntry;
-  readonly nodes?: readonly string[];
+  readonly nodes?: readonly string[] | number;
 }
 
 /** Each read owns its scopes, positions and diagnostics. Only the definitions are shared. */
@@ -59,9 +59,15 @@ export function createCatalog(syntax: Syntax, registrations: readonly Registrati
         (raw.name === "state" ? scoped : !registry.get(raw.name)?.entry.sourceFence));
       const yaml = needsData ? await import("./data.ts") : undefined;
       const states = new Map<RawBlock, Props>();
-      const targets = new Map<RawBlock, readonly string[]>();
+      const targets = new Map<RawBlock, readonly string[] | number>();
       await Promise.all(all.map(async raw => {
-        if (typeof raw.body === "string" || registry.get(raw.name)?.entry.content?.accepts !== "diagram") return;
+        const accepts = registry.get(raw.name)?.entry.content?.accepts;
+        if (typeof raw.body === "string" || (accepts !== "diagram" && accepts !== "diagram-or-code")) return;
+        const listing = raw.body.find(b => b.kind === "listing");
+        if (accepts === "diagram-or-code" && listing) {
+          if (listing.text) targets.set(raw, listing.text.split("\n").length);
+          return;
+        }
         const picture = raw.body.find(b => b.kind === "raw" && registry.get(b.name)?.entry.sourceFence);
         if (picture?.kind !== "raw") return;
         const description = await registry.get(picture.name)!.definition.describe({ props: { source: String(picture.body) }, lang });
@@ -151,7 +157,8 @@ export function createCatalog(syntax: Syntax, registrations: readonly Registrati
             if (!raw.preset && !content.length && (child || (entry.content?.min && !entry.oneOf))) {
               add(line, { code: "empty", message: "Expected content in " + name + "." });
             } else if (content.length && !child && (!entry.content || (entry.content.accepts === "table" && !table) ||
-                (entry.content.accepts === "diagram" && !targets.has(raw)))) {
+                ((entry.content.accepts === "diagram" || entry.content.accepts === "diagram-or-code") &&
+                  (content.length !== 1 || !targets.has(raw))))) {
               add(line, { code: "wrong-content", message: "Expected " + (entry.content?.accepts ?? Object.keys(entry.children ?? {}).join(", ")) + " in " + name + "." });
             }
             const slots: Record<string, readonly Block[]> = {};

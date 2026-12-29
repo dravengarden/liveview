@@ -39,7 +39,7 @@ export function componentView(
   const { definition, labels, data, description } = result;
   // Draw each child once. A failed parent reuses the very same children.
   const slots = new Map(Object.entries(block.slots).map(([key, blocks]) =>
-    [key, element("div", { "data-slot": key }, inner(blocks))]));
+    [key, element(definition?.slotTags?.[key] ?? "div", { "data-slot": key }, inner(blocks))]));
   const children = [...slots.values()];
   if (definition) {
     const root = { ...attributes, ...(definition.live ? { "data-component": `${name}@${version}` } : {}) };

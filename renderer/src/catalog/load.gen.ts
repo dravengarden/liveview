@@ -5,6 +5,9 @@ export const loaders = {
   "diagram": async () => (await import("../components/diagram/diagram.catalog.ts")).default,
   "mermaid": async () => (await import("../components/diagram/diagram.catalog.ts")).default,
   "fold": async () => (await import("../components/fold/fold.catalog.ts")).default,
+  "step": async () => (await import("../components/steps/step.catalog.ts")).default,
+  "steps": async () => (await import("../components/steps/steps.catalog.ts")).default,
   "tab": async () => (await import("../components/tabs/tab.catalog.ts")).default,
   "tabs": async () => (await import("../components/tabs/tabs.catalog.ts")).default,
+  "walkthrough": async () => (await import("../components/walkthrough/walkthrough.catalog.ts")).default,
 };

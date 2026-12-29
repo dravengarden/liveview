@@ -15,9 +15,9 @@ const SIZES: Readonly<Record<string, number>> = {
   contract: 2200,
   languages: 170_000,
   diagramStyles: 3200,
-  componentStyles: 1100,
+  componentStyles: 1600,
   inter: 50_000,
-  client: 3500,
+  client: 4600,
 };
 
 /** For four times the length. In step it is 4, with the square of the length 16. */

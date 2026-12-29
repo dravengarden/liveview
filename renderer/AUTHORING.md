@@ -56,6 +56,32 @@ Each term has a matching partner.
 :::
 ~~~~
 
+## step
+
+One step.
+
+Within steps or a walkthrough. Give each step a title and body.
+
+- `title` (string, required) what to do
+## steps
+
+A procedure with a title and Markdown for each step.
+
+Use for a sequence with examples, code or callouts in the steps.
+
+- 2 to 12 `step` children
+
+### Planting
+
+~~~~markdown
+:::steps
+:::step Prepare the soil
+Loosen the top layer.
+:::step Sow
+Cover the seeds lightly.
+:::
+~~~~
+
 ## tab
 
 One alternative.
@@ -83,5 +109,45 @@ console.log(42)
 ```python
 print(42)
 ```
+:::
+~~~~
+
+## walkthrough
+
+Explain one diagram or code listing in order.
+
+Give each step an on attribute with node ids or code line numbers and ranges. Separate several with spaces.
+
+- `title` (string, required) what the walkthrough explains
+- 2 to 9 `step` children
+
+### A diagram
+
+~~~~markdown
+:::walkthrough Water cycle
+```mermaid
+flowchart LR
+  A[Cloud] --> B[Rain]
+```
+:::step Gather {on=A}
+Droplets collect.
+:::step Fall {on="A B"}
+Heavy drops fall.
+:::
+~~~~
+
+
+### Code
+
+~~~~markdown
+:::walkthrough A greeting
+```js
+const name = 'Sky'
+console.log(name)
+```
+:::step Name {on=1}
+Choose a name.
+:::step Print {on=2}
+Write it out.
 :::
 ~~~~

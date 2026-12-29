@@ -22,9 +22,9 @@ export interface JsonSchema {
 }
 
 /** What a string prop points at. The checker resolves it; the schema cannot. */
-export type RefKind = "dataset" | "column" | "number" | "control" | "diagram-node";
+export type RefKind = "dataset" | "column" | "number" | "control" | "diagram-node" | "part";
 
-export type Content = "markdown" | "diagram" | "table";
+export type Content = "markdown" | "diagram" | "table" | "diagram-or-code";
 
 export interface ChildSpec {
   readonly description: string;

@@ -4,8 +4,14 @@ export const syntax = {
     "callout": [],
     "prereq": [],
     "fold": [],
+    "steps": [
+      "step"
+    ],
     "tabs": [
       "tab"
+    ],
+    "walkthrough": [
+      "step"
     ]
   },
   "fences": [

@@ -2,6 +2,9 @@
 import entry1 from "../components/callout/callout.catalog.ts";
 import entry2 from "../components/diagram/diagram.catalog.ts";
 import entry3 from "../components/fold/fold.catalog.ts";
-import entry4 from "../components/tabs/tab.catalog.ts";
-import entry5 from "../components/tabs/tabs.catalog.ts";
-export const registrations = [entry1, entry2, entry3, entry4, entry5];
+import entry4 from "../components/steps/step.catalog.ts";
+import entry5 from "../components/steps/steps.catalog.ts";
+import entry6 from "../components/tabs/tab.catalog.ts";
+import entry7 from "../components/tabs/tabs.catalog.ts";
+import entry8 from "../components/walkthrough/walkthrough.catalog.ts";
+export const registrations = [entry1, entry2, entry3, entry4, entry5, entry6, entry7, entry8];

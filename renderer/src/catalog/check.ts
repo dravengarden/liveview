@@ -19,14 +19,23 @@ export const suggest = (word: string, options: Iterable<string>): { hint?: strin
   return near ? { hint: `Did you mean ${near}?` } : {};
 };
 
-export const refs = (add: Add, map: Readonly<Record<string, RefKind>> | undefined, props: Props, names: Names | undefined, ids: readonly string[] | undefined, line: (p: readonly (string | number)[]) => number): void => {
+export const refs = (add: Add, map: Readonly<Record<string, RefKind>> | undefined, props: Props, names: Names | undefined, ids: readonly string[] | number | undefined, line: (p: readonly (string | number)[]) => number): void => {
   for (const [path, kind] of Object.entries(map ?? {})) {
     for (const { value, path: found } of at(props, path.split("."))) {
       if (typeof value !== "string") continue;
       const fail = (code: string, message: string, options: Iterable<string>): void => add(line(found), { code, message, ...suggest(value, options) });
-      if (kind === "diagram-node") {
-        if (ids === undefined) continue; // already reported as wrong-content
-        for (const word of value.split(/[\s,]+/u).filter(Boolean)) {
+      if (kind === "part" && typeof ids === "number") {
+        for (const token of value.trim().split(/[\s,]+/)) {
+          const range = /^(?:line:)?([1-9]\d*)(?:-([1-9]\d*))?$/.exec(token);
+          const last = Number(range?.[2] ?? range?.[1]);
+          if (!range || Number(range[1]) > last || last > ids) {
+            add(line(found), { code: "unknown-line", message: "Expected a line or range within 1–" + ids + ", got " + token + "." });
+          }
+        }
+      } else if (kind === "diagram-node" || kind === "part") {
+        if (ids === undefined || typeof ids === "number") continue; // already reported as wrong-content
+        for (const token of value.trim().split(/[\s,]+/u)) {
+          const word = token.replace(/^node:/, "");
           if (!ids.includes(word)) add(line(found), { code: "unknown-node", message: `The diagram has no node \`${word}\`; it has ${ids.join(", ") || "none"}.`, ...suggest(word, ids) });
         }
       } else if (!names) continue;

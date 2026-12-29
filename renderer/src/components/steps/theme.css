@@ -1,0 +1,9 @@
+:where(.doc [data-steps], .doc [data-guide]) > ol:where([data-slot]) { margin: 0 0 var(--doc-gap); padding-inline-start: 1.8em; }
+:where(.doc) li:where([data-step]) { padding: .25em .55em .65em; border-radius: var(--doc-corner-xs); }
+:where(.doc li[data-step])::marker { color: var(--doc-muted); font-variant-numeric: tabular-nums; }
+:where(.doc [data-step], .doc [data-guide]) > p:where([data-header]) { color: var(--doc-text); font-size: 1em; margin: 0 0 .25em; }
+:where(.doc [data-focus]) > p:where([data-header]:has(button)) { position: relative; padding-block: .55em; }
+:where(.doc [data-focus] > [data-header]) > button { position: absolute; inset: 0; width: 100%; min-height: 44px; background: transparent; border: 0; cursor: pointer; }
+:where(.doc) li:where([data-step]:has(> [data-header] > button[aria-pressed="true"])) { background: color-mix(in srgb, var(--doc-accent) 9%, var(--doc-surface)); }
+:where(.doc [data-step]) > p:where(:has(> button[aria-pressed="true"])) { text-decoration: underline var(--doc-accent) 2px; text-underline-offset: .25em; }
+:where(.doc [data-spotlight]) span:where([data-on]) { background: color-mix(in srgb, var(--doc-accent) 17%, var(--doc-surface)); box-shadow: inset 3px 0 var(--doc-accent); }

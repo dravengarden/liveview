@@ -303,6 +303,74 @@
         }
       ]
     },
+    "step": {
+      "name": "step",
+      "child": true,
+      "syntax": "directive",
+      "version": 1,
+      "live": false,
+      "description": "One step.",
+      "whenToUse": "Within steps or a walkthrough. Give each step a title and body.",
+      "props": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "what to do",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "label": "title",
+      "examples": []
+    },
+    "steps": {
+      "name": "steps",
+      "version": 1,
+      "syntax": "directive",
+      "live": false,
+      "props": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "children": {
+        "step": {
+          "description": "One step.",
+          "label": "title",
+          "props": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "what to do",
+                "minLength": 1,
+                "maxLength": 120
+              }
+            },
+            "required": [
+              "title"
+            ],
+            "additionalProperties": false
+          },
+          "min": 2,
+          "max": 12
+        }
+      },
+      "description": "A procedure with a title and Markdown for each step.",
+      "whenToUse": "Use for a sequence with examples, code or callouts in the steps.",
+      "examples": [
+        {
+          "title": "Planting",
+          "source": ":::steps\n:::step Prepare the soil\nLoosen the top layer.\n:::step Sow\nCover the seeds lightly.\n:::"
+        }
+      ]
+    },
     "tab": {
       "name": "tab",
       "version": 1,
@@ -372,6 +440,77 @@
         {
           "title": "Two languages",
           "source": ":::tabs\n:::tab JavaScript\n```js\nconsole.log(42)\n```\n:::tab Python\n```python\nprint(42)\n```\n:::"
+        }
+      ]
+    },
+    "walkthrough": {
+      "name": "walkthrough",
+      "version": 1,
+      "live": true,
+      "syntax": "directive",
+      "label": "title",
+      "description": "Explain one diagram or code listing in order.",
+      "whenToUse": "Give each step an on attribute with node ids or code line numbers and ranges. Separate several with spaces.",
+      "props": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "what the walkthrough explains",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "content": {
+        "accepts": "diagram-or-code",
+        "min": 1
+      },
+      "children": {
+        "step": {
+          "label": "title",
+          "description": "One explanation.",
+          "props": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "what happens",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "on": {
+                "type": "string",
+                "description": "node ids or lines",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "title",
+              "on"
+            ],
+            "additionalProperties": false
+          },
+          "refs": {
+            "on": "part"
+          },
+          "min": 2,
+          "max": 9
+        }
+      },
+      "examples": [
+        {
+          "title": "A diagram",
+          "source": ":::walkthrough Water cycle\n```mermaid\nflowchart LR\n  A[Cloud] --> B[Rain]\n```\n:::step Gather {on=A}\nDroplets collect.\n:::step Fall {on=\"A B\"}\nHeavy drops fall.\n:::"
+        },
+        {
+          "title": "Code",
+          "source": ":::walkthrough A greeting\n```js\nconst name = 'Sky'\nconsole.log(name)\n```\n:::step Name {on=1}\nChoose a name.\n:::step Print {on=2}\nWrite it out.\n:::"
         }
       ]
     }
