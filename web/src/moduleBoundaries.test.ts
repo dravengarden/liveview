@@ -7,6 +7,7 @@ import ts from "typescript";
 
 // Domain modules (`*.domain.ts`) are the vocabulary every layer may share, so
 // they must stay plain TypeScript: no framework, no I/O, no other local module.
+// The renderer's tests hold the same for the one package entry they may import.
 // Import cycles would drag one layer's runtime into another through a type, so
 // the whole source tree must stay acyclic, type-only imports included.
 
@@ -23,6 +24,8 @@ const IO_GLOBALS = new Set([
   "document",
   "navigator",
 ]);
+/** The one package entry that holds rules as plain as a domain module. */
+const PLAIN_ENTRY = "liveview-renderer/expression";
 const GLOBAL_OBJECTS = new Set(["globalThis", "self", "window"]);
 
 interface Module {
@@ -129,7 +132,7 @@ function domainViolations(path: string, text: string, known: (path: string) => b
   const { imports, globals } = parse(path, text);
   return [
     ...imports
-      .filter((specifier) => !resolveLocal(path, specifier, known)?.endsWith(".domain.ts"))
+      .filter((specifier) => specifier !== PLAIN_ENTRY && !resolveLocal(path, specifier, known)?.endsWith(".domain.ts"))
       .map((specifier) => `${path} imports ${specifier}`),
     ...globals.map((name) => `${path} uses ${name}`),
   ];
@@ -175,8 +178,13 @@ test("the boundary checks detect each kind of violation", () => {
 
   assert.deepEqual(check('import type { B } from "./b.domain";\nexport * from "@/audio/b.domain.ts";'), []);
   assert.deepEqual(check("export interface Deps { fetch: () => void }\nexport const run = (d: Deps) => d.fetch();"), []);
+  assert.deepEqual(check('import { parseExpr } from "liveview-renderer/expression";'), []);
   for (
     const violation of [
+      'import { render } from "liveview-renderer";',
+      'import type { BlockRecord } from "liveview-renderer/contract";',
+      'import { parseExpr } from "liveview-renderer/expression/expr.domain.ts";',
+      'import { parseExpr } from "../../../renderer/src/expression/entry.ts";',
       'import type { Track } from "./player";',
       'export type { Track } from "@/audio/player";',
       'export type V = import("@/types").V;',

@@ -5,23 +5,27 @@
 // Each block resolves on its own. A failure in one block becomes a `failed`
 // tile and never reaches its siblings.
 
-import { type Plot, resolvePlot } from "./charts.domain.ts";
-import { isUnavailable } from "./expr.domain.ts";
-import { evalMetric, interpolate } from "./interpolate.domain.ts";
-import { type InteractiveState, type Kernel, optionKey } from "./kernel.domain.ts";
-import { clampNumber, parseNumberDraft } from "./numeric.domain.ts";
-import { parseProse, type ProseLine } from "./prose.domain.ts";
 import {
   type Block,
   type CalloutKind,
   type ChartControl,
+  clampNumber,
   type Document,
+  evalMetric,
+  type InteractiveState,
+  interpolate,
+  isUnavailable,
+  type Kernel,
   type Metric,
   type Opt,
+  optionKey,
+  parseNumberDraft,
   type Signal,
   SUPPORTED_MAJOR,
   type Widget,
-} from "./types.domain.ts";
+} from "liveview-renderer/expression";
+import { type Plot, resolvePlot } from "./charts.domain.ts";
+import { parseProse, type ProseLine } from "./prose.domain.ts";
 
 /** Max table rows rendered inline (a report table is a preview, not a data dump);
  *  a larger dataset is truncated with a note rather than freezing the reader. */

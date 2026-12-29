@@ -22,6 +22,10 @@
   --doc-size: 1rem;
   --doc-leading: 1.8;
 
+  /* Behind images and drawings, which bring their own dark ink in every scheme. */
+  --doc-plate: #ffffff;
+  --doc-on-plate: #242129;
+
   /* Cards; frames and callouts; code and small parts. */
   --doc-corner: 20px;
   --doc-corner-s: 14px;
@@ -37,6 +41,7 @@
   --doc-line: #30343e;
   --doc-surface: #1a1d26;
   --doc-accent: #b99be6;
+  --doc-plate: #e6e6ea;
 }
 
 /* The outline of anything framed. It is set again beside the scheme, because a
@@ -51,11 +56,11 @@
   overflow-wrap: break-word;
 }
 
-.doc :is(p, ul, ol, blockquote) {
+.doc :is(p, ul, ol, dl, blockquote, figure, details, [data-scroll]) {
   margin: 0 0 1em;
 }
 
-.doc :is(p, li) {
+.doc :is(p, li, dd, figcaption) {
   text-wrap: pretty;
 }
 
@@ -101,7 +106,7 @@
   text-underline-offset: 0.2em;
 }
 
-.doc a:focus-visible {
+.doc :is(a, summary, [data-scroll]):focus-visible {
   outline: 2px solid var(--doc-accent);
   outline-offset: 3px;
 }
@@ -147,6 +152,125 @@
   accent-color: var(--doc-accent);
 }
 
+.doc :is(sub, sup) {
+  font-size: 0.75em;
+  line-height: 0;
+}
+
+.doc small {
+  font-size: 0.86em;
+}
+
+.doc mark {
+  background: color-mix(in srgb, var(--doc-accent) 24%, transparent);
+  color: inherit;
+}
+
+.doc kbd {
+  padding: 0.14em 0.4em;
+  border: 1px solid var(--doc-line);
+  border-radius: var(--doc-corner-xs);
+  background: var(--doc-surface);
+  font: 0.82em var(--doc-font-mono);
+}
+
+/* What may be wider than the column scrolls in a box of its own. */
+.doc [data-scroll] {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.doc [data-table] {
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  border: var(--doc-edge);
+  border-radius: var(--doc-corner-xs);
+}
+
+/* The box draws the frame, so it stays in place while the table scrolls. */
+.doc table {
+  border: hidden;
+  border-collapse: collapse;
+  line-height: 1.6;
+}
+
+.doc :is(th, td) {
+  min-width: 4.5em;
+  padding: 0.4em 0.8em;
+  border: 1px solid var(--doc-line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.doc th {
+  font-weight: 600;
+}
+
+/* `anywhere` would let a column shrink to one letter of code. */
+.doc :is(th, td) code {
+  overflow-wrap: break-word;
+}
+
+.doc tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--doc-text) 4%, transparent);
+}
+
+.doc [data-align="center"] {
+  text-align: center;
+}
+
+.doc [data-align="right"] {
+  text-align: right;
+}
+
+.doc img {
+  max-width: 100%;
+  height: auto;
+  vertical-align: middle;
+}
+
+.doc :is(img, [data-drawing]) {
+  border-radius: var(--doc-corner-xs);
+  background: var(--doc-plate);
+  color: var(--doc-on-plate);
+}
+
+.doc [data-drawing] {
+  padding: 0.5rem;
+}
+
+/* On a phone a drawing scrolls before its words get too small to read. */
+.doc [data-drawing] > svg {
+  display: block;
+  max-width: max(100%, 40rem);
+  height: auto;
+  margin: 0 auto;
+}
+
+.doc figcaption {
+  margin-top: 0.6em;
+  color: var(--doc-muted);
+  font-size: 0.9em;
+}
+
+.doc summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.doc details[open] > summary {
+  margin-bottom: 0.6em;
+}
+
+.doc dt {
+  font-weight: 600;
+}
+
+.doc dd {
+  margin: 0 0 0.6em 1.6em;
+}
+
 .doc hr {
   margin: 2.2em 0;
   border: 0;
@@ -158,7 +282,7 @@
 }
 
 .doc > :last-child,
-.doc :is(blockquote, li) > :last-child {
+.doc :is(blockquote, li, th, td, dd, figure, details, [data-align]) > :last-child {
   margin-bottom: 0;
 }
 

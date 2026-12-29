@@ -1,7 +1,7 @@
-import { type BlockList, type BlockRecord, CONTRACT } from "../contract/blocks.domain.ts";
+import { type BlockKind, type BlockList, type BlockRecord, CONTRACT } from "../contract/blocks.domain.ts";
 import { blockDigest, blockIds } from "../contract/digest.domain.ts";
 import { createAnchors } from "./anchor.domain.ts";
-import { canonicalText } from "./canonical-text.domain.ts";
+import { canonicalText, tableText } from "./canonical-text.domain.ts";
 import type { Block, Inline, ListItem } from "./model.domain.ts";
 
 /** Attributes for the outermost element of a block or list item. */
@@ -41,7 +41,7 @@ export function placeBlocks(blocks: readonly Block[], lang: string): Placement {
   const found = blocks.flatMap(recordsOf);
   const ids = blockIds(found.map(({ record }) => record.hash));
   const anchorOf = createAnchors();
-  const topLevel = new Set<Block | ListItem>(blocks);
+  const topLevel = new Set<Block | ListItem>(blocks.flatMap(withAligned));
   const roots = new Map<Block | ListItem, RootAttributes>(
     // Readers already installed look a top-level block up by its first line.
     blocks.map((block) => [block, { "data-sourcepos": `${block.line}:1-${block.line}:1` }]),
@@ -87,22 +87,32 @@ function recordsOf(block: Block): readonly Found[] {
       ]);
     case "quote":
       return block.blocks.flatMap(recordsOf);
+    case "container":
+      return [...prose(block, block.tag, block.content), ...block.blocks.flatMap(recordsOf)];
+    case "table":
+      return [
+        ...recordOf(block, "table", "table", tableText(block)),
+        ...[...block.head, ...block.rows].flat().flatMap((cell) => cell.blocks.flatMap(recordsOf)),
+      ];
+    case "image":
+      return recordOf(block, "image", "img", canonicalText([{ kind: "text", text: block.image.alt }]));
+    case "drawing":
+      return recordOf(block, "image", "svg", block.label ?? "");
     case "rule":
       return [];
   }
 }
 
+/** A `div` that only aligns something does not make it less of a top-level block. */
+const withAligned = (block: Block): readonly Block[] =>
+  block.kind === "container" && block.tag === "div" ? [block, ...block.blocks.flatMap(withAligned)] : [block];
+
+const prose = (node: Found["node"], tag: string, content: readonly Inline[]): readonly Found[] =>
+  recordOf(node, "prose", tag, canonicalText(content));
+
 /** A block that says nothing, such as an empty list item, has no record. */
-function prose(
-  node: Found["node"],
-  tag: string,
-  content: readonly Inline[],
-): readonly Found[] {
-  const text = canonicalText(content);
+function recordOf(node: Found["node"], kind: BlockKind, tag: string, text: string): readonly Found[] {
   if (text === "") return [];
-  const hash = blockDigest("prose", text);
-  return [{
-    node,
-    record: { hash, kind: "prose", tag, text, formulas: [], targets: [], line: node.line },
-  }];
+  const hash = blockDigest(kind, text);
+  return [{ node, record: { hash, kind, tag, text, formulas: [], targets: [], line: node.line } }];
 }

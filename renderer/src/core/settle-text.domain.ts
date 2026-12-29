@@ -1,7 +1,7 @@
 import { isCjk } from "./cjk.domain.ts";
 import type { Inline } from "./model.domain.ts";
 
-/** Stands for a unit whose text stays as typed: code, or a bare address. */
+/** Stands for a unit whose text stays as typed: code, an image or a bare address. */
 const OPAQUE = "\uFFFC";
 /** Stands for a line break the author asked for; it matches `\s`. */
 const BREAK = "\u2028";
@@ -28,6 +28,7 @@ export function settleText(content: readonly Inline[]): readonly Inline[] {
           return { kind: "text", text: shown.slice(from, at).join("") };
         }
         case "code":
+        case "image":
         case "break":
           at += 1;
           return inline;
@@ -40,6 +41,7 @@ export function settleText(content: readonly Inline[]): readonly Inline[] {
         case "strong":
         case "emphasis":
         case "strike":
+        case "element":
           return { ...inline, children: rebuild(inline.children) };
       }
     });
@@ -53,6 +55,7 @@ function flatten(content: readonly Inline[]): string {
       case "text":
         return inline.text;
       case "code":
+      case "image":
         return OPAQUE;
       case "break":
         return BREAK;
@@ -61,6 +64,7 @@ function flatten(content: readonly Inline[]): string {
       case "strong":
       case "emphasis":
       case "strike":
+      case "element":
         return flatten(inline.children);
     }
   }).join("");

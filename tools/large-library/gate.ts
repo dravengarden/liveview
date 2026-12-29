@@ -2,7 +2,7 @@
 // it, in WebKit with a database on disk, with and without a network, and says how
 // much longer they take than without an update.
 //
-//   just build-web && nix develop .#webkit -c just library-gate [--dist DIR] [--cache DIR] [--out DIR]
+//   nix develop .#webkit -c just library-gate [--dist DIR] [--cache DIR] [--out DIR]
 //
 // Exit 0: passed. 1: a chapter was late, did not open or was not whole.
 

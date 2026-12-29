@@ -29,6 +29,8 @@ The native dependency graph can be checked without an Apple toolchain with
 
 - `src/` owns the server, CLI, content checking, and embedded reader delivery.
 - `web/` owns the React reader, PWA, and the TypeScript IDB replica (`web/src/replica/`).
+- `renderer/` owns the Markdown renderer, a package that imports nothing else from
+  here; see [its README](renderer/README.md) and run `just renderer-check`.
 - `app/` owns the native shell, thin `lvsync://localhost` host, and platform integration.
 - `tools/` contains deterministic repository utilities.
 

@@ -57,9 +57,10 @@ The composition root, the frame, the mounted shelf and the reader's bar MUST NOT
 
 ### req-wm0001: Domain modules are plain
 
-A `*.domain.ts` module MUST import only other domain modules and MUST NOT use a UI framework, the network, browser storage or the DOM. Effects belong to the sibling module that calls the rules.
+A `*.domain.ts` module MUST import only other domain modules, or the package entry `liveview-renderer/expression`, and MUST NOT use a UI framework, the network, browser storage or the DOM. Effects belong to the sibling module that calls the rules. The tests of the package hold its entry to the same rule: no other package, no React and no browser interface.
 
 - Verified-by: `test:web/src/moduleBoundaries.test.ts::domain modules import only domain modules and perform no I/O`
+- Verified-by: `test:renderer/test/boundaries.test.ts::the source imports only itself and declared public packages`
 - Verified-by: `test:web/src/moduleBoundaries.test.ts::the boundary checks detect each kind of violation`
 
 ### req-wm0002: Imports are acyclic

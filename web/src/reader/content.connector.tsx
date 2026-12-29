@@ -20,7 +20,7 @@ import {
 } from "@/components/viewers/interactive-view/blocks.view.tsx";
 import { mountDocument } from "@/components/viewers/interactive-view/interactive-view.model.ts";
 import { parseInteractiveDocument } from "@/components/viewers/interactive-view/resolve.domain.ts";
-import type { Document } from "@/components/viewers/interactive-view/types.domain.ts";
+import type { Document } from "liveview-renderer/expression";
 import { ImageView } from "@/components/viewers/ImageViewer.view.tsx";
 import { JsonView } from "@/components/viewers/JsonViewer.view.tsx";
 import { i18n } from "@/i18n/i18n.model.ts";

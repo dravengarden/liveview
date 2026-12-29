@@ -2,9 +2,10 @@
 // Renders a Markdown file to one HTML page, by default in the user's cache folder:
 // the temporary folder of a development shell goes with the shell.
 
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { render } from "../src/core/render.ts";
 import { previewPage } from "./preview-page.ts";
@@ -19,7 +20,19 @@ if (file === undefined) {
 }
 // `book/zh/chapter.md` and `article.zh.md` name their language.
 const lang = values.lang ?? /[/.](en|zh)(?:\.md$|\/[^/]*$)/.exec(resolve(file))?.[1] ?? "en";
-const result = await render(await readFile(file, "utf8"), { lang });
+const source = await readFile(file, "utf8");
+// The first pass says which files the document needs, the second gets their hashes.
+const { resources } = await render(source, { lang });
+const files: Record<string, string> = {};
+const images = new Map<string, string>();
+for (const { path } of resources) {
+  const bytes = await readFile(join(dirname(resolve(file)), path)).catch(() => null);
+  if (bytes === null) continue;
+  files[path] = createHash("sha256").update(bytes).digest("hex");
+  const type = extname(path).slice(1).toLowerCase().replace(/^svg$/, "svg+xml").replace(/^jpg$/, "jpeg");
+  images.set(encodeURI(path), `data:image/${type};base64,${bytes.toString("base64")}`);
+}
+const result = await render(source, { lang, files });
 const out = resolve(
   values.out ?? join(
     process.env["XDG_CACHE_HOME"] || join(homedir(), ".cache"),
@@ -28,9 +41,9 @@ const out = resolve(
   ),
 );
 await mkdir(dirname(out), { recursive: true });
-await writeFile(out, await previewPage(result));
+await writeFile(out, await previewPage(result, images));
 
-for (const { level, code, message, line } of result.problems) {
-  console.error(`${file}:${line ?? "?"}: ${level}: ${message} (${code})`);
+for (const { level, code, message, line, column } of result.problems) {
+  console.error(`${file}:${line}:${column}: ${level}: ${message} (${code})`);
 }
 console.log(out);

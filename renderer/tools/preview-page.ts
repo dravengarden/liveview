@@ -27,7 +27,11 @@ document.getElementById("theme").onclick = () => show(page.dataset.theme === "in
 document.getElementById("scheme").onclick = () => show(page.dataset.theme, page.dataset.colorScheme === "dark" ? "light" : "dark");
 `;
 
-export async function previewPage(result: RenderResult): Promise<string> {
+/** `images` has a `data:` address for each `src` in the page that has a file. */
+export async function previewPage(
+  result: RenderResult,
+  images: ReadonlyMap<string, string> = new Map(),
+): Promise<string> {
   const css = await Promise.all(
     ["document.css", "themes/ink.css"].map((name) => readFile(new URL(name, styles), "utf8")),
   );
@@ -40,11 +44,11 @@ export async function previewPage(result: RenderResult): Promise<string> {
 <style>${css.join("\n")}${PAGE_CSS}</style>
 <nav><button id="theme">Theme</button><button id="scheme">Light or dark</button></nav>
 <main><article class="doc">
-${html}
+${html.replace(/(<img src=")([^"]*)/g, (_, tag: string, src: string) => tag + (images.get(src) ?? src))}
 </article></main>
 <aside>${blocks.blocks.length} blocks, ${problems.length} problems<ul>${
-    problems.map(({ level, code, message, line }) =>
-      `<li>${escapeHtml(`${level}, line ${line ?? "?"}: ${message} (${code})`)}</li>`
+    problems.map(({ level, code, message, line, column }) =>
+      `<li>${escapeHtml(`${level}, line ${line}, column ${column}: ${message} (${code})`)}</li>`
     ).join("")
   }</ul></aside>
 <script>${PAGE_SCRIPT}</script>

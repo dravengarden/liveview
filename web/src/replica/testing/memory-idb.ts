@@ -358,14 +358,16 @@ class MemoryObjectStore {
   get(key: Key): MemoryRequest<unknown> {
     const req = new MemoryRequest<unknown>();
     this.txn.addPending();
-    if (this.db.factory.silentGet?.(this.name)) return req;
-    schedule(() => {
+    const answer = (): void => {
       const row = this.data.get(encodeKey(key));
       req.result = row ? cloneValue(row.value) : undefined;
       req.readyState = "done";
       req.dispatch("success");
       this.txn.removePending();
-    });
+    };
+    const { factory } = this.db;
+    if (factory.silentGet?.(this.name)) factory.withheld.push(answer);
+    else schedule(answer);
     return req;
   }
 
@@ -727,6 +729,14 @@ export class MemoryFactory extends Emitter {
   failPut: ((store: string) => boolean) | undefined;
   /** Leaves a get() without an answer, as WebKit has done. */
   silentGet: ((store: string) => boolean) | undefined;
+  readonly withheld: (() => void)[] = [];
+
+  /** Give every answer that `silentGet` held back. */
+  answerWithheld(): void {
+    this.silentGet = undefined;
+    for (const answer of this.withheld.splice(0)) schedule(answer);
+  }
+
   /** Every transaction, with the requests it made. A browser lets no read of its
    *  stores start while one of them writes. */
   readonly transactions: { readonly stores: readonly string[]; readonly mode: IDBTransactionMode; requests: number }[] = [];
