@@ -5,7 +5,7 @@ import { interResources, mathResources } from "liveview-renderer/fonts";
 
 async function bundle(entry, target) {
   const result = await Bun.build({
-    entrypoints: [entry], target, minify: true,
+    entrypoints: [entry], target, minify: true, define: { "process.env.NODE_ENV": "\"production\"" },
   });
   if (!result.success || result.outputs.length !== 1) throw new Error(result.logs.join("\n") || entry);
   return result.outputs[0].text();
@@ -14,6 +14,7 @@ async function bundle(entry, target) {
 const engine = await bundle("web/worker/main.ts", "bun");
 const fingerprint = new Bun.CryptoHasher("sha256").update(engine).digest("hex");
 const client = await bundle(fileURLToPath(import.meta.resolve("liveview-renderer/client")), "browser");
+const legacy = await bundle("web/worker/client.ts", "browser");
 const css = await bundle("web/worker/document.css", "browser");
 const file = path => Bun.file(new URL(import.meta.resolve(path)));
 const fonts = new Map();
@@ -27,6 +28,7 @@ const style = css.replace(/url\([^)]*inter-latin-wght-normal\.woff2["']?\)/g, `u
 if (/@import|url\(["']?(?!data:|["'])|base64,undefined/.test(style + math)) throw new Error("Unbundled font");
 await Bun.write(process.argv[2], JSON.stringify({
   "client.js": client + '\nexport const rendererBuild = "' + fingerprint + '";\n',
+  "interactive.js": legacy + '\nexport const rendererBuild = "' + fingerprint + '";\n',
   "style.css": style,
   "math.css": math,
 }));
