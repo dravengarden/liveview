@@ -1,5 +1,5 @@
-:where(.doc [data-guide]) > div:where([data-slot="body"]:has(> .dg)) { margin: .8em 0 .9em; padding: .9em; border: var(--doc-edge); border-radius: var(--doc-corner-s); background: var(--doc-surface); }
-:where(.doc [data-guide] > [data-slot="body"]) > figure:where(.dg) { --doc-dg-canvas: var(--doc-surface); margin: 0; }
+:where(.doc [data-guide]) > div:where([data-slot="body"]:has(> .dg)) { margin: .8em 0 .9em; padding: .9em; border: var(--doc-edge); border-radius: var(--doc-corner-s); --doc-ground: var(--doc-surface); background: var(--doc-ground); }
+:where(.doc [data-guide] > [data-slot="body"]) > figure:where(.dg) { margin: 0; }
 :where(.doc [data-guide] > [data-slot="body"] > .dg) > div:where(.dg-foot) { display: none; }
 @media screen and (min-height: 560px) {
   :where(.doc [data-guide][data-pin]) > div:where([data-slot="body"]) { position: sticky; top: var(--doc-top, 0px); z-index: 1; }

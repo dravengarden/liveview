@@ -73,6 +73,7 @@ const deeper = (line: (depth: number) => string) => (size: number): string => {
 
 /** Documents that made, or could make, the time grow faster than the length. */
 export const HOSTILE: Readonly<Record<string, (size: number) => string>> = {
+  "many scopes": repeat(":::explore Count\n~~~state\nvalues: { n: '1+1' }\n~~~\n{{n}}\n:::\n"),
   "many listings": repeat(":::listing\n~~~\nX\n~~~\n:::at 1\nNote\n:::\n"),
   "many figures": repeat(":::figure\n![A](a.png)\n\nCaption\n:::\n"),
   "many procedures": repeat(":::steps\n:::step Start\nA\n:::step End\nB\n:::\n"),
@@ -217,6 +218,7 @@ export async function sizes(): Promise<Readonly<Record<string, number>>> {
     ].map(name => readFile(path(name), "utf8")))).join("\n")),
     componentStyles: size((await Promise.all([
       "components/figure/base.css", "components/figure/theme.css", "components/listing/theme.css",
+      "components/explore/theme.css", "components/results/theme.css", "components/chart/base.css", "components/chart/theme.css",
       "components/steps/theme.css", "components/walkthrough/theme.css",
       "parts/theme.css", "components/callout/theme.css", "components/tabs/base.css", "components/tabs/theme.css",
     ].map(name => readFile(path(name), "utf8")))).join("\n")),

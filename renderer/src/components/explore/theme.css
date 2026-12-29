@@ -1,0 +1,11 @@
+:where(.doc) section:where([data-explore]) { --doc-ground: var(--doc-surface); background: var(--doc-ground); padding: 1em; border-radius: var(--doc-corner-s); border: var(--doc-edge); margin-block: var(--doc-gap); }
+:where(.doc) div:where([data-controls]) { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,16em),1fr)); gap: 1em; padding-top: 1em; border-top: var(--doc-edge); }
+:where(.doc [data-controls]) label { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .3em; }
+:where(.doc [data-controls]) :is(input,select) { grid-column: 1/-1; min-width: 0; min-height: 44px; margin: 0; accent-color: var(--doc-accent); font: inherit; }
+:where(.doc [data-controls]) input:where([type=checkbox]) { justify-self: start; width: 24px; }
+:where(.doc) span:where([data-current]) { color: var(--doc-accent); font-variant-numeric: tabular-nums; }
+:where(.doc) button:where([data-reset]) { grid-column: 1/-1; justify-self: end; color: var(--doc-accent); background: transparent; border: var(--doc-edge); border-radius: var(--doc-corner-xs); font: inherit; min-height: 44px; padding-inline: 1em; }
+:where(.doc) button:where([data-reset]:disabled) { visibility: hidden; }
+@media print {
+  :where(.doc) button:where([data-reset]) { display: none; }
+}

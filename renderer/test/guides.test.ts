@@ -53,6 +53,7 @@ test("code walkthroughs use the page event, range lookup and fully removable con
       root.addEventListener("place", () => calls++);
       buttons[0].click();
       const checks = [calls === 1, root.querySelectorAll("[data-on]").length === 2];
+      checks.push(buttons[0].textContent === "1", buttons[1].textContent === "2", buttons[0].getAttribute("aria-pressed") === "true");
       announce(root,{ block: root.querySelector("li:last-child p[data-block]").dataset.block, target:"block" });
       checks.push(buttons[1].getAttribute("aria-pressed") === "true", root.querySelector("[data-on]").dataset.target === "line:2");
       announce(root,null);
@@ -64,7 +65,7 @@ test("code walkthroughs use the page event, range lookup and fully removable con
     const output = await promisify(execFile)(chromium, [
       "--headless", "--no-sandbox", "--virtual-time-budget=5000", "--dump-dom", pathToFileURL(page).href,
     ]);
-    assert.equal(/<output>([^<]*)/.exec(output.stdout)?.[1], "111111");
+    assert.equal(/<output>([^<]*)/.exec(output.stdout)?.[1], "111111111");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

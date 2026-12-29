@@ -1,0 +1,1 @@
+:where(.doc [data-plot]) > svg { display: block; width: calc(100% - 6em); max-width: none; margin: 1.5em 0 2em 6em; overflow: visible; }

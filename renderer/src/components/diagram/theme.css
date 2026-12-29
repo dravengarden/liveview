@@ -1,7 +1,7 @@
-/* The page token is the surface immediately behind the scroll area. */
+/* Panels set the local ground on the enclosing element, independent of import order. */
 figure:where(.dg) {
   margin: 1.5em 0;
-  --doc-dg-canvas: var(--doc-page, #fff);
+  --doc-dg-canvas: var(--doc-ground, var(--doc-page, #fff));
   --doc-dg-hue: var(--doc-diagram-hue, 254);
   --doc-dg-l0: 0.972;
   --doc-dg-ld: -0.17;
@@ -18,7 +18,7 @@ figure:where(.dg) {
   color: var(--doc-dg-ink-plain);
 }
 :where([data-color-scheme="dark"]) figure:where(.dg) {
-  --doc-dg-canvas: var(--doc-page, #17181a);
+  --doc-dg-canvas: var(--doc-ground, var(--doc-page, #17181a));
   --doc-dg-l0: 0.3;
   --doc-dg-ld: 0.11;
   --doc-dg-ck: 0.55;

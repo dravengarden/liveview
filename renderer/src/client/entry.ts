@@ -1,16 +1,18 @@
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
 
+import type { ControlStore } from "./store.ts";
+export type { ControlStore } from "./store.ts";
 import { builtins } from "../catalog/client.gen.ts";
 
 export type Behaviour = (root: ParentNode) => () => void;
 
-export type Behaviours = Readonly<Record<string, (element: HTMLElement, root: ParentNode) => () => void>>;
+export type Behaviours = Readonly<Record<string, (element: HTMLElement, root: ParentNode, store?: ControlStore) => () => void>>;
 
 const isLegacy = (extra: Behaviours | readonly Behaviour[]): extra is readonly Behaviour[] => Array.isArray(extra);
 
 /** One installation per mounted page. The host calls the returned disposer on unmount. */
-export function enhance(root: ParentNode, extra: Behaviours | readonly Behaviour[] = {}): () => void {
+export function enhance(root: ParentNode, extra: Behaviours | readonly Behaviour[] = {}, store?: ControlStore): () => void {
   const cleanups = [...root.querySelectorAll<HTMLButtonElement>("button[data-copy-code]")].map(installCopy);
   const versions: Behaviours = isLegacy(extra) ? builtins : { ...builtins, ...extra };
   for (const node of root.querySelectorAll<HTMLElement>("[data-component]")) {
@@ -18,7 +20,7 @@ export function enhance(root: ParentNode, extra: Behaviours | readonly Behaviour
     const install = Object.hasOwn(versions, key) && versions[key];
     if (install) {
       try {
-        cleanups.push(install(node, root));
+        cleanups.push(install(node, root, store));
       } catch {
         // Keep the static view and start the other components.
       }

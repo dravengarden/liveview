@@ -13,7 +13,7 @@ export function enhanceGuide(group: HTMLElement, root: ParentNode): () => void {
   const page = root as Element;
   const code = subject.dataset["kind"] === "code";
   const items = [...group.querySelectorAll<HTMLElement>(":scope > ol > li[data-focus]")];
-  const buttons = items.map(item => {
+  const buttons = items.map((item, index) => {
     const title = item.querySelector<HTMLElement>(":scope > [data-header]")!;
     const button = group.ownerDocument.createElement("button");
     button.type = "button";
@@ -21,7 +21,8 @@ export function enhanceGuide(group: HTMLElement, root: ParentNode): () => void {
     button.setAttribute("aria-label", title.textContent ?? "");
     button.setAttribute("aria-pressed", "false");
     button.onclick = () => announce(page, { block: item.dataset["block"]!, target: "block" });
-    title.append(button);
+    button.textContent = String(index + 1);
+    title.prepend(button);
     return button;
   });
   let current = -1;

@@ -239,6 +239,120 @@
         }
       ]
     },
+    "chart": {
+      "name": "chart",
+      "version": 1,
+      "live": true,
+      "syntax": "both",
+      "label": "title",
+      "description": "A line, area or grouped bar chart with a data table.",
+      "whenToUse": "Name a dataset and its x and y columns in a scope, or supply a Markdown table. Include units in labels.",
+      "props": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "what the chart shows",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "line",
+              "area",
+              "bar"
+            ]
+          },
+          "data": {
+            "type": "string",
+            "description": "dataset",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "x": {
+            "type": "object",
+            "properties": {
+              "column": {
+                "type": "string",
+                "description": "column name",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "label": {
+                "type": "string",
+                "description": "axis or series name with unit",
+                "minLength": 1,
+                "maxLength": 60
+              }
+            },
+            "required": [
+              "column",
+              "label"
+            ],
+            "additionalProperties": false
+          },
+          "y": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "column": {
+                  "type": "string",
+                  "description": "column name",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "label": {
+                  "type": "string",
+                  "description": "axis or series name with unit",
+                  "minLength": 1,
+                  "maxLength": 60
+                }
+              },
+              "required": [
+                "column",
+                "label"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 4
+          },
+          "marker": {
+            "type": "string",
+            "description": "name of a numeric value on the horizontal axis",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "title",
+          "type"
+        ],
+        "additionalProperties": false
+      },
+      "refs": {
+        "data": "dataset",
+        "x.column": "column",
+        "y.*.column": "column",
+        "marker": "number"
+      },
+      "content": {
+        "accepts": "table",
+        "min": 0
+      },
+      "oneOf": [
+        "data",
+        "content"
+      ],
+      "examples": [
+        {
+          "title": "Fixed values",
+          "source": ":::chart Seeds per tray {type=bar}\n| Tray | Seeds |\n| --- | --- |\n| A | 12 |\n| B | 19 |\n:::"
+        }
+      ]
+    },
     "diagram": {
       "name": "diagram",
       "version": 1,
@@ -262,6 +376,41 @@
         {
           "title": "A path",
           "source": "```mermaid\nflowchart LR\n  A[Spring] --> B[River]\n```"
+        }
+      ]
+    },
+    "explore": {
+      "name": "explore",
+      "version": 1,
+      "live": true,
+      "syntax": "directive",
+      "label": "title",
+      "description": "Change named inputs and follow the results in the same passage.",
+      "whenToUse": "Ask one question. Put one state fence inside the group. Every control should change an answer.",
+      "props": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "question",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "scope": true,
+      "content": {
+        "accepts": "markdown",
+        "min": 1
+      },
+      "examples": [
+        {
+          "title": "A slider",
+          "source": ":::explore How many seats?\n~~~state\ncontrols:\n  rows: { kind: slider, label: Rows, min: 1, max: 12, start: 4 }\nvalues: { seats: 'rows * 6' }\n~~~\nThere are **{{seats}}** seats.\n:::"
         }
       ]
     },
@@ -406,6 +555,71 @@
         {
           "title": "A running total",
           "source": ":::listing Counting\n```js title=\"count.js\" {2}\nlet n = 0\nn++\n```\n:::at 1\nStart at zero.\n:::at {lines=2}\nAdd one.\n:::"
+        }
+      ]
+    },
+    "results": {
+      "name": "results",
+      "version": 1,
+      "syntax": "fence",
+      "live": true,
+      "needsScope": true,
+      "description": "Show one to four numbers that follow the controls.",
+      "whenToUse": "Name a slider or calculated value for each item. Put the most important result first.",
+      "props": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "description": "name",
+                  "minLength": 1,
+                  "maxLength": 40
+                },
+                "value": {
+                  "type": "string",
+                  "description": "number in this scope",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "digits": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10
+                },
+                "unit": {
+                  "type": "string",
+                  "description": "unit",
+                  "minLength": 1,
+                  "maxLength": 16
+                }
+              },
+              "required": [
+                "label",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 4
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "refs": {
+        "items.*.value": "number"
+      },
+      "examples": [
+        {
+          "title": "Capacity",
+          "source": ":::explore Seats\n~~~state\ncontrols:\n  rows: { kind: slider, label: Rows, min: 1, max: 8, start: 3 }\nvalues: { seats: 'rows * 4' }\n~~~\n~~~results\nitems: [{ label: Capacity, value: seats, unit: seats }]\n~~~\n:::"
         }
       ]
     },

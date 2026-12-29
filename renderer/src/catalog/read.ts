@@ -89,7 +89,8 @@ export function createCatalog(syntax: Syntax, registrations: readonly Registrati
                 ...suggest(key, context.names?.values ?? []) });
               return;
             }
-            return { kind: "value", source, text: context.reading.text(source) };
+            const value = context.reading.text(source);
+            return { kind: "value", source, text: value === "—" ? (/^zh/i.test(lang) ? "暂无结果" : "Not available") : value };
           },
           children(raw, body) {
             const parent = registry.get(raw.name)?.entry;
@@ -158,6 +159,9 @@ export function createCatalog(syntax: Syntax, registrations: readonly Registrati
               add(line, { code: "one-source", message: "Expected exactly one of " + entry.oneOf.join(", ") + "." });
             }
             const table = entry.content?.accepts === "table" && content.find(b => b.kind === "table");
+            if (table && (content.length !== 1 || table.head.length !== 1)) {
+              add(table.line, { code: "wrong-content", message: "Expected one table with one header row." });
+            }
             if (!raw.preset && !content.length && (child || (entry.content?.min && !entry.oneOf))) {
               add(line, { code: "empty", message: "Expected content in " + name + "." });
             } else if (content.length && !child && (!entry.content || (entry.content.accepts === "table" && !table) ||
@@ -189,7 +193,7 @@ export function createCatalog(syntax: Syntax, registrations: readonly Registrati
               } else {
                 slots["body"] = [{ ...first, spoken: "", meta: first.meta + " line-numbers" }];
               }
-            } else if (!table && (content.length || entry.content || child)) slots["body"] = content;
+            } else if (!table && (content.length || (entry.content && entry.content.accepts !== "table") || child)) slots["body"] = content;
             if (entry.children) slots["items"] = items;
             const enriched = { ...input, ...(child ? { position: ++position } : {}),
               ...(states.has(raw) ? { state: states.get(raw) } : {}),
