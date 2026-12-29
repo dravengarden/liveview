@@ -11,6 +11,9 @@ CREATE TABLE IF NOT EXISTS sign_ins (
   return_to TEXT NOT NULL,
   app_challenge TEXT,
   app_state TEXT,
+  -- Whose start it was: an address, and whether the browser had signed in before.
+  client TEXT NOT NULL,
+  known INTEGER NOT NULL,
   request_id TEXT UNIQUE,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
@@ -21,6 +24,13 @@ CREATE TABLE IF NOT EXISTS sign_ins (
   revoked_at INTEGER
 ) STRICT;
 CREATE INDEX IF NOT EXISTS sign_ins_created ON sign_ins (created_at);
+
+-- Browsers that signed in before. It keeps part of the allowance for them, and
+-- proves nothing else.
+CREATE TABLE IF NOT EXISTS known_browsers (
+  marker_hash TEXT PRIMARY KEY,
+  expires_at INTEGER NOT NULL
+) STRICT;
 
 CREATE TABLE IF NOT EXISTS handoffs (
   code_hash TEXT PRIMARY KEY,

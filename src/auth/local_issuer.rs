@@ -97,6 +97,10 @@ pub(crate) async fn sign_in(dir: &Path, public_origin: &str) -> (Auth, Arc<Local
 }
 
 impl LocalIssuer {
+    /// How many sign-ins it was asked for.
+    pub(crate) fn asked(&self) -> usize {
+        self.memory.lock().unwrap().requests.len()
+    }
     pub(crate) fn set_subject(&self, subject: &str) {
         self.memory.lock().unwrap().subject = Some(subject.into());
     }

@@ -50,12 +50,31 @@ async fn server() -> Server {
 }
 
 impl Server {
+    /// Every request from an address of its own.
     async fn send(&self, request: axum::http::request::Builder, body: &'static str) -> Response {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x0a00_0001);
+        let peer = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.send_from(std::net::Ipv4Addr::from(peer), request, body)
+            .await
+    }
+    async fn send_from(
+        &self,
+        peer: std::net::Ipv4Addr,
+        request: axum::http::request::Builder,
+        body: &'static str,
+    ) -> Response {
+        let peer = std::net::SocketAddr::from((peer, 4000));
+        let request = request.extension(axum::extract::ConnectInfo(peer));
         self.app
             .clone()
             .oneshot(request.body(Body::from(body)).unwrap())
             .await
             .unwrap()
+    }
+    /// Where `/auth/start` leads a client: to the issuer, or back with a reason.
+    async fn start_from(&self, peer: [u8; 4], uri: &str, headers: &[(&str, &str)]) -> String {
+        let request = with(Request::get(uri), headers);
+        location(&self.send_from(peer.into(), request, "").await)
     }
     async fn get(&self, uri: &str, headers: &[(&str, &str)]) -> Response {
         self.send(with(Request::get(uri), headers), "").await
@@ -390,7 +409,7 @@ async fn an_app_signs_in_with_a_verifier_only_it_knows() {
 #[tokio::test]
 async fn each_way_to_fail_has_its_own_outcome_and_no_session() {
     let server = server().await;
-    let outcome = async |uri: &str, cookie: &str| {
+    let outcome_of = async |server: &Server, uri: &str, cookie: &str| {
         let response = server.get(uri, &[("cookie", cookie)]).await;
         assert!(
             set_cookies(&response)
@@ -399,6 +418,7 @@ async fn each_way_to_fail_has_its_own_outcome_and_no_session() {
         );
         location(&response)
     };
+    let outcome = async |uri: &str, cookie: &str| outcome_of(&server, uri, cookie).await;
     // Denied, and only by the browser that asked.
     let (id, authorize) = server.started("/auth/start").await;
     let back = server.issuer.approve(&authorize);
@@ -427,10 +447,87 @@ async fn each_way_to_fail_has_its_own_outcome_and_no_session() {
     let forged = format!("/auth/callback?code={}&state={state}", "A".repeat(43));
     assert_eq!(outcome(&forged, &id).await, "/?signin=refused");
 
+    let server = self::server().await;
     server.issuer.set_down(true);
-    assert_eq!(outcome("/auth/start", "x=y").await, "/?signin=unavailable");
-    // Four starts in five minutes; the issuer would block the application at more.
-    assert_eq!(outcome("/auth/start", "x=y").await, "/?signin=busy");
+    for reason in ["unavailable", "unavailable", "unavailable", "busy"] {
+        let end = outcome_of(&server, "/auth/start", "x=y").await;
+        assert_eq!(end, format!("/?signin={reason}"));
+    }
+}
+
+/// The marker cookie that a finished sign-in leaves, with its attributes checked.
+fn marker(done: &Response) -> String {
+    let cookie = done
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|cookie| cookie.to_str().unwrap())
+        .find(|cookie| cookie.starts_with("__Host-liveview_known="))
+        .expect("a finished sign-in marks its browser");
+    // The app's browser session shares only cookies that last.
+    assert!(cookie.contains("Max-Age=34560000"), "{cookie}");
+    assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax"));
+    cookie.split(';').next().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn a_stranger_cannot_keep_a_known_browser_from_signing_in() {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    let of_app = format!(
+        "/auth/start?challenge={0}&state={0}",
+        URL_SAFE_NO_PAD.encode([5; 32])
+    );
+    for start in ["/auth/start", &of_app] {
+        let server = server().await;
+        let (id, authorize) = server.started(start).await;
+        let back = server.issuer.approve(&authorize);
+        let back = back.strip_prefix(ORIGIN).unwrap();
+        let known = marker(&server.get(back, &[("cookie", &id)]).await);
+        // It opens nothing.
+        let books = server.get("/api/books", &[("cookie", &known)]).await;
+        assert_eq!(books.status(), StatusCode::UNAUTHORIZED);
+
+        // Strangers take all they can get, from any address and with any claim.
+        let mut busy = 0;
+        for n in 0..20 {
+            let claim = format!("203.0.113.{n}");
+            let headers = [
+                ("x-forwarded-for", claim.as_str()),
+                ("cookie", "__Host-liveview_known=AAAA"),
+            ];
+            let to = server
+                .start_from([198, 51, 100, n], "/auth/start", &headers)
+                .await;
+            busy += usize::from(to.ends_with("=busy"));
+        }
+        assert_eq!(busy, 18);
+        assert_eq!(server.issuer.asked(), 3);
+        let own = [("cookie", known.as_str())];
+        let to = server.start_from([198, 51, 100, 1], start, &own).await;
+        assert!(to.starts_with(&server.issuer.url), "{to}");
+        // Four in five minutes and no more; the issuer allows five.
+        let to = server.start_from([198, 51, 100, 1], start, &own).await;
+        assert!(to.ends_with("=busy"), "{to}");
+        assert_eq!(server.issuer.asked(), 4);
+    }
+}
+
+#[tokio::test]
+async fn one_address_cannot_keep_out_a_new_device() {
+    let server = server().await;
+    for n in 0..10 {
+        // The header is a claim: no proxy is configured.
+        let claim = format!("203.0.113.{n}");
+        let headers = [("x-forwarded-for", claim.as_str())];
+        let to = server
+            .start_from([198, 51, 100, 1], "/auth/start", &headers)
+            .await;
+        assert_eq!(to.ends_with("=busy"), n >= 2, "{n}: {to}");
+    }
+    let to = server
+        .start_from([198, 51, 100, 2], "/auth/start", &[])
+        .await;
+    assert!(to.starts_with(&server.issuer.url), "{to}");
 }
 
 #[tokio::test]
@@ -659,5 +756,8 @@ async fn serve_local_sign_in() {
         .unwrap();
     let server = server_at("http://localhost:4170", None, None).await;
     println!("http://localhost:4170, issuer {}", server.issuer.url);
-    axum::serve(listener, server.app).await.unwrap();
+    let service = server
+        .app
+        .into_make_service_with_connect_info::<std::net::SocketAddr>();
+    axum::serve(listener, service).await.unwrap();
 }

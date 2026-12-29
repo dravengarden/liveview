@@ -47,10 +47,31 @@ The server MUST use pushed authorization requests, S256 PKCE, `private_key_jwt` 
 
 ### req-sg0004: Browser sessions
 
-A browser session MUST live in a `__Host-` cookie with `Secure`, `HttpOnly` and `SameSite=Strict`. A write or WebSocket with that cookie needs the public origin as its `Origin`. A sign-in is bound to the browser that started it, works once, and cannot be started or redirected by another site. Starts are limited, because each uses up the issuer's patience with this server.
+A browser session MUST live in a `__Host-` cookie with `Secure`, `HttpOnly` and `SameSite=Strict`. A write or WebSocket with that cookie needs the public origin as its `Origin`. A sign-in is bound to the browser that started it, works once, and cannot be started or redirected by another site.
 
 - Verified-by: `test:src/http/access_tests.rs::a_browser_signs_in_uses_the_library_and_signs_out`
 - Verified-by: `test:src/http/access_tests.rs::a_sign_in_cannot_be_started_or_steered_by_another_site`
+
+### req-sg0014: Strangers cannot use up sign-in
+
+The issuer blocks an application that starts more than five sign-ins in five minutes, and anyone can start one. The server MUST stay below that in every case, and a stranger MUST NOT keep out a browser that signed in before. In any five minutes:
+
+| Who | Starts |
+|---|---|
+| Everyone together | 4 |
+| All browsers without a marker | 3 |
+| One client address without a marker | 2 |
+
+So one start is always left for known browsers, which share it, and one address cannot keep out a new device. Strangers with several addresses still can. All counts are one conditional insert.
+
+A finished sign-in leaves a random marker in a persistent `__Host-` cookie, `HttpOnly` and `SameSite=Lax`, for 400 days. It grants this allowance and nothing else, and only its hash is stored. Signing out keeps it. Revoking everything forgets all markers, because a lost device could use up the allowance with its own. The app gets the marker the same way: its sign-in runs in a system browser session that is not ephemeral and so shares Safari's cookies.
+
+The client address is that of the connection. `X-Forwarded-For` counts only when the connection comes from an address in `trusted_proxies`, and only back to the first address that is not in it. An IPv6 client counts by its /64. Addresses are kept with the sign-in and removed when a later start finds it more than an hour past its end.
+
+- Verified-by: `test:src/http/access_tests.rs::a_stranger_cannot_keep_a_known_browser_from_signing_in`
+- Verified-by: `test:src/http/access_tests.rs::one_address_cannot_keep_out_a_new_device`
+- Verified-by: `test:src/auth/sqlite.rs::strangers_leave_part_of_the_allowance_to_known_browsers`
+- Verified-by: `test:src/auth/proxies.rs::a_header_counts_only_as_far_as_a_named_proxy_wrote_it`
 
 ### req-sg0005: App sessions
 

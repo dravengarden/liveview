@@ -1,8 +1,8 @@
 //! The self-hosted [`AuthStore`]: one SQLite file, apart from all content.
 
 use super::store::{
-    AppRequest, Approval, AuthStore, NewSession, NewSignIn, Session, SessionKind, SignIn,
-    StoreError, StoreResult,
+    Allowance, AppRequest, Approval, AuthStore, NewSession, NewSignIn, Session, SessionKind,
+    SignIn, StoreError, StoreResult,
 };
 use async_trait::async_trait;
 use sqlx::{
@@ -81,13 +81,21 @@ fn session_row(row: &SqliteRow) -> Result<Session, sqlx::Error> {
 
 #[async_trait]
 impl AuthStore for SqliteAuthStore {
-    async fn begin(&self, sign_in: NewSignIn, since: i64, limit: i64) -> StoreResult<bool> {
+    async fn begin(&self, sign_in: NewSignIn, allowance: Allowance) -> StoreResult<bool> {
         let (challenge, state) = sign_in.app.map(|app| (app.challenge, app.state)).unzip();
         let done = sqlx::query(
             "INSERT INTO sign_ins (id_hash, state_hash, nonce, verifier, return_to,
-                                   app_challenge, app_state, created_at, expires_at)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
-             WHERE (SELECT COUNT(*) FROM sign_ins WHERE created_at > ?10) < ?11",
+                                   app_challenge, app_state, created_at, expires_at,
+                                   client, known)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, browser.known
+             FROM (SELECT EXISTS (SELECT 1 FROM known_browsers
+                                  WHERE marker_hash = ?11 AND expires_at > ?8) AS known) browser
+             WHERE (SELECT COUNT(*) FROM sign_ins WHERE created_at > ?12) < ?13
+               AND (browser.known
+                    OR ((SELECT COUNT(*) FROM sign_ins
+                         WHERE created_at > ?12 AND known = 0) < ?14
+                        AND (SELECT COUNT(*) FROM sign_ins
+                             WHERE created_at > ?12 AND known = 0 AND client = ?10) < ?15))",
         )
         .bind(sign_in.id_hash)
         .bind(sign_in.state_hash)
@@ -98,11 +106,24 @@ impl AuthStore for SqliteAuthStore {
         .bind(state)
         .bind(sign_in.created_at)
         .bind(sign_in.expires_at)
-        .bind(since)
-        .bind(limit)
+        .bind(sign_in.client)
+        .bind(sign_in.marker_hash)
+        .bind(allowance.since)
+        .bind(allowance.total)
+        .bind(allowance.strangers)
+        .bind(allowance.each_stranger)
         .execute(&self.0)
         .await?;
         Ok(done.rows_affected() == 1)
+    }
+
+    async fn remember(&self, marker_hash: &str, expires_at: i64) -> StoreResult<()> {
+        sqlx::query("INSERT INTO known_browsers (marker_hash, expires_at) VALUES (?1, ?2)")
+            .bind(marker_hash)
+            .bind(expires_at)
+            .execute(&self.0)
+            .await?;
+        Ok(())
     }
 
     async fn bind_request(&self, id_hash: &str, request_id: &str) -> StoreResult<bool> {
@@ -282,6 +303,9 @@ impl AuthStore for SqliteAuthStore {
             .bind(now)
             .execute(&mut *batch)
             .await?;
+        sqlx::query("DELETE FROM known_browsers")
+            .execute(&mut *batch)
+            .await?;
         batch.commit().await?;
         Ok(done.rows_affected())
     }
@@ -290,6 +314,7 @@ impl AuthStore for SqliteAuthStore {
         // A session row outlives its handoff, or the handoff could be used again.
         for (statement, before) in [
             ("DELETE FROM handoffs WHERE expires_at < ?1", now),
+            ("DELETE FROM known_browsers WHERE expires_at < ?1", now),
             (
                 "DELETE FROM sign_ins WHERE expires_at < ?1",
                 now - SIGN_IN_RETENTION,
@@ -316,6 +341,12 @@ mod tests {
             .unwrap();
         (dir, store)
     }
+    const ANY: Allowance = Allowance {
+        since: 0,
+        total: 99,
+        strangers: 99,
+        each_stranger: 99,
+    };
     fn sign_in(id: &str, now: i64) -> NewSignIn {
         NewSignIn {
             id_hash: id.into(),
@@ -324,6 +355,8 @@ mod tests {
             verifier: "verifier".into(),
             return_to: "/".into(),
             app: None,
+            client: id.into(),
+            marker_hash: None,
             created_at: now,
             expires_at: now + 660,
         }
@@ -338,7 +371,7 @@ mod tests {
     /// A sign-in that its callback has taken, and what its issuer then approves.
     async fn approved(store: &SqliteAuthStore, id: &str) -> Approval {
         let approval = approval(id);
-        assert!(store.begin(sign_in(id, 1000), 0, 99).await.unwrap());
+        assert!(store.begin(sign_in(id, 1000), ANY).await.unwrap());
         assert!(store.bind_request(id, &approval.request_id).await.unwrap());
         let taken = store.take(id, &format!("{id}-state"), 1000).await.unwrap();
         assert_eq!(taken.unwrap().request_id, approval.request_id);
@@ -357,7 +390,7 @@ mod tests {
     #[tokio::test]
     async fn a_sign_in_is_taken_once_by_its_own_state_and_in_time() {
         let (_dir, store) = store().await;
-        assert!(store.begin(sign_in("a", 1000), 0, 4).await.unwrap());
+        assert!(store.begin(sign_in("a", 1000), ANY).await.unwrap());
         // Nothing can be taken before the issuer accepted the request.
         assert_eq!(store.take("a", "a-state", 1001).await.unwrap(), None);
         assert!(store.bind_request("a", "request").await.unwrap());
@@ -370,14 +403,52 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn starts_are_limited_in_a_window() {
+    async fn strangers_leave_part_of_the_allowance_to_known_browsers() {
         let (_dir, store) = store().await;
-        for n in 0..4 {
-            let id = format!("s{n}");
-            assert!(store.begin(sign_in(&id, 1000), 700, 4).await.unwrap());
+        store.remember("mine", 5000).await.unwrap();
+        let start = async |id: &str, client: &str, marker: Option<&str>, now: i64| {
+            let sign_in = NewSignIn {
+                client: client.into(),
+                marker_hash: marker.map(Into::into),
+                ..sign_in(id, now)
+            };
+            let allowance = Allowance {
+                since: now - 300,
+                total: 4,
+                strangers: 3,
+                each_stranger: 2,
+            };
+            store.begin(sign_in, allowance).await.unwrap()
+        };
+        // One address cannot take everything from the other strangers,
+        assert!(start("a1", "a", None, 1000).await);
+        assert!(start("a2", "a", None, 1000).await);
+        assert!(!start("a3", "a", None, 1000).await);
+        assert!(start("b1", "b", None, 1001).await);
+        // nor all of them from a browser that signed in before, wherever it is.
+        assert!(!start("c1", "c", None, 1001).await);
+        assert!(!start("c2", "c", Some("made up"), 1001).await);
+        assert!(start("k1", "a", Some("mine"), 1001).await);
+        // The issuer never sees more than the total.
+        assert!(!start("k2", "a", Some("mine"), 1001).await);
+        assert!(!start("d1", "d", None, 1299).await);
+        // Asking again and again while refused does not extend anything.
+        assert!(start("d2", "d", None, 1300).await);
+
+        // A known browser may use all of it, but not for ever.
+        for id in ["k3", "k4", "k5", "k6"] {
+            assert!(start(id, "a", Some("mine"), 3000).await, "{id}");
         }
-        assert!(!store.begin(sign_in("s4", 1299), 999, 4).await.unwrap());
-        assert!(store.begin(sign_in("s5", 1300), 1000, 4).await.unwrap());
+        assert!(!start("k7", "a", Some("mine"), 3000).await);
+        assert!(!start("e1", "e", None, 3000).await);
+        for id in ["f1", "f2", "f3"] {
+            assert!(start(id, id, None, 5000).await);
+        }
+        assert!(!start("k8", "k", Some("mine"), 5000).await);
+        // Revoking everything forgets it, too.
+        store.remember("new", 9000).await.unwrap();
+        store.revoke_all(5000).await.unwrap();
+        assert!(!start("k9", "k", Some("new"), 5000).await);
     }
 
     #[tokio::test]
@@ -453,7 +524,7 @@ mod tests {
     #[tokio::test]
     async fn revoking_everything_also_ends_what_is_under_way() {
         let (_dir, store) = store().await;
-        assert!(store.begin(sign_in("a", 1000), 0, 4).await.unwrap());
+        assert!(store.begin(sign_in("a", 1000), ANY).await.unwrap());
         assert!(store.bind_request("a", "request").await.unwrap());
         assert!(
             store

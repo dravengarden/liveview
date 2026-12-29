@@ -4,6 +4,7 @@
 
 use super::cardea::Client;
 use super::hybrid::{KEY_ALG, SEED_LEN, SigningKey, decode_exact};
+use super::proxies::Proxies;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -28,6 +29,8 @@ struct File {
     session_max_days: i64,
     #[serde(default)]
     accept_access_token: bool,
+    #[serde(default)]
+    trusted_proxies: Vec<String>,
 }
 
 const fn default_idle_days() -> i64 {
@@ -59,6 +62,7 @@ pub struct Config {
     pub session_max: i64,
     /// Whether LIVEVIEW_ACCESS_TOKEN still opens the server on its own.
     pub accept_access_token: bool,
+    pub proxies: Proxies,
 }
 
 /// The configured file, or `None` when sign-in is off. Another `LIVEVIEW_AUTH…`
@@ -205,6 +209,7 @@ impl Config {
             session_idle: file.session_idle_days * DAY,
             session_max: file.session_max_days * DAY,
             accept_access_token: file.accept_access_token,
+            proxies: Proxies::parse(&file.trusted_proxies)?,
         })
     }
 }
@@ -359,6 +364,10 @@ pub mod tests {
             (
                 "account_epoch = 1",
                 "account_epoch = 1\nsession_idle_days = 91",
+            ),
+            (
+                "account_epoch = 1",
+                "account_epoch = 1\ntrusted_proxies = [\"proxy.example\"]",
             ),
         ] {
             assert!(refused(good.replacen(from, to, 1)), "accepted {to}");

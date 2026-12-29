@@ -41,6 +41,7 @@ mime_guess = "2"
 # hero backdrops while scrolling; original artwork remains a separate DAG blob.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 toml = "0.8"
+ipnet = "2"
 serde_norway = "0.9"
 # Content + reading-progress store. Runtime-checked queries only (no
 # compile-time macros) so the Nix build needs no DATABASE_URL. postgres-only —

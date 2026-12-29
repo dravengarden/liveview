@@ -58,10 +58,12 @@ database = "/var/lib/liveview/auth.sqlite"
 # session_idle_days = 30
 # session_max_days = 90
 # accept_access_token = false
+# trusted_proxies = []      # e.g. ["127.0.0.1", "192.0.2.0/24"]
 ```
 
 - `key_generation` is `generation` from the registration. `capability_generation` starts at 1 and rises with each approved `principal propose-update`. `account_epoch` changes when the owner resets the account. Cardea refuses a wrong value, and the reader then shows that sign-in is not available.
 - `accept_access_token` keeps `LIVEVIEW_ACCESS_TOKEN` as a machine credential beside sign-in, for example for the [library CLI](library-cli.md). Set it only after you removed the token from every proxy. A proxy that adds it would let everyone in, so the server refuses to start with the token present and this setting off.
+- `trusted_proxies` names the proxies in front of LiveView, as addresses or networks. They must append the caller's address to `X-Forwarded-For`, and nobody else may be able to connect from these addresses. Without it, everyone behind a proxy counts as one client in the limit below.
 
 The server reads the file named by `LIVEVIEW_AUTH_CONFIG_FILE`. Any mistake in it stops the server at startup.
 
@@ -77,7 +79,11 @@ The order matters. Once sign-in is on, an app without a session cannot download 
 
 A device that missed step 2 or 3 keeps its downloaded library. A browser offers the update on its next visit. An old app shows "Update the app to sign in" if it has the web update; otherwise it reads offline until the new app is installed.
 
-At the edge, limit requests to `/auth/start`. LiveView allows 4 sign-ins in 5 minutes for everyone together, to stay inside Cardea's limits, so a stranger can make sign-in busy. Existing sessions are not affected.
+### Limits
+
+To stay inside Cardea's limits, LiveView starts at most 4 sign-ins in 5 minutes. Browsers that never signed in here share 3 of them, and one address gets 2. One start in 5 minutes is always left for browsers that signed in here before, whatever strangers do; your devices share it. This holds for the app too, because it signs in through Safari's cookies. Existing sessions are never affected.
+
+A new device, or one whose cookies were cleared, can still be told to wait when strangers use several addresses at once. Limit requests to `/auth/start` at the edge against that. After two unfinished attempts a new device waits up to 5 minutes by itself.
 
 ## Sessions
 
@@ -88,6 +94,8 @@ liveview sessions revoke --all
 ```
 
 The commands use the same variable and file as the server, and work while it runs. Readers can sign out in the settings, on one device or on all.
+
+Revoking all sessions, by command or by "Sign out on all devices", also makes every device count as new in the limits above.
 
 Signing out keeps downloaded books and progress on the device. To clear a device, remove the app or the site's data.
 
