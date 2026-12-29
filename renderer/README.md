@@ -26,7 +26,22 @@ The same source, version and language give the same bytes. Relative links stay r
 
 To learn what a document needs, render it without `files` and read `resources`. With `files`, a file that is not in it is an error.
 
-**So far** code blocks are shown as typed, with an error.
+### Code
+
+Fences and indented blocks keep their text. For a title and marked lines, write the opening fence followed by `ts title="Fold paper" {1,3-5}`. Numbers start at one and count blank lines. The caption, line numbers and controls are outside the code text. A shell or console listing can hold a curl command with a single-quoted JSON object or array after `-d`, `--data`, `--data-raw`, `--data-binary` or `--json`. The body gets JSON colours in place.
+
+`render` and `renderTree` take an optional `languages` array. It replaces the [defaults](src/languages/defaults.ts). Import `languages` and the `CodeLanguage` type from `liveview-renderer/languages` to extend them. Each entry supplies a name, aliases, display label, licence and a lazy TextMate grammar with the same name. Include notices for the grammar and its dependencies in `THIRD-PARTY-NOTICES`. An unknown name stays on plain code and gets one information report per occurrence. An unnamed block stays plain silently.
+
+Publish with Shiki's JavaScript engine. Each worker compiles an immutable language entry once, on first use, including simultaneous requests. Each has an isolated grammar registry so another page cannot add injections. Each block starts with fresh lexer state. Lines of 4,096 UTF-16 units or more stay plain to bound grammar work. Pages without registered code never load Shiki.
+
+The optional reader script reveals copy buttons. It tries Clipboard first and falls back to copying a temporary selection. Mount once per page and dispose before replacing it.
+
+```ts
+import { enhance } from "liveview-renderer/client";
+
+const stop = enhance(root); // optional second argument: an array of behaviours, each returning cleanup
+stop();
+```
 
 ## Reading rules
 
@@ -62,7 +77,8 @@ Each has a `level`, a stable `code`, a `message`, `line` and `column` from 1, an
 
 | Code | Level | Meaning |
 |---|---|---|
-| `unsupported` | error | A code block, until supported. Also what goes beyond a [limit](#performance) |
+| `unsupported` | error | A Mermaid fence, until supported. Also what goes beyond a [limit](#performance) |
+| `unknown-language` | information | An unregistered fence name |
 | `invalid-formula` | error | KaTeX could not read a formula. The location is its opening dollar sign |
 | `unsafe-link` | error | The link goes to another scheme than the four above |
 | `remote-file` | error | An image that is not beside the document |
@@ -81,6 +97,7 @@ Each has a `level`, a stable `code`, a `message`, `line` and `column` from 1, an
 - A table is one block: a tab between cells, a line break between rows. An image or drawing is a block if it has words. Its element, `tag`, may be inside the element with `data-block`.
 - Canonical text is what the page shows, with every run of spaces collapsed. A forced line break counts as a space.
 - In contract 2 each inline formula occupies one U+FFFC. Its entry in `formulas` has the UTF-16 offset `at` in the final text and the original `tex` without delimiters. A display block has kind `math`, tag `div` and the TeX itself as text, trimmed at both ends.
+- Contract 3 gives code kind `code`, tag `pre`, and the Markdown body with LF line endings, without fence delimiters or the newline separating the closing fence. Spaces, tabs and blank lines count. As elsewhere, an empty body has no record. A line has target `line:3`, and a range such as `line:3-5` includes both ends. Like table cells these are implicit, absent from `targets`. Language, title and marks are outside the digest.
 - The id is the digest of kind, text and inline formulas, then `.2`, `.3` for repeated content. Moving a block keeps its id.
 - In the page, `data-block`, `data-kind` and `data-line` are on the element. Text inside a nested `data-block`, such as a list in a list item, belongs to that block alone.
 - A change of ids, text or grammar raises `CONTRACT` and is a breaking release.
@@ -107,10 +124,14 @@ These attributes are a public contract, like the block ids. Everything else is p
 
 | Attribute | On | Meaning |
 |---|---|---|
-| `data-block`, `data-kind`, `data-line` | Every block | Its id, its kind (`prose`, `table`, `image`, `math`), and its line in the source |
+| `data-block`, `data-kind`, `data-line` | Every block | Its id, its kind (`prose`, `table`, `image`, `math`, `code`), and its line in the source |
 | `data-sourcepos` | Every top-level block | Its first line, as `12:1-12:1` |
 | `data-formula` | `span` or `code` | A formula or its fallback. Use the block record for its text instead of reading two copies from the visual and MathML trees |
-| `data-scroll` | `div` | A box that may scroll sideways. The keyboard can reach it |
+| `data-code` | `figure` | The author’s language name, or empty |
+| `data-target`, `data-marked` | `span` | Line key, with the second attribute on marked lines |
+| `data-token` | `span` | Code colour role in the theme |
+| `data-chrome` | Caption, copy button and number | Ignore for narration and copying |
+| `data-scroll` | `div` or `pre` | A box that may scroll sideways. The keyboard can reach it |
 | `data-table`, `data-drawing` | The same `div` | What is in it: one `table`, or one `svg` |
 | `data-align` | `th`, `td`, `div` | `left`, `center` or `right`, if the author chose it |
 | `data-task` | `li` | `open` or `done`. Its first element is the box |
@@ -123,17 +144,19 @@ Speed is part of the contract. `just renderer-check` fails when one of these doe
 |---|---|---|
 | Time for ordinary documents, as a multiple of a [reference loop](test/bench.ts) over 10,000 characters | English 1.3, Chinese 1.9, mixed 1.5 | 0.47, 0.89, 0.75 |
 | Time for four times the length, for ordinary documents and about 40 hostile ones. In step it is 4, with the square of the length 16 | 8 | 1 to 7.1 |
-| `base.css` after gzip | 700 bytes | 650 |
-| `theme.css` after gzip | 2,300 bytes | 2,254 |
-| The package's own code, minified, after gzip | 15,000 bytes | 14,824 |
+| `base.css` after gzip | 700 bytes | 652 |
+| `theme.css` after gzip | 3,000 bytes | 2,722 |
+| The package's own code, minified, after gzip | 18,000 bytes | 17,202 |
+| Language registry with grammars, minified and gzipped | 170,000 bytes | 159,807 |
+| Reader script, minified and gzipped | 1,000 bytes | 609 |
 
-The own-code limit grew by 1,000 bytes for the two dollar rules, formula placement, the KaTeX tree adapter and the list of font files. The time limits for prose are unchanged.
+The code listing, registry and Shiki adapter add 3,000 bytes to the own-code budget. The two palettes, line numbers, marks, frame and controls add 700 to the theme budget. Grammar data and reader behaviour have separate budgets. The time limits for prose are unchanged.
 
 `bun run bench` prints the numbers, including the time per formula (about 0.09 ms for a fraction and a power on a workstation). The generated documents, which are dense with marks, take 4 to 7 ms for 10,000 characters; real chapters take about 3 ms, and 2 ms is the median for a whole one. More than nine tenths of that is Markdown parsing.
 
 **Limits.** The Markdown parser compares some marks with every other one of a paragraph. Beyond these numbers, which are far above what a person writes, a mark is text and the document gets an `unsupported` error: in one paragraph, heading or cell, 2,000 marks for emphasis, 5,000 links, 5,000 images and 100 comments; 100 backticks in a row; 200 columns before a quote or a list item; 100 blocks inside each other; and 100,000 missing table cells in a document.
 
-**Workers.** A call keeps nothing for the next one, so any number of workers can render at once, and in any order.
+**Workers.** Only compiled grammars are shared within a worker, so any number of workers can render at once, and in any order.
 
 **In the reader.** Prose needs no script. Nothing sets `content-visibility`: it saves WebKit about 30 ms on the longest chapters, but the page then has the wrong height, a saved scroll position lands on another paragraph, and scrolling back moves the text under the reader.
 
@@ -147,7 +170,7 @@ just renderer-page chapter.md       # one HTML page in both themes; prints its p
 The code follows the repository's [TypeScript guideline](../specs/architecture/typescript.md). Problems are data and nothing here has a lifetime, so it uses plain functions and no Effect. Also:
 
 - No UI framework. A view is a function from the typed document to a tree, and only `html.ts` writes HTML, so all escaping is in one place.
-- No module keeps a variable between calls.
+- No document state survives a call.
 - `src/contract/` imports nothing. `src/core/` never imports components, a catalog or code languages; they will be arguments.
 - `src/expression/` imports nothing either. It is the expression language and state kernel of LiveView's Interactive View, offered as `liveview-renderer/expression`.
 - Only `entry.ts` files re-export, and only other packages import them.

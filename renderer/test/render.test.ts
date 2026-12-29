@@ -101,7 +101,7 @@ test("headings get the anchors that GitHub gives them", async () => {
 });
 
 test("what cannot be shown yet stays readable and is an error", async () => {
-  const { html: page, problems } = await render('a\n\n```js\nd("e")\n```\n', { lang: "en" });
+  const { html: page, problems } = await render('a\n\n```mermaid\nd("e")\n```\n', { lang: "en" });
   assert.deepEqual(problems.map(({ level, code, line, column }) => [level, code, line, column]), [
     ["error", "unsupported", 3, 1],
   ]);

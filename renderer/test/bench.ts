@@ -73,6 +73,9 @@ const deeper = (line: (depth: number) => string) => (size: number): string => {
 
 /** Documents that made, or could make, the time grow faster than the length. */
 export const HOSTILE: Readonly<Record<string, (size: number) => string>> = {
+  "long code line": (size) => "```json\n" + "(".repeat(size) + "\n```",
+  "long code block": (size) => "```json\n" + repeat('  "name": 42,\n')(size) + "```",
+  "small code blocks": repeat("```json\n42\n```\n"),
   "one paragraph": repeat("word \"q\" it's\n"),
   "one word": repeat("a"),
   "blank lines": repeat("\n"),
@@ -188,16 +191,18 @@ export async function growth(make: (size: number) => string, enough: number): Pr
 /** Bytes after gzip: each stylesheet, and the package's own code without its dependencies, minified. */
 export async function sizes(): Promise<Readonly<Record<string, number>>> {
   const path = (name: string): string => fileURLToPath(new URL(`../src/${name}`, import.meta.url));
-  const { stdout } = await promisify(execFile)(
+  const bundle = async (file: string, external = false): Promise<string> => (await promisify(execFile)(
     process.execPath,
-    ["build", path("entry.ts"), "--minify", "--packages=external"],
+    ["build", path(file), "--minify", ...(external ? ["--packages=external"] : [])],
     { maxBuffer: 1 << 26 },
-  );
+  )).stdout;
   const size = (text: string | Buffer): number => gzipSync(text, { level: 9 }).length;
   return {
     "base.css": size(await readFile(path("styles/base.css"))),
     "theme.css": size(await readFile(path("styles/theme.css"))),
-    "own code": size(stdout),
+    "own code": size(await bundle("entry.ts", true)),
+    languages: size(await bundle("languages/entry.ts")),
+    client: size(await bundle("client/entry.ts")),
   };
 }
 

@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 import { mathResources } from "../src/core/math-resources.ts";
 import type { RenderResult } from "../src/core/render.ts";
+import { clientScript } from "./client.ts";
 
 const styles = new URL("../src/styles/", import.meta.url);
 
@@ -60,7 +61,7 @@ ${html.replace(/(<img src=")([^"]*)/g, (_, tag: string, src: string) => tag + (i
       `<li>${escapeHtml(`${level}, line ${line}, column ${column}: ${message} (${code})`)}</li>`
     ).join("")
   }</ul></aside>
-<script>${PAGE_SCRIPT}</script>
+<script>${PAGE_SCRIPT}</script>${html.includes("data-copy-code=") ? `<script type="module">${await clientScript()} enhance(document.querySelector(".doc"));</script>` : ""}
 </html>
 `;
 }

@@ -15,7 +15,7 @@ import { addressSyntax, addressTree, linkAddresses } from "./bare-addresses.ts";
 import { formulaSyntax, formulaTree } from "./formula.ts";
 import { splitFrontMatter } from "./front-matter.domain.ts";
 import { limits } from "./limits.ts";
-import type { Block, Equation, Inline, ListItem, TableCell } from "./model.domain.ts";
+import type { Block, Equation, Inline, Listing, ListItem, TableCell } from "./model.domain.ts";
 import { createHtmlReader, type Piece, paragraph } from "./parse-html.ts";
 import { createProblems, type Place, type Problem, type Report } from "./problem.domain.ts";
 import { settleText } from "./settle-text.domain.ts";
@@ -25,6 +25,7 @@ import { createUnits, type Files, type Resource } from "./units.ts";
 export interface ParsedDocument {
   readonly blocks: readonly Block[];
   readonly problems: () => readonly Problem[];
+  readonly listings: readonly Listing[];
   readonly equations: readonly Equation[];
   readonly report: Report;
   readonly resources: readonly Resource[];
@@ -109,6 +110,7 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
       ))
       : nodes.flatMap(inline);
 
+  const listings: Listing[] = [];
   const equations: Equation[] = [];
   const equation = (node: Extract<Nodes, { type: "formula" | "display" }>): Equation => {
     const source = node.value;
@@ -227,8 +229,17 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
         return [];
       case "html":
         return blocks([node]);
-      case "code":
-        return [{ kind: "paragraph", line, content: [unsupported(node, "A code block")] }];
+      case "code": {
+        const language = node.lang ?? "";
+        if (language.toLowerCase() === "mermaid") {
+          return [{ kind: "paragraph", line, content: [unsupported(node, "A diagram")] }];
+        }
+        const listing: Listing = {
+          kind: "listing", ...placeOf(node), language, meta: node.meta ?? "", text: node.value,
+        };
+        listings.push(listing);
+        return [listing];
+      }
       default:
         return [{ kind: "paragraph", line, content: [unsupported(node, `\`${node.type}\``)] }];
     }
@@ -264,7 +275,7 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
     return first?.type === "html" && /^<svg[\s>]/i.test(first.value);
   };
 
-  return { blocks: blocks(tree.children), equations, report, problems: all, resources: units.resources(), frontMatter };
+  return { blocks: blocks(tree.children), listings, equations, report, problems: all, resources: units.resources(), frontMatter };
 }
 
 const DEEPEST = 100;

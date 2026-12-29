@@ -12,6 +12,7 @@ export type ProblemCode =
   | "missing-file"
   | "remote-file"
   | "stray-html"
+  | "unknown-language"
   | "unknown-element"
   | "unsafe-html"
   | "unsafe-link"
@@ -25,7 +26,7 @@ export interface Problem extends Place {
   readonly hint?: string;
 }
 
-const INFORMATION: ReadonlySet<ProblemCode> = new Set(["html-attribute", "image-without-alt"]);
+const INFORMATION: ReadonlySet<ProblemCode> = new Set(["unknown-language", "html-attribute", "image-without-alt"]);
 
 export type Report = (code: ProblemCode, place: Place, message: string, hint?: string) => void;
 
