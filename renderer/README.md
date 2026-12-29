@@ -2,9 +2,14 @@
 
 Turns Markdown into a typed document and static HTML while a site is published or built. The page is complete without a script and without the network. Every block has an id that narration, search and links can point to.
 
+## Install and render
+
+Install the release archive with `bun add ./liveview-renderer-0.1.0.tgz`. The package ships TypeScript modules. Use Bun or a TypeScript-aware bundler. Only the optional reader and styles belong in the browser.
+
 ```ts
 import { render } from "liveview-renderer";
 
+const source = "# Field notes\n\nA short walk.";
 const { html, title, outline, blocks, resources, frontMatter, problems } = await render(source, {
   lang: "en",
   files: { "map.png": "<content hash>" }, // optional
@@ -26,9 +31,28 @@ The same source, version and language give the same bytes. Relative links stay r
 
 To learn what a document needs, render it without `files` and read `resources`. With `files`, a file that is not in it is an error.
 
+### Choose a style
+
+Wrap the HTML in `<article class="doc" lang="en">`. Put `data-color-scheme="light"` or `"dark"` on an ancestor.
+
+- **None** keeps native HTML. The host supplies layout and typography. Published diagrams carry their own drawing rules.
+- **Base** adds overflow handling and sizing. Import `liveview-renderer/base.css`.
+- **Theme** adds typography and colours. Import both styles in order, then set any `--doc-*` tokens or element rules you want to change.
+
+```ts
+import "liveview-renderer/base.css";
+import "liveview-renderer/theme.css";
+import { enhance } from "liveview-renderer/client";
+
+const dispose = enhance(document.querySelector("article.doc")!);
+// Call dispose() before replacing the article.
+```
+
+For formulas include `liveview-renderer/katex.css` and bundle the fonts locally. See [Styles](#styles) for the full list of hooks and [Add a component](#add-a-component) for an external catalog.
+
 ### Offline worker
 
-`liveview-renderer/worker` exports `worker(lines, version, catalog?)`, an async generator of JSON lines. The host supplies the package version and an optional catalog. LiveView's entry in `web/worker` uses the default catalog. The first line is `{"version":"0.1.0","contract":4}`. Each subsequent line answers one `{source, lang, files?}` request in order. The reply is exactly `JSON.stringify(await render(source, options))`. An invalid request or thrown exception gives `{error: string}`. Document problems stay on the returned page.
+`liveview-renderer/worker` exports `worker(lines, version, catalog?)`, an async generator of JSON lines. The host supplies the package version and an optional catalog. The first line is `{"version":"0.1.0","contract":4}`. Each subsequent line answers one `{source, lang, files?}` request in order. The reply is exactly `JSON.stringify(await render(source, options))`. An invalid request or thrown exception gives `{error: string}`. Document problems stay on the returned page.
 
 `liveview render [--lang en] [--jobs 4] chapter.md ...` writes one result per successful file in input order. Errors name the file on stderr and cause a nonzero exit after the remaining files finish. Language defaults to `zh` in a `zh` directory and `en` elsewhere. No content is published. Nix provides the bundle and Bun. For Cargo builds, `just build` puts a standalone worker beside the binary. Linux uses `setpriv` from util-linux to terminate even a busy worker on parent exit.
 
@@ -40,7 +64,7 @@ A `mermaid` fence selects `diagram@1` from the default catalog. Import `catalog`
 
 Only a page containing a diagram loads the publishing engine. It checks both widths against the source and stores static SVG, with a second drawing when the wide one needs a different layout on a phone. Both use the same target keys. CSS selects one at a time. A failed diagram keeps its source and reports the document line. The optional `enhance` script adds the full-screen viewer and uses the visible drawing.
 
-Run `bun tools/diagram-coverage.ts --library <directory>` from this package to check every Markdown page and both widths offline. The tool also accepts a JSON array of objects with a `code` string.
+In the source checkout run `bun tools/diagram-coverage.ts --library <directory>` from this package to check every Markdown page and both widths offline. The tool also accepts a JSON array of objects with a `code` string.
 
 ### Add a component
 
@@ -256,7 +280,7 @@ Speed is part of the contract. `just renderer-check` fails when one of these doe
 
 | What | Limit | Now |
 |---|---|---|
-| Time for ordinary documents, as a multiple of a [reference loop](test/bench.ts) over 10,000 characters | English 1.3, Chinese 1.9, mixed 1.5 | 0.47, 0.89, 0.75 |
+| Time for ordinary documents, as a multiple of a reference loop in `test/bench.ts` over 10,000 characters | English 1.3, Chinese 1.9, mixed 1.5 | 0.47, 0.89, 0.75 |
 | Time for four times the length, for ordinary documents and about 40 hostile ones. In step it is 4, with the square of the length 16 | 8 | 1 to 7.1 |
 | Core `base.css` after gzip | 700 bytes | 652 |
 | Core `theme.css` after gzip | 3,000 bytes | 2,784 |
@@ -283,11 +307,14 @@ Image metadata, captions and line-note validation add 2,000 bytes to the publish
 ## Working on it
 
 ```bash
+just renderer-pack                  # verify and write the archive, inventory and checksums to renderer/dist
 just renderer-check                 # types, lint, layers, imports, tests and budgets
 just renderer-page chapter.md       # one HTML page in both themes; prints its path
 ```
 
-The code follows the repository's [TypeScript guideline](../specs/architecture/typescript.md). Problems are data and only the optional reader script has a lifetime, so it uses plain functions and no Effect. Also:
+Run these commands in the source checkout. The packer uses the locked dependency graph to include licence notices, checks the fixtures, builds twice and verifies an install in a temporary directory. To check a downloaded archive and inventory, run `sha256sum -c SHA256SUMS` beside them.
+
+The code follows the repository's TypeScript guideline. Problems are data and only the optional reader script has a lifetime, so it uses plain functions and no Effect. Also:
 
 - No UI framework. A view is a function from the typed document to a tree, and only `html.ts` writes HTML, so all escaping is in one place.
 - No document state survives a call.

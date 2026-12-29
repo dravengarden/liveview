@@ -1,0 +1,291 @@
+{
+  "contract": 4,
+  "lang": "en",
+  "blocks": [
+    {
+      "id": "0kty5dwsgnx",
+      "hash": "0kty5dwsgnx",
+      "kind": "prose",
+      "tag": "h1",
+      "text": "Making a pinwheel",
+      "formulas": [],
+      "targets": [],
+      "line": 1
+    },
+    {
+      "id": "21mxegx4kew",
+      "kind": "component",
+      "tag": "aside",
+      "hash": "21mxegx4kew",
+      "text": "Key idea",
+      "line": 3,
+      "targets": [],
+      "formulas": []
+    },
+    {
+      "id": "1s4c3z55bni",
+      "hash": "1s4c3z55bni",
+      "kind": "prose",
+      "tag": "p",
+      "text": "A loose pin lets the paper turn.",
+      "formulas": [],
+      "targets": [],
+      "line": 4
+    },
+    {
+      "id": "1ilvbyydl82",
+      "kind": "component",
+      "tag": "div",
+      "hash": "1ilvbyydl82",
+      "text": "",
+      "line": 7,
+      "targets": [],
+      "formulas": [],
+      "spoken": ""
+    },
+    {
+      "id": "18c6nf9uwd0",
+      "kind": "component",
+      "tag": "li",
+      "hash": "18c6nf9uwd0",
+      "text": "Cut",
+      "line": 8,
+      "targets": [],
+      "formulas": [],
+      "spoken": "Step 1. Cut"
+    },
+    {
+      "id": "0mbi8wyxzam",
+      "hash": "0mbi8wyxzam",
+      "kind": "prose",
+      "tag": "p",
+      "text": "Cut a square along its diagonals. Stop before the centre.",
+      "formulas": [],
+      "targets": [],
+      "line": 9
+    },
+    {
+      "id": "1eq5k276vhb",
+      "kind": "component",
+      "tag": "li",
+      "hash": "1eq5k276vhb",
+      "text": "Fold",
+      "line": 10,
+      "targets": [],
+      "formulas": [],
+      "spoken": "Step 2. Fold"
+    },
+    {
+      "id": "0qt43r31eqd",
+      "hash": "0qt43r31eqd",
+      "kind": "prose",
+      "tag": "p",
+      "text": "Bring alternate corners together.",
+      "formulas": [],
+      "targets": [],
+      "line": 11
+    },
+    {
+      "id": "0cpi590wvsq",
+      "kind": "component",
+      "tag": "section",
+      "hash": "0cpi590wvsq",
+      "text": "Follow the breeze",
+      "line": 14,
+      "targets": [],
+      "formulas": []
+    },
+    {
+      "id": "0hnqjljj5kr",
+      "kind": "component",
+      "tag": "figure",
+      "hash": "0hnqjljj5kr",
+      "text": "Wind → Paper; Paper → Axle",
+      "line": 15,
+      "targets": [
+        {
+          "key": "node:W",
+          "label": "Wind"
+        },
+        {
+          "key": "node:P",
+          "label": "Paper"
+        },
+        {
+          "key": "node:A",
+          "label": "Axle"
+        },
+        {
+          "key": "edge:W>P",
+          "label": ""
+        },
+        {
+          "key": "edge:P>A",
+          "label": ""
+        }
+      ],
+      "formulas": []
+    },
+    {
+      "id": "1x6l00aaq8o",
+      "kind": "component",
+      "tag": "li",
+      "hash": "1x6l00aaq8o",
+      "text": "Push",
+      "line": 19,
+      "targets": [],
+      "formulas": [],
+      "spoken": "Step 1. Push"
+    },
+    {
+      "id": "1nhl44hw828",
+      "hash": "1nhl44hw828",
+      "kind": "prose",
+      "tag": "p",
+      "text": "The wind meets the folded paper.",
+      "formulas": [],
+      "targets": [],
+      "line": 20
+    },
+    {
+      "id": "20kaa9kjyaw",
+      "kind": "component",
+      "tag": "li",
+      "hash": "20kaa9kjyaw",
+      "text": "Turn",
+      "line": 21,
+      "targets": [],
+      "formulas": [],
+      "spoken": "Step 2. Turn"
+    },
+    {
+      "id": "0bedtga7lp8",
+      "hash": "0bedtga7lp8",
+      "kind": "prose",
+      "tag": "p",
+      "text": "The paper spins around the pin.",
+      "formulas": [],
+      "targets": [],
+      "line": 22
+    },
+    {
+      "id": "2eb0d6urpbl",
+      "kind": "component",
+      "tag": "section",
+      "hash": "2eb0d6urpbl",
+      "text": "Count the turns\nTurns per minute 4",
+      "line": 25,
+      "targets": [],
+      "formulas": []
+    },
+    {
+      "id": "0mumehjs7qk",
+      "kind": "component",
+      "tag": "figure",
+      "hash": "0mumehjs7qk",
+      "text": "Count the turns\nMinutes Turns\n0 0\n1 4\n2 8\n3 12",
+      "line": 35,
+      "targets": [
+        {
+          "key": "row:1",
+          "label": "0 0"
+        },
+        {
+          "key": "row:2",
+          "label": "1 4"
+        },
+        {
+          "key": "row:3",
+          "label": "2 8"
+        },
+        {
+          "key": "row:4",
+          "label": "3 12"
+        }
+      ],
+      "formulas": [],
+      "spoken": "Count the turns. Turns 0 to 12"
+    },
+    {
+      "id": "0n3rkk4npkj",
+      "kind": "component",
+      "tag": "div",
+      "hash": "0n3rkk4npkj",
+      "text": "After three minutes 12",
+      "line": 42,
+      "targets": [],
+      "formulas": []
+    },
+    {
+      "id": "1ilvbyydl82.2",
+      "kind": "component",
+      "tag": "div",
+      "hash": "1ilvbyydl82",
+      "text": "",
+      "line": 47,
+      "targets": [],
+      "formulas": [],
+      "spoken": ""
+    },
+    {
+      "id": "28hhu5llzt2",
+      "kind": "component",
+      "tag": "section",
+      "hash": "28hhu5llzt2",
+      "text": "By hand",
+      "line": 48,
+      "targets": [],
+      "formulas": []
+    },
+    {
+      "id": "1nm5s23z4ko",
+      "hash": "1nm5s23z4ko",
+      "kind": "prose",
+      "tag": "p",
+      "text": "Multiply the rate by three.",
+      "formulas": [],
+      "targets": [],
+      "line": 49
+    },
+    {
+      "id": "2afndglkl9e",
+      "kind": "component",
+      "tag": "section",
+      "hash": "2afndglkl9e",
+      "text": "By machine",
+      "line": 50,
+      "targets": [],
+      "formulas": []
+    },
+    {
+      "id": "09cqhdb7fjf",
+      "hash": "09cqhdb7fjf",
+      "kind": "code",
+      "tag": "pre",
+      "text": "const turns = rate => 3 * rate",
+      "formulas": [],
+      "targets": [],
+      "line": 51
+    },
+    {
+      "id": "1fg641swznc",
+      "kind": "component",
+      "tag": "details",
+      "hash": "1fg641swznc",
+      "text": "Try a different shape",
+      "line": 56,
+      "targets": [],
+      "formulas": []
+    },
+    {
+      "id": "0xp1fhzemn5",
+      "hash": "0xp1fhzemn5",
+      "kind": "prose",
+      "tag": "p",
+      "text": "Use a wider fold and compare the rates.",
+      "formulas": [],
+      "targets": [],
+      "line": 57
+    }
+  ]
+}

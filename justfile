@@ -94,6 +94,13 @@ renderer-check:
   cd renderer && bun run lint
   cd renderer && bun run authoring
   cd renderer && bun run test
+  cd renderer && bun tools/pack.ts --check
+
+# Prepare the local release archive, file sizes and SHA-256 checksums.
+renderer-pack:
+  cd renderer && bun install --frozen-lockfile && bun run catalog --check
+  cd renderer && bun test test/code.test.ts test/blocks.test.ts test/boundaries.test.ts
+  cd renderer && bun tools/pack.ts
 
 # Render a Markdown file to one HTML page outside the repository and print its path.
 [positional-arguments]
