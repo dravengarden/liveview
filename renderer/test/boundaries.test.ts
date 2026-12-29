@@ -12,6 +12,9 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 /** What this package installs. All are public, with a licence as free as its own. */
 const ALLOWED = [
+  "@shikijs/core",
+  "@shikijs/engine-javascript",
+  "@shikijs/langs",
   "katex",
   "mdast-util-from-markdown",
   "mdast-util-gfm-autolink-literal",
