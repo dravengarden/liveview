@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use super::bodies::{self, Body};
 use super::content::{BlobStore, ContentStore};
 use super::db::{Statement, Value, generated, statement};
-use super::files::create_private_dir;
+use super::files::{create_private_dir, try_lock};
 use super::sqlite::{DATABASE, SqliteStore};
 
 /// The name of the database until the import is verified.
@@ -159,6 +159,8 @@ pub struct Import<'a> {
 pub struct Imported {
     store: SqliteStore,
     dir: PathBuf,
+    /// No other import touches the directory until the store has its name.
+    _lock: std::fs::File,
     pub summary: String,
 }
 
@@ -199,11 +201,15 @@ pub async fn import(job: &Import<'_>) -> Result<Imported, String> {
     if export.format != 1 {
         return Err(format!("export format {} is not known", export.format));
     }
+    create_private_dir(job.store).map_err(|error| format!("store: {error}"))?;
+    let lock = try_lock(job.store)?.ok_or_else(|| {
+        let dir = job.store.display();
+        format!("{dir}: another import or a sync is running")
+    })?;
     let named = job.store.join(DATABASE);
     if named.exists() {
         return Err(format!("{} exists already", named.display()));
     }
-    create_private_dir(job.store).map_err(|error| format!("store: {error}"))?;
     // Left by an import that stopped. Its objects are fine to use again.
     for suffix in ["", "-wal", "-shm"] {
         let path = job.store.join(format!("{IMPORTING}{suffix}"));
@@ -226,6 +232,7 @@ pub async fn import(job: &Import<'_>) -> Result<Imported, String> {
     Ok(Imported {
         store,
         dir: job.store.to_owned(),
+        _lock: lock,
         summary: format!(
             "imported and verified {rows} rows, {objects} objects and {derivatives} derivatives; \
              left out {ignored} files that the export does not name"
@@ -276,8 +283,9 @@ fn text<'a>(row: &'a Object, column: &str) -> Option<&'a str> {
     row.get(column).and_then(Json::as_str)
 }
 
-/// Copy the registered objects and what is derived from them. Returns how many
-/// derivatives there are, and how many files were left out.
+/// Copy the registered objects and what is derived from them. What an earlier
+/// attempt left is not trusted: afterwards the store has what `source` has.
+/// Returns how many derivatives there are, and how many files were left out.
 async fn copy_objects(
     store: &SqliteStore,
     export: &Path,
@@ -304,15 +312,48 @@ async fn copy_objects(
         derivatives += usize::from(hash != key);
         keys.push(key);
     }
+    let copied: HashSet<&str> = keys.iter().map(String::as_str).collect();
+    let mut problems = Problems::default();
+    for hash in registered
+        .iter()
+        .filter(|hash| !copied.contains(hash.as_str()))
+    {
+        problems
+            .0
+            .push(format!("object {hash}: not in {}", source.display()));
+    }
+    problems.stop()?;
+    for key in store.files.keys().map_err(|error| error.to_string())? {
+        // Bodies and trees are made here and never have a derivative.
+        if key.contains('.') && !copied.contains(key.as_str()) {
+            store.files.delete(&key).await?;
+        }
+    }
     let copies = stream::iter(keys).map(|key| async move {
         let bytes = tokio::fs::read(source.join(&key))
             .await
             .map_err(|error| format!("object {key}: {error}"))?;
+        if store.files.size(&key).await?.is_some() && store.files.get(&key).await? != bytes {
+            store.files.delete(&key).await?;
+        }
         store.files.put_if_absent(&key, bytes, "").await
     });
     let copies: Vec<Result<(), String>> = copies.buffer_unordered(8).collect().await;
     copies.into_iter().collect::<Result<(), String>>()?;
     Ok((derivatives, ignored))
+}
+
+/// The columns of an exported chapter that its row here does not have.
+const TEXTS: [&str; 4] = ["html", "markdown", "html_sha256", "markdown_sha256"];
+
+/// A text that is not in the file at all must not pass for a chapter without one.
+fn check_texts(row: &Object) -> Result<(), String> {
+    for column in TEXTS {
+        if !matches!(row.get(column), Some(Json::Null | Json::String(_))) {
+            return Err(format!("chapters: a row without a usable {column}"));
+        }
+    }
+    Ok(())
 }
 
 /// The body of an exported chapter. An asset has none.
@@ -325,7 +366,7 @@ fn body_of(row: &Object) -> Option<Body> {
 /// The exported chapter as the new row, with the body named `hash`.
 fn chapter_row(mut row: Object, hash: Option<String>) -> Object {
     let html_bytes = text(&row, "html").map(str::len);
-    for column in ["html", "markdown", "html_sha256", "markdown_sha256"] {
+    for column in TEXTS {
         row.remove(column);
     }
     row.insert("body_hash".into(), json!(hash));
@@ -340,6 +381,7 @@ async fn write_rows(store: &SqliteStore, export: &Path, all: &Export) -> Result<
         let mut batch = Vec::new();
         let count = read_rows(export, table.name, async |mut row| {
             if table.name == "chapters" {
+                check_texts(&row)?;
                 let hash = match body_of(&row) {
                     Some(body) => Some(store.put_body(&body).await?),
                     None => None,
@@ -797,10 +839,9 @@ mod tests {
         exported.object(&exported.audio, b"noise");
         assert!(exported.refused().await.contains("other content"));
 
-        // The copy is there from the last attempt, and is not trusted.
+        // The copy of the last attempt is not trusted.
         exported.object(&exported.audio, b"sound");
-        assert!(exported.refused().await.contains("other content"));
-        std::fs::remove_dir_all(exported.dir.path().join("store")).unwrap();
+        exported.import().await.unwrap();
 
         let text = exported.tables.get_mut("chapters").unwrap()[0]["markdown"].take();
         exported.tables.get_mut("chapters").unwrap()[0]["markdown"] = json!("changed on the way");
@@ -812,8 +853,8 @@ mod tests {
         let audio = json!(exported.audio);
         exported.tables.get_mut("chapters").unwrap()[0]["audio_hash"] = audio;
 
+        // Also when an earlier attempt has copied it.
         std::fs::remove_file(exported.dir.path().join("objects").join(&exported.audio)).unwrap();
-        std::fs::remove_dir_all(exported.dir.path().join("store")).unwrap();
         assert!(exported.refused().await.contains(&exported.audio));
         exported.object(&exported.audio, b"sound");
 
@@ -823,6 +864,47 @@ mod tests {
         // The store of the failed attempts does not get in the way.
         exported.import().await.unwrap().finish().await.unwrap();
         assert!(exported.is_named());
+    }
+
+    #[tokio::test]
+    async fn a_retry_takes_derivatives_from_the_source() {
+        let exported = Exported::new();
+        let [changed, gone] = ["x", "y"].map(|tag| format!("{}.tail.{tag}", exported.audio));
+        exported.object(&changed, b"first");
+        exported.object(&gone, b"first");
+        exported.import().await.unwrap();
+        exported.object(&changed, b"second");
+        std::fs::remove_file(exported.dir.path().join("objects").join(&gone)).unwrap();
+        let imported = exported.import().await.unwrap();
+        let files = imported.store().files();
+        assert_eq!(files.get(&changed).await.unwrap(), b"second");
+        assert_eq!(files.size(&gone).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_second_import_does_not_disturb_the_first() {
+        let exported = Exported::new();
+        let first = exported.import().await.unwrap();
+        assert!(exported.refused().await.contains("another import"));
+        first.finish().await.unwrap();
+        let store = SqliteStore::open(&exported.dir.path().join("store")).await;
+        assert_eq!(store.unwrap().list_books().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_chapter_without_its_text_columns_is_refused() {
+        for column in TEXTS {
+            let mut exported = Exported::new();
+            let row = &mut exported.tables.get_mut("chapters").unwrap()[0];
+            row.as_object_mut().unwrap().remove(column);
+            assert!(exported.refused().await.contains(column));
+            // Without the text and its digest nothing else would notice.
+            let row = &mut exported.tables.get_mut("chapters").unwrap()[0];
+            for column in TEXTS {
+                row.as_object_mut().unwrap().remove(column);
+            }
+            assert!(exported.refused().await.contains("without a usable"));
+        }
     }
 
     #[tokio::test]

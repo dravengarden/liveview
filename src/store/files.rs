@@ -62,6 +62,21 @@ impl FileStore {
         }
     }
 
+    /// The keys of all stored objects.
+    pub fn keys(&self) -> std::io::Result<Vec<String>> {
+        let mut keys = Vec::new();
+        for shard in std::fs::read_dir(&self.root)? {
+            let shard = shard?;
+            if shard.file_name() == UNFINISHED {
+                continue;
+            }
+            for object in std::fs::read_dir(shard.path())? {
+                keys.push(object?.file_name().to_string_lossy().into_owned());
+            }
+        }
+        Ok(keys)
+    }
+
     /// Remove what crashed writers left behind.
     pub fn sweep(&self) -> std::io::Result<()> {
         for entry in std::fs::read_dir(self.root.join(UNFINISHED))? {

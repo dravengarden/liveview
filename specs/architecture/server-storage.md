@@ -129,12 +129,17 @@ that began earlier never replaces a newer catalog.
 `liveview import-store` MUST fill a new store from the export of an earlier
 version's PostgreSQL store, and compare every row, every text and every object
 with it before the store gets its name. Any difference, a missing row or object
-included, stops the import and leaves no store that a server could open. An
-existing store is never written. The way back carries what the reader wrote,
-and there the newer value wins. See
+included, stops the import and leaves no store that a server could open. What an
+earlier attempt left is not trusted: objects and derivatives are compared with
+the source again. One import works in a directory at a time, and an existing
+store is never written. The way back carries what the reader wrote, and there
+the newer value wins, and of two with the same time the one that comes back. See
 [Moving a store from PostgreSQL](../../docs/store-migration.md).
 
 - Verified-by: `test:src/store/transfer.rs::an_import_keeps_every_value`
 - Verified-by: `test:src/store/transfer.rs::any_difference_stops_the_import`
+- Verified-by: `test:src/store/transfer.rs::a_retry_takes_derivatives_from_the_source`
+- Verified-by: `test:src/store/transfer.rs::a_second_import_does_not_disturb_the_first`
+- Verified-by: `test:src/store/transfer.rs::a_chapter_without_its_text_columns_is_refused`
 - Verified-by: `test:src/store/transfer.rs::a_file_with_fewer_rows_than_were_counted_is_refused`
 - Verified-by: `test:src/store/transfer.rs::the_reader_state_has_what_the_reader_wrote`

@@ -4,8 +4,9 @@
 --   liveview export-reader reader.json
 --   psql "$DATABASE_URL" -X -f restore-reader.sql < reader.json
 --
--- The newer value wins, so the script can run again and keeps what the earlier
--- version wrote after it was started again.
+-- The newer value wins, and of two with the same time the one from the file, as
+-- in both servers. So the script can run again and keeps what the earlier version
+-- wrote after it was started again.
 
 \set ON_ERROR_STOP on
 SET client_encoding = 'UTF8';
@@ -25,13 +26,13 @@ INSERT INTO progress (path, scroll, updated_at)
 SELECT p ->> 'path', (p ->> 'scroll')::double precision, (p ->> 'updated_at')::bigint
 FROM reader, jsonb_array_elements(doc -> 'progress') p
 ON CONFLICT (path) DO UPDATE SET scroll = EXCLUDED.scroll, updated_at = EXCLUDED.updated_at
-WHERE progress.updated_at < EXCLUDED.updated_at;
+WHERE progress.updated_at <= EXCLUDED.updated_at;
 
 INSERT INTO settings (key, value, updated_at)
 SELECT s ->> 'key', s ->> 'value', (s ->> 'updated_at')::bigint
 FROM reader, jsonb_array_elements(doc -> 'settings') s
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at
-WHERE settings.updated_at < EXCLUDED.updated_at;
+WHERE settings.updated_at <= EXCLUDED.updated_at;
 
 INSERT INTO library_history (revision, snapshot, created_at)
 SELECT (h ->> 'revision')::bigint, h -> 'snapshot',
