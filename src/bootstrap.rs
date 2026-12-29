@@ -97,8 +97,7 @@ async fn watch_deployments(
 }
 
 async fn reload_catalog(state: &AppState) -> Result<(), String> {
-    let catalog = Catalog::load(state.store.as_ref()).await?;
-    *state.catalog.write().await = catalog;
+    state.reload_catalog().await?;
     broadcast_tree(state).await;
     tracing::info!("catalog reloaded after sync");
     Ok(())
@@ -137,6 +136,7 @@ pub(crate) fn app_state(
         store,
         obj,
         catalog: RwLock::new(catalog),
+        catalog_load: Default::default(),
         dag_cache: Default::default(),
         sizes_cache: Default::default(),
         contents_durations: Default::default(),

@@ -29,6 +29,7 @@ pub(super) fn state_over(
         store,
         obj,
         catalog: RwLock::new(catalog),
+        catalog_load: Default::default(),
         dag_cache: Default::default(),
         sizes_cache: Default::default(),
         contents_durations: Default::default(),

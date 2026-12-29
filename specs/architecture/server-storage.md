@@ -116,10 +116,13 @@ After sync, the server replaces its catalog and sends a WebSocket tree update.
 It MUST notice every sync by itself, also one that ran while the server started
 or could not read the store: it compares the deployment in the store with the
 one its catalog was loaded from. A failed reload must not replace the last
-successfully loaded catalog, and is tried again.
+successfully loaded catalog, and is tried again. A catalog is of one
+deployment: it is read again when a sync was published in between, and a load
+that began earlier never replaces a newer catalog.
 
 - Verified-by: `test:src/store/db.rs::a_watch_sees_the_writes_of_others`
 - Verified-by: `test:src/bootstrap.rs::a_running_server_notices_a_sync`
+- Verified-by: `test:src/server/catalog.rs::a_catalog_never_mixes_two_libraries`
 
 ### req-sv0010: Moving in from PostgreSQL
 

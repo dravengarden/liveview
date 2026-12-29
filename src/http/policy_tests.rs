@@ -215,6 +215,7 @@ pub(super) async fn state_with(apm: Option<ApmSink>) -> SharedState {
         store,
         obj,
         catalog: RwLock::new(catalog),
+        catalog_load: Default::default(),
         dag_cache: Default::default(),
         sizes_cache: Default::default(),
         contents_durations: Default::default(),

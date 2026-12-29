@@ -372,9 +372,9 @@ async fn list_resources(
     }
     // The shelf is served from memory, and the notification of a deploy may still
     // be under way. An address must never announce more than the server serves.
-    let catalog = crate::server::catalog::Catalog::load(state.store.as_ref()).await?;
-    let shelf = serde_json::to_value(reading::books(&catalog)).map_err(|e| e.to_string())?;
-    *state.catalog.write().await = catalog;
+    state.reload_catalog().await?;
+    let shelf = serde_json::to_value(reading::books(&*state.catalog.read().await))
+        .map_err(|e| e.to_string())?;
 
     let text = contents::site_tree(state, "text").await?;
     let audio = contents::site_tree(state, "audio").await?;

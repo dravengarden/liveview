@@ -40,6 +40,9 @@ pub struct AppState {
     pub store: Arc<dyn ContentStore>,
     pub obj: Arc<dyn BlobStore>,
     pub catalog: RwLock<Catalog>,
+    /// Held while the catalog is loaded and replaced, so that a load that began
+    /// earlier never replaces a newer catalog.
+    pub catalog_load: Mutex<()>,
     /// Whole-corpus responses are immutable for a deploy root but expensive to
     /// rebuild. Cache their serialized bytes and replace them lazily when the
     /// content store reports a new root.
@@ -69,6 +72,16 @@ pub struct AppState {
     pub audio_synth_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// APM ingest forwarder. `None` in preview.
     pub apm: Option<ApmSink>,
+}
+
+impl AppState {
+    /// Replace the catalog with what the store has now.
+    pub async fn reload_catalog(&self) -> Result<(), String> {
+        let _one = self.catalog_load.lock().await;
+        let catalog = Catalog::load(self.store.as_ref()).await?;
+        *self.catalog.write().await = catalog;
+        Ok(())
+    }
 }
 
 pub type SharedState = std::sync::Arc<AppState>;
