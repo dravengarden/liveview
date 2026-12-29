@@ -265,6 +265,29 @@
         }
       ]
     },
+    "figure": {
+      "name": "figure",
+      "version": 1,
+      "syntax": "directive",
+      "live": true,
+      "props": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "content": {
+        "accepts": "media",
+        "min": 1
+      },
+      "description": "An image or diagram and its caption.",
+      "whenToUse": "Give an image alternative text. Leave a blank line before the caption. Supply the image size with the file.",
+      "examples": [
+        {
+          "title": "A specimen",
+          "source": ":::figure\n![A pressed leaf](leaf.svg)\n\nThe central vein runs to the tip.\n:::"
+        }
+      ]
+    },
     "fold": {
       "name": "fold",
       "version": 1,
@@ -300,6 +323,89 @@
         {
           "title": "A proof",
           "source": ":::fold Why the result is even {open}\nEach term has a matching partner.\n:::"
+        }
+      ]
+    },
+    "at": {
+      "name": "at",
+      "child": true,
+      "syntax": "directive",
+      "version": 1,
+      "live": false,
+      "label": "lines",
+      "props": {
+        "type": "object",
+        "properties": {
+          "lines": {
+            "type": "string",
+            "description": "line numbers or ranges",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "lines"
+        ],
+        "additionalProperties": false
+      },
+      "description": "One note on a line or range.",
+      "whenToUse": "Inside a listing. Count from one, including blank lines.",
+      "examples": []
+    },
+    "listing": {
+      "name": "listing",
+      "version": 1,
+      "live": true,
+      "syntax": "directive",
+      "label": "title",
+      "description": "One code block with notes on its lines.",
+      "whenToUse": "Keep the code intact. Put each explanation under an at marker with a line number or range.",
+      "props": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "what the code does",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
+        "additionalProperties": false
+      },
+      "content": {
+        "accepts": "code",
+        "min": 1
+      },
+      "children": {
+        "at": {
+          "label": "lines",
+          "description": "One note on a line or range.",
+          "props": {
+            "type": "object",
+            "properties": {
+              "lines": {
+                "type": "string",
+                "description": "line numbers or ranges",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            },
+            "required": [
+              "lines"
+            ],
+            "additionalProperties": false
+          },
+          "min": 1,
+          "max": 50,
+          "refs": {
+            "lines": "part"
+          }
+        }
+      },
+      "examples": [
+        {
+          "title": "A running total",
+          "source": ":::listing Counting\n```js title=\"count.js\" {2}\nlet n = 0\nn++\n```\n:::at 1\nStart at zero.\n:::at {lines=2}\nAdd one.\n:::"
         }
       ]
     },

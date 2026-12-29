@@ -37,5 +37,5 @@ function unitView(inline: Inline, formulas: Formulas): Child {
   }
 }
 
-export const imageView = ({ src, alt, title, width, height }: Image): Element =>
-  element("img", { src, alt, title, width, height, loading: "lazy", decoding: "async" });
+export const imageView = ({ src, alt, title, width, height, missing }: Image): Element =>
+  missing ? element("span", { "data-missing": "" }, alt) : element("img", { src, alt, title, width, height, loading: "lazy", decoding: "async" });

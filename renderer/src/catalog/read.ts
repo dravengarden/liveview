@@ -62,12 +62,16 @@ export function createCatalog(syntax: Syntax, registrations: readonly Registrati
       const targets = new Map<RawBlock, readonly string[] | number>();
       await Promise.all(all.map(async raw => {
         const accepts = registry.get(raw.name)?.entry.content?.accepts;
-        if (typeof raw.body === "string" || (accepts !== "diagram" && accepts !== "diagram-or-code")) return;
-        const listing = raw.body.find(b => b.kind === "listing");
-        if (accepts === "diagram-or-code" && listing) {
+        if (typeof raw.body === "string" || (accepts !== "diagram" && accepts !== "diagram-or-code" && accepts !== "code")) return;
+        const wrapped = raw.body.find(b => b.kind === "raw" && registry.get(b.name)?.entry.content?.accepts === "code");
+        const source = accepts === "diagram-or-code" && wrapped?.kind === "raw" && typeof wrapped.body !== "string"
+          ? wrapped.body : raw.body;
+        const listing = source.find(b => b.kind === "listing");
+        if (accepts !== "diagram" && listing) {
           if (listing.text) targets.set(raw, listing.text.split("\n").length);
           return;
         }
+        if (accepts === "code") return;
         const picture = raw.body.find(b => b.kind === "raw" && registry.get(b.name)?.entry.sourceFence);
         if (picture?.kind !== "raw") return;
         const description = await registry.get(picture.name)!.definition.describe({ props: { source: String(picture.body) }, lang });
@@ -162,7 +166,30 @@ export function createCatalog(syntax: Syntax, registrations: readonly Registrati
               add(line, { code: "wrong-content", message: "Expected " + (entry.content?.accepts ?? Object.keys(entry.children ?? {}).join(", ")) + " in " + name + "." });
             }
             const slots: Record<string, readonly Block[]> = {};
-            if (!table && (content.length || entry.content || child)) slots["body"] = content;
+            const first = content[0];
+            if (entry.content?.accepts === "media") {
+              const diagram = first?.kind === "component" && registry.get(first.name)?.entry.sourceFence;
+              if (first && first.kind !== "image" && !diagram) {
+                add(line, { code: "wrong-content", message: "Expected one image or diagram before the caption." });
+              }
+              if (first?.kind === "image" && !first.image.alt.trim()) {
+                add(first.line, { code: "missing-alt", message: "Expected alternative text for the image." });
+              }
+              for (const part of content.slice(1)) {
+                if (part.kind === "image" || part.kind === "component") {
+                  add(part.line, { code: "wrong-content", message: "Expected caption prose after the image." });
+                }
+              }
+              slots["body"] = first ? [first] : [];
+              slots["caption"] = content.slice(1);
+            } else if (entry.content?.accepts === "code") {
+              if (content.length !== 1 || first?.kind !== "listing" || !first.text) {
+                add(line, { code: "wrong-content", message: "Expected a single nonempty code block before the notes." });
+                slots["body"] = content;
+              } else {
+                slots["body"] = [{ ...first, spoken: "", meta: first.meta + " line-numbers" }];
+              }
+            } else if (!table && (content.length || entry.content || child)) slots["body"] = content;
             if (entry.children) slots["items"] = items;
             const enriched = { ...input, ...(child ? { position: ++position } : {}),
               ...(states.has(raw) ? { state: states.get(raw) } : {}),

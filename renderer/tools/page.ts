@@ -24,12 +24,15 @@ const source = await readFile(file, "utf8");
 // The first pass says which files the document needs, the second gets their hashes.
 const first = await render(source, { lang });
 const { resources } = first;
-const files: Record<string, string> = {};
+const files: Record<string, string | import("../src/core/units.ts").ImageFile> = {};
 const images = new Map<string, string>();
 for (const { path } of resources) {
   const bytes = await readFile(join(dirname(resolve(file)), path)).catch(() => null);
   if (bytes === null) continue;
-  files[path] = createHash("sha256").update(bytes).digest("hex");
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  // The preview host knows PNG dimensions from the fixed-size IHDR.
+  files[path] = bytes.length >= 24 && bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a"
+    ? { hash, width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) } : hash;
   const type = extname(path).slice(1).toLowerCase().replace(/^svg$/, "svg+xml").replace(/^jpg$/, "jpeg");
   images.set(encodeURI(path), `data:image/${type};base64,${bytes.toString("base64")}`);
 }

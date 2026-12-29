@@ -2,6 +2,7 @@
 
 ## 0.1.0 (unreleased)
 
+- Add captioned figures, host image dimensions and offline addresses, and line notes on existing listings.
 - Add numbered procedures and walkthroughs that follow diagram nodes or code lines.
 - Add printable tabs with keyboard navigation and reading-place selection.
 - Table records include the header row count for narration and lookup. Their digests stay the same.

@@ -118,7 +118,8 @@ function counted(selector: string): string {
 }
 
 test("every rule counts as one element at most, so any class of a host wins", async () => {
-  for (const name of ["base.css", "theme.css", "../parts/theme.css", "../components/callout/theme.css", "../components/tabs/theme.css", "../components/tabs/base.css", "../components/steps/theme.css", "../components/walkthrough/theme.css"]) {
+  for (const name of ["base.css", "theme.css", "../parts/theme.css", "../components/callout/theme.css", "../components/tabs/theme.css", "../components/tabs/base.css", "../components/steps/theme.css", "../components/walkthrough/theme.css",
+    "../components/listing/theme.css", "../components/figure/base.css", "../components/figure/theme.css"]) {
     const lists = [...(await css(name)).matchAll(/([^{};]+)\{/g)].map(([, list = ""]) => list.trim())
       .filter((list) => !list.startsWith("@"));
     assert.ok(lists.length >= 5 && lists.every((list) => list.startsWith(":where(")), name);

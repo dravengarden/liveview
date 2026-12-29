@@ -139,5 +139,6 @@ function recordOf(node: Found["node"], kind: BlockKind, tag: string, text: strin
   if (text === "") return [];
   const hash = blockDigest(kind, text, formulas);
   const table = "kind" in node && node.kind === "table" ? { headerRows: node.head.length } : {};
-  return [{ node, record: { hash, kind, tag, text, ...table, formulas, targets: [], line: node.line } }];
+  return [{ node, record: { hash, kind, tag, text, ...table,
+    ...("kind" in node && node.kind === "listing" && node.spoken !== undefined ? { spoken: node.spoken } : {}), formulas, targets: [], line: node.line } }];
 }

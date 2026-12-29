@@ -39,6 +39,23 @@ flowchart LR
 ```
 ~~~~
 
+## figure
+
+An image or diagram and its caption.
+
+Give an image alternative text. Leave a blank line before the caption. Supply the image size with the file.
+
+
+### A specimen
+
+~~~~markdown
+:::figure
+![A pressed leaf](leaf.svg)
+
+The central vein runs to the tip.
+:::
+~~~~
+
 ## fold
 
 Put optional detail behind a native disclosure.
@@ -53,6 +70,37 @@ Give a proof or a longer example. Keep essential steps and warnings visible.
 ~~~~markdown
 :::fold Why the result is even {open}
 Each term has a matching partner.
+:::
+~~~~
+
+## at
+
+One note on a line or range.
+
+Inside a listing. Count from one, including blank lines.
+
+- `lines` (string, required) line numbers or ranges
+## listing
+
+One code block with notes on its lines.
+
+Keep the code intact. Put each explanation under an at marker with a line number or range.
+
+- `title` (string) what the code does
+- 1 to 50 `at` children
+
+### A running total
+
+~~~~markdown
+:::listing Counting
+```js title="count.js" {2}
+let n = 0
+n++
+```
+:::at 1
+Start at zero.
+:::at {lines=2}
+Add one.
 :::
 ~~~~
 

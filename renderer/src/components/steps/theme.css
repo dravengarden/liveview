@@ -6,4 +6,4 @@
 :where(.doc [data-focus] > [data-header]) > button { position: absolute; inset: 0; width: 100%; min-height: 44px; background: transparent; border: 0; cursor: pointer; }
 :where(.doc) li:where([data-step]:has(> [data-header] > button[aria-pressed="true"])) { background: color-mix(in srgb, var(--doc-accent) 9%, var(--doc-surface)); }
 :where(.doc [data-step]) > p:where(:has(> button[aria-pressed="true"])) { text-decoration: underline var(--doc-accent) 2px; text-underline-offset: .25em; }
-:where(.doc [data-spotlight]) span:where([data-on]) { background: color-mix(in srgb, var(--doc-accent) 17%, var(--doc-surface)); box-shadow: inset 3px 0 var(--doc-accent); }
+:where(.doc [data-code]) span:where([data-on]) { background: color-mix(in srgb, var(--doc-accent) 17%, var(--doc-surface)); box-shadow: inset 3px 0 var(--doc-accent); }

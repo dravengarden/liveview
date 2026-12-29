@@ -13,8 +13,14 @@ export interface Resource {
   readonly hash: string | null;
 }
 
-/** Content hashes by path. Paths are written as in `Resource`. */
-export type Files = Readonly<Record<string, string>>;
+/** A host may also provide an offline address and the image's intrinsic size. */
+export interface ImageFile {
+  readonly hash: string;
+  readonly src?: string;
+  readonly width: number;
+  readonly height: number;
+}
+export type Files = Readonly<Record<string, string | ImageFile>>;
 
 export interface Units {
   readonly link: (
@@ -40,12 +46,14 @@ export interface ImageSource {
 export function createUnits(files: Files | undefined, report: Report): Units {
   const resources = new Map<string, Resource>();
 
-  const need = (path: string, place: Place): void => {
-    const hash = files && Object.hasOwn(files, path) ? files[path] ?? null : null;
+  const need = (path: string, place: Place) => {
+    const file = files && Object.hasOwn(files, path) ? files[path] : undefined;
+    const hash = typeof file === "string" ? file : file?.hash ?? null;
     if (files && hash === null) {
       report("missing-file", place, `There is no file \`${path}\`.`, "Paths are relative to the document.");
     }
     if (!resources.has(path)) resources.set(path, { path, hash });
+    return file;
   };
 
   return {
@@ -68,13 +76,19 @@ export function createUnits(files: Files | undefined, report: Report): Units {
         report("remote-file", place, `An image may not come from \`${url}\`.`, "Put the file beside the document.");
         return { kind: "code", text: typed };
       }
-      need(path, place);
+      const file = need(path, place);
+      const asset = typeof file === "object" ? file : undefined;
+      if (asset) {
+        width = asset.width;
+        height = asset.height;
+      }
       if (alt === null) {
         report("image-without-alt", place, `\`${path}\` has no words for who cannot see it.`, "Write `![words](file)`.");
       }
       return {
         kind: "image",
-        src: normalizeUri(url.trim()),
+        src: asset?.src ?? normalizeUri(url.trim()),
+        ...(files && file === undefined ? { missing: true } : {}),
         alt: alt ?? "",
         ...(title ? { title } : {}),
         ...(width === undefined ? {} : { width }),

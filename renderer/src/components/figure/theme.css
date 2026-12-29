@@ -1,0 +1,9 @@
+:where(.doc [data-figure]) > figcaption { color: var(--doc-muted); font-size: .92em; }
+:where(.doc [data-figure]) > figcaption:where(:empty) { display: none; }
+:where(.doc [data-enlarge]) > span { background: var(--doc-surface); padding: .15em .45em; border-radius: var(--doc-corner-xs); }
+@media screen {
+:where(.doc [data-figure]) button:where([data-enlarge]) { display: flex; align-items: end; justify-content: end; border: 0; padding: .4em; background: transparent; color: var(--doc-text); font-size: 1.25rem; cursor: zoom-in; }
+}
+:where(.doc [data-figure]) button:where(:focus-visible) { outline: 2px solid var(--doc-accent); }
+:where(.doc) dialog:where([data-image-viewer]) { background: var(--doc-page); border: 0; padding: 1rem; }
+:where(.doc [data-image-viewer]) button { min-height: 44px; padding-inline: 1em; border-radius: var(--doc-corner-xs); border: var(--doc-edge); background: var(--doc-surface); color: var(--doc-text); font: inherit; cursor: pointer; }

@@ -46,6 +46,13 @@ export async function previewPage(
   const names = baseOnly ? ["base.css"] : ["base.css", "theme.css", "ink.css"];
   const css = await Promise.all(names.map((name) => readFile(new URL(name, styles), "utf8")));
   const { html, title, blocks, problems } = result;
+  if (html.includes('data-component="figure@1"')) {
+    css.push(await readFile(new URL("../components/figure/base.css", styles), "utf8"));
+    if (!baseOnly) css.push(await readFile(new URL("../components/figure/theme.css", styles), "utf8"));
+  }
+  if (!baseOnly && html.includes('data-component="listing@1"')) {
+    css.push(await readFile(new URL("../components/listing/theme.css", styles), "utf8"));
+  }
   if (!baseOnly && /data-(?:steps|guide)=/.test(html)) {
     css.push(await readFile(new URL("../components/steps/theme.css", styles), "utf8"));
     if (html.includes('data-component="walkthrough@1"')) css.push(await readFile(new URL("../components/walkthrough/theme.css", styles), "utf8"));

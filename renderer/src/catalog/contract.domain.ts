@@ -24,7 +24,7 @@ export interface JsonSchema {
 /** What a string prop points at. The checker resolves it; the schema cannot. */
 export type RefKind = "dataset" | "column" | "number" | "control" | "diagram-node" | "part";
 
-export type Content = "markdown" | "diagram" | "table" | "diagram-or-code";
+export type Content = "markdown" | "diagram" | "table" | "diagram-or-code" | "code" | "media";
 
 export interface ChildSpec {
   readonly description: string;
