@@ -209,6 +209,7 @@ const NoTypesetter = renderers(Effect.fail(new RendererUnavailable({ cause: "off
 const PlainArticle = valueFixture(Article, {
   mount: () => inert,
   mountProgress: inert,
+  mountDocument: inert,
   scroller: { current: null },
   embeds: memoryStore([]),
   figures: memoryStore([]),

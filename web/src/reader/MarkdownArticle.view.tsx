@@ -14,6 +14,7 @@ export interface MarkdownArticleProps {
   readonly lineHeight: number;
   /** Attaches to the scroller around the article; everything imperative (code
    *  colours, diagrams, math, figures, scroll position, read-along) hangs off it. */
+  readonly mountDocument: RefCallback<HTMLElement>;
   readonly mountArticle: RefCallback<HTMLElement>;
   /** Attaches to the reading-progress bar. */
   readonly mountProgress: RefCallback<HTMLElement>;
@@ -37,6 +38,7 @@ export const MarkdownArticle = memo(function MarkdownArticle({
   contentMaxWidth,
   lineHeight,
   mountArticle,
+  mountDocument,
   mountProgress,
   embeds,
   footer,
@@ -195,6 +197,7 @@ export const MarkdownArticle = memo(function MarkdownArticle({
         )}
         <Box
           key={published?.hash}
+          ref={published ? mountDocument : undefined}
           className={published ? "doc" : "markdown-body"}
           lang={published?.lang}
           sx={published ? { ...innerSx, "--doc-leading": String(lineHeight), "--doc-font": "var(--lv-reading-font, system-ui)",

@@ -198,7 +198,7 @@ function ArticleConnector(slot: ContentConnectorProps): ReactNode {
     contents: t("reader.inChapter"), search: t("reader.search"), missing: t("reader.noMatch"),
   }), [t]);
   const { contentMaxWidth, lineHeight } = useAtomValue(readingLayout);
-  const { mountProgress, scroller } = useAtomValue(article);
+  const { mountProgress, mountDocument, scroller } = useAtomValue(article);
   const hasPager = useAtomValue(neighbours) !== null;
   const { playbackBar, scrollToTop, navbarAtBottom } = slot;
   // Stable elements: the article renders when the chapter or layout changes,
@@ -223,6 +223,7 @@ function ArticleConnector(slot: ContentConnectorProps): ReactNode {
         lineHeight={lineHeight}
         mountArticle={useAtomValue(articleMount)}
         mountProgress={mountProgress}
+        mountDocument={mountDocument}
         embeds={embeds}
         footer={footer}
         overlay={overlay}
