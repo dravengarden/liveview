@@ -311,7 +311,11 @@ async fn publish(
     cfg: &SyncCfg,
 ) -> Result<SyncReport, String> {
     // An interrupted collection may have condemned what this run writes again.
-    let mut orphans = store.finish_garbage(lease).await?;
+    // If it cannot be finished, only a run that needs such an object fails.
+    let mut orphans = store
+        .finish_garbage(lease)
+        .await
+        .unwrap_or_else(|error| cleanup_failed(&error));
     let corpus = scan(store, resolved).await?;
     if corpus.check_warnings > 0 {
         tracing::warn!(
@@ -337,10 +341,16 @@ async fn publish(
                 .iter()
                 .map(|(book, _, _)| book.as_str())
                 .collect();
+            // The library is published, whatever becomes of the cleanup.
             for book in configured {
-                store.prune_variants(Some(book), None).await?;
+                if let Err(error) = store.prune_variants(Some(book), None).await {
+                    cleanup_failed(&error);
+                }
             }
-            orphans += store.collect_garbage(lease, GC_GRACE).await?;
+            orphans += store
+                .collect_garbage(lease, GC_GRACE)
+                .await
+                .unwrap_or_else(|error| cleanup_failed(&error));
             report.orphans_gc = orphans;
             return Ok(report);
         }
@@ -349,6 +359,12 @@ async fn publish(
         }
     }
     Err("the store kept changing during the sync; nothing was changed".into())
+}
+
+/// Say that a cleanup is left to a later run. Nothing was collected.
+fn cleanup_failed(error: &str) -> usize {
+    tracing::warn!(%error, "cleanup failed; the library is not affected, and the next sync tries again");
+    0
 }
 
 /// Read the corpus, and store what does not depend on any setting.
@@ -1324,6 +1340,19 @@ mod tests {
         let rows = site.store.chapter_states().await.unwrap();
         let hash = rows[0].asset_hash.as_ref().unwrap();
         assert_eq!(site.store.files().get(hash).await.unwrap(), b"image");
+    }
+
+    #[tokio::test]
+    async fn a_failed_cleanup_does_not_fail_the_sync() {
+        let site = Site::new(&[("00.md", "one")]).await;
+        // An unused object that cannot be deleted, because its name is no key.
+        site.sql("INSERT INTO assets VALUES ('x', 'image/png', 1, 0, NULL)")
+            .await;
+        assert_eq!(site.sync().await.orphans_gc, 0);
+        assert_eq!(site.text("00.md").await.as_deref(), Some("one"));
+        site.file("00.md", "two");
+        site.sync().await;
+        assert_eq!(site.text("00.md").await.as_deref(), Some("two"));
     }
 
     #[tokio::test]

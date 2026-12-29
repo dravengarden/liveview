@@ -135,6 +135,27 @@ fn sync_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::File::open(dir)?.sync_all()
 }
 
+/// The file that a publisher or an import locks for its whole run.
+const LOCK: &str = "publish.lock";
+
+/// Lock the store in `dir` for one writer of its deployment, or return `None`
+/// while another process has it. The kernel drops the lock with the process,
+/// also when it is killed; a suspended process keeps it.
+pub(super) fn try_lock(dir: &Path) -> Result<Option<std::fs::File>, String> {
+    let path = dir.join(LOCK);
+    let say = |error: std::io::Error| format!("{}: {error}", path.display());
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(&path).map_err(say)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(say(error)),
+    }
+}
+
 /// Create a directory and its parents, readable by the owner only.
 pub(super) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();

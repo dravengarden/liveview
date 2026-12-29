@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::db::{Statement, lists, statement};
+use super::files::try_lock;
 use super::model::{AudioTask, ChapterState};
 use super::sqlite::{ServerState, SqliteStore, now_millis};
 
@@ -98,8 +99,14 @@ pub struct Target {
 }
 
 /// The right to publish. It is renewed while this value exists.
+///
+/// The lease in the database ends when a publisher is suspended for too long,
+/// and then its successor may write an object again that the first one is about
+/// to delete. So a publisher also locks the store's directory. That lock is the
+/// one that makes deleting safe; the lease is for a store without files.
 pub struct Lease {
     token: String,
+    _lock: Option<std::fs::File>,
     renewal: tokio::task::JoinHandle<()>,
 }
 
@@ -180,15 +187,25 @@ impl SqliteStore {
     /// Wait for the right to publish. A publisher that was killed holds it for
     /// at most [`LEASE`].
     pub async fn lease(&self) -> Result<Lease, String> {
+        let started = Instant::now();
+        loop {
+            if let Some(lock) = try_lock(self.db.dir())? {
+                return self.database_lease(started, Some(lock)).await;
+            }
+            wait(started).await?;
+        }
+    }
+
+    async fn database_lease(
+        &self,
+        started: Instant,
+        lock: Option<std::fs::File>,
+    ) -> Result<Lease, String> {
         let mut random = [0u8; 16];
         getrandom::fill(&mut random).map_err(|error| error.to_string())?;
         let token = blake3::hash(&random).to_hex().to_string();
-        let started = Instant::now();
         while !self.try_lease(&token).await? {
-            if started.elapsed() > LEASE + RENEW {
-                return Err("another publish is running".into());
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            wait(started).await?;
         }
         let (store, held) = (self.clone(), token.clone());
         let renewal = tokio::spawn(async move {
@@ -200,7 +217,11 @@ impl SqliteStore {
                 }
             }
         });
-        Ok(Lease { token, renewal })
+        Ok(Lease {
+            token,
+            _lock: lock,
+            renewal,
+        })
     }
 
     async fn try_lease(&self, token: &str) -> Result<bool, String> {
@@ -309,6 +330,14 @@ impl SqliteStore {
     pub async fn all_audio_tasks(&self) -> Result<Vec<AudioTask>, String> {
         self.db.rows(statement("audio_tasks")).await
     }
+}
+
+async fn wait(started: Instant) -> Result<(), String> {
+    if started.elapsed() > LEASE + RENEW {
+        return Err("another publish is running".into());
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    Ok(())
 }
 
 fn lease_end() -> i64 {
@@ -450,7 +479,7 @@ mod tests {
             .execute(store.db().pool())
             .await
             .unwrap();
-        let other = store.lease().await.unwrap();
+        let other = store.database_lease(Instant::now(), None).await.unwrap();
         assert!(!store.holds(&lease).await.unwrap());
         refused(&lease, &seen, &changes).await;
         assert!(
@@ -489,6 +518,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_suspended_publisher_has_no_successor() {
+        let store = Fixture::new().await;
+        let lease = store.lease().await.unwrap();
+        // It was not renewed for so long that another publisher could take it.
+        sqlx::raw_sql("UPDATE server_state SET publish_until = 0")
+            .execute(store.db().pool())
+            .await
+            .unwrap();
+        let other = store.reopen().await;
+        let successor = tokio::spawn(async move { other.lease().await });
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        assert!(!successor.is_finished());
+        assert!(store.holds(&lease).await.unwrap());
+        store.release(lease).await.unwrap();
+        assert!(successor.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
     async fn garbage_is_collected_after_its_grace_period() {
         let store = Fixture::new().await;
         store.book("tide").await;
@@ -511,6 +558,7 @@ mod tests {
         store.release(lease).await.unwrap();
         let lost = Lease {
             token: "lost".into(),
+            _lock: None,
             renewal: tokio::spawn(async {}),
         };
         assert_eq!(store.collect_garbage(&lost, HOUR).await.unwrap(), 0);

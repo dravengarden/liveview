@@ -18,7 +18,7 @@ A self-hosted reader needed three services: LiveView, a PostgreSQL server and an
 
 - **One directory.** `liveview.db` and `objects/`, named by `LIVEVIEW_STORE_DIR`. The sign-in database stays a file of its own: it has another life and other secrets.
 - **One dialect.** The schema and the statements use only what SQLite and D1 both have. D1 offers no transaction with a read in the middle, so a write is a batch, and a batch proves its own condition: a fence that the later statements check, a policy revision, an attempt number or a content hash. The number of changed rows tells whether it applied. Lists travel as one JSON parameter below D1's limits.
-- **A publish is one batch.** It replaces row-by-row reconciliation. The stored DAG nodes are gone: the chapter rows already decided what to write, and a book keeps the hash of its own subtree for its date. A lease keeps two publishers apart.
+- **A publish is one batch.** It replaces row-by-row reconciliation. The stored DAG nodes are gone: the chapter rows already decided what to write, and a book keeps the hash of its own subtree for its date. A lease keeps two publishers apart, and a lock on the directory makes it safe to delete objects.
 - **Bodies are objects.** Rendered HTML and source leave the database as one compressed object for each chapter. The database stays small enough to copy as a backup, and its pages hold rows, not texts.
 - **Objects are files** named by their hash, written under another name, synced and renamed.
 - **The server looks for a sync** once a second with a counter that SQLite keeps for its file. There is no notification that could be lost.

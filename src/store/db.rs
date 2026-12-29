@@ -233,6 +233,11 @@ impl Db {
         tx.commit().await.map_err(|error| error.to_string())
     }
 
+    /// The directory of the file.
+    pub fn dir(&self) -> &Path {
+        self.path.parent().unwrap_or(Path::new("."))
+    }
+
     pub async fn rows<T>(&self, statement: Statement) -> Result<Vec<T>, String>
     where
         T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
