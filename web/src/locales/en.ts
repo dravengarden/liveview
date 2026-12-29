@@ -4,6 +4,10 @@
 import type { Dict } from "./registry.domain.ts";
 
 export const en: Dict = {
+  "reader.inChapter": "In this chapter",
+  "reader.search": "Find in chapter",
+  "reader.noMatch": "No match",
+  "reader.unmatched": "Playing without highlighting. The recording and text do not match.",
   "speech.title": "Audio settings",
   "speech.automatic": "Automatic audio preparation",
   "speech.all": "Prepare everything",

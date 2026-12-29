@@ -1428,21 +1428,21 @@
    never purges element backgrounds). useInPlaceHighlight toggles this class on
    the current block ONLY while paused; the precise per-word wipe (the CSS
    highlights above) still drives the PLAYING state. Tint matches lv-reading. */
-.markdown-body .lv-reading-paused {
+:is(.markdown-body, .doc) .lv-reading-paused {
   background-color: rgba(240, 168, 40, 0.2);
   border-radius: 4px;
 }
-:root[data-color-scheme="dark"] .markdown-body .lv-reading-paused {
+:root[data-color-scheme="dark"] :is(.markdown-body, .doc) .lv-reading-paused {
   background-color: rgba(255, 200, 80, 0.18);
 }
 /* Read-so-far portion of the PAUSED line: the stronger tint, so a paused line
    reads as a frozen frame of playing (already-spoken words stay extra-lit)
    rather than going uniform. Matches the PLAYING wipe (lv-reading-active); no
    radius so it sits flush against the unread remainder (.lv-reading-paused). */
-.markdown-body .lv-reading-paused-active {
+:is(.markdown-body, .doc) .lv-reading-paused-active {
   background-color: rgba(240, 168, 40, 0.42);
 }
-:root[data-color-scheme="dark"] .markdown-body .lv-reading-paused-active {
+:root[data-color-scheme="dark"] :is(.markdown-body, .doc) .lv-reading-paused-active {
   background-color: rgba(255, 200, 80, 0.38);
 }
 
@@ -1453,27 +1453,27 @@
 
 /* TABLE → reuse the text-highlight tint, on the CELLS (a background on <table>
    sits behind the cells' own frost). Same palette + a soft frame. */
-.markdown-body .lv-reading-table {
+:is(.markdown-body, .doc) .lv-reading-table {
   border-radius: 6px;
   box-shadow: 0 0 0 2px rgba(240, 168, 40, 0.45);
 }
-.markdown-body .lv-reading-table th,
-.markdown-body .lv-reading-table td {
+:is(.markdown-body, .doc) .lv-reading-table th,
+:is(.markdown-body, .doc) .lv-reading-table td {
   background-color: rgba(240, 168, 40, 0.22) !important;
   transition: background-color 0.25s ease;
 }
-:root[data-color-scheme="dark"] .markdown-body .lv-reading-table {
+:root[data-color-scheme="dark"] :is(.markdown-body, .doc) .lv-reading-table {
   box-shadow: 0 0 0 2px rgba(255, 200, 80, 0.4);
 }
-:root[data-color-scheme="dark"] .markdown-body .lv-reading-table th,
-:root[data-color-scheme="dark"] .markdown-body .lv-reading-table td {
+:root[data-color-scheme="dark"] :is(.markdown-body, .doc) .lv-reading-table th,
+:root[data-color-scheme="dark"] :is(.markdown-body, .doc) .lv-reading-table td {
   background-color: rgba(255, 200, 80, 0.2) !important;
 }
 
 /* CHART (mermaid / SVG) → a designed focus box (no per-word cue makes sense on a
    diagram). A soft rounded accent frame + faint wash + a gentle pulse that reads
    as "currently being narrated", without tinting the diagram's own ink. */
-.markdown-body .lv-reading-chart {
+:is(.markdown-body, .doc) .lv-reading-chart {
   border-radius: 12px;
   outline: 2px solid rgba(240, 168, 40, 0.5);
   outline-offset: 3px;
@@ -1490,22 +1490,22 @@
     box-shadow: 0 0 0 6px rgba(240, 168, 40, 0.16);
   }
 }
-:root[data-color-scheme="dark"] .markdown-body .lv-reading-chart {
+:root[data-color-scheme="dark"] :is(.markdown-body, .doc) .lv-reading-chart {
   outline-color: rgba(255, 200, 80, 0.5);
   background-color: rgba(255, 200, 80, 0.05);
 }
 @media (prefers-reduced-motion: reduce) {
-  .markdown-body .lv-reading-chart { animation: none; }
+  :is(.markdown-body, .doc) .lv-reading-chart { animation: none; }
 }
 
 /* Other non-prose (code, image) → a plain focus box, same palette. */
-.markdown-body .lv-reading-block {
+:is(.markdown-body, .doc) .lv-reading-block {
   border-radius: 8px;
   outline: 2px solid rgba(240, 168, 40, 0.4);
   outline-offset: 3px;
   background-color: rgba(240, 168, 40, 0.07);
 }
-:root[data-color-scheme="dark"] .markdown-body .lv-reading-block {
+:root[data-color-scheme="dark"] :is(.markdown-body, .doc) .lv-reading-block {
   outline-color: rgba(255, 200, 80, 0.4);
   background-color: rgba(255, 200, 80, 0.06);
 }

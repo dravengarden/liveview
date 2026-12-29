@@ -1,3 +1,4 @@
+import { revealBlock } from "./places.ts";
 import type { Context } from "effect";
 import { contentFetch } from "@/native-sync";
 import { resolveReadAlongIndex } from "@/audio/mark-index.domain";
@@ -17,6 +18,7 @@ import type { ReadAlong as ReadAlongTag } from "./reader.service.ts";
 export type ReadAlong = Context.Service.Shape<typeof ReadAlongTag>;
 
 export interface ReadAlongDeps {
+  readonly unmatched?: () => void;
   readonly seekToSentence: (idx: number) => void;
   /** A long press was accepted. */
   readonly buzz: () => void;
@@ -116,7 +118,7 @@ function normalizeBlock(
     // bug). Excluding `.katex` text aligns both streams, so a math sentence
     // locates EXACTLY. The highlight Range still spans the math visually: a DOM
     // Range between two kept chars includes everything (incl. KaTeX) in between.
-    if (tn.parentElement?.closest(".katex")) {
+    if (tn.parentElement?.closest(".katex, [data-chrome]")) {
       node = walker.nextNode();
       continue;
     }
@@ -142,6 +144,9 @@ function blockElForUnit(
   unit: Unit | undefined,
 ): HTMLElement | null {
   if (!unit) return null;
+  if (body.classList.contains("doc")) {
+    return body.querySelector<HTMLElement>(`[data-block][data-line="${unit.line}"]`);
+  }
   return (
     body.querySelector<HTMLElement>(`[data-sourcepos^="${unit.line}:"]`) ??
     body.querySelector<HTMLElement>(`[data-blk="${unit.blk}"]`)
@@ -256,6 +261,7 @@ function locateBlock(
   for (let i = 0; i < blkUnits.length; i++) {
     const p = pos[i];
     if (p) { out.set(blkUnits[i]!.idx, { map, at: p.at, len: p.len }); continue; }
+    if (body.classList.contains("doc")) continue;
     let prevEnd = 0;
     for (let j = i - 1; j >= 0; j--) {
       const q = pos[j];
@@ -489,6 +495,7 @@ function readAlongSession(
   // Per-chapter located map (unit idx → block slice), computed ONCE per units
   // array (it's positional, so it's stable for the rendered chapter) and reused
   // by the trail + wipe effects. Keyed by the `units` identity it was built for.
+  let warned: string | undefined;
   let locatedMap = new Map<number, Located>();
   let locatedFor: Unit[] | null = null;
   let locatedDom: DomGeneration<ChildNode> | null = null;
@@ -537,6 +544,11 @@ function readAlongSession(
     const currentIdx = resolveReadAlongIndex(marks, currentTime * 1000, engineIdx);
     const isFollowing = following.get();
     const chapter = nowPlaying?.chapterPath;
+    const unmatched = (): void => {
+      if (warned === readAlongKey) return;
+      warned = readAlongKey;
+      deps.unmatched?.();
+    };
     const ensureLocated = (body: HTMLElement): Map<number, Located> => {
       // Rebuild when `units` changed OR the cached map is STALE — its located ranges
       // point at a DETACHED DOM. The latter is the auto-advance bug: the new chapter's
@@ -556,7 +568,7 @@ function readAlongSession(
       if (locatedMapStale(locatedFor, units, stale, locatedDom, body)) {
         // Number top-level blocks in document order — the same order spoken_units
         // assigns `blk`. Idempotent.
-        const blocks = body.children;
+        const blocks = body.classList.contains("doc") ? [] : body.children;
         for (let i = 0; i < blocks.length; i++) {
           (blocks[i] as HTMLElement).dataset["blk"] = String(i);
         }
@@ -632,6 +644,8 @@ function readAlongSession(
               if ((!haveUnits || !haveMarks) && attempts < 15) {
                 attempts += 1;
                 timer = window.setTimeout(load, 2000);
+              } else if ((!haveUnits || !haveMarks) && scroller.querySelector(".doc")) {
+                unmatched();
               }
             });
           };
@@ -795,7 +809,7 @@ function readAlongSession(
         run: () => {
           const api = highlightApi();
           const body = scroller.querySelector<HTMLElement>(
-            ".markdown-body",
+            ".markdown-body, .doc",
           );
           // The paused sentence is shown as DOM spans (iOS doesn't purge those), so the
           // heartbeat needn't repaint — and tearing them down + re-wrapping every beat
@@ -827,6 +841,7 @@ function readAlongSession(
               locatedFor = null;
             }
           }
+          if (active && body?.classList.contains("doc") && (!api || nowPlaying?.untimed)) unmatched();
           if (!active || !api || !body) {
             api?.clearAll();
             // Read-aloud closed (or no body): drop the block marker classes too.
@@ -846,6 +861,20 @@ function readAlongSession(
           // sentence change mid-scroll would blank everything.
           if (scrollSuspend) return undefined;
           const located = ensureLocated(body);
+          if (body.classList.contains("doc") && currentIdx >= 0) {
+            const current = units[currentIdx];
+            const block = blockElForUnit(body, current);
+            if (!block || (current?.kind === "prose" && !located.has(currentIdx)) ||
+              block.closest("[data-changed]")) {
+              api.clearAll();
+              litBlock?.classList.remove("lv-reading-paused", ...READING_BLOCK_CLASSES);
+              spokenRange = null;
+              spokenRangeIdx = -1;
+              if (units.length) unmatched();
+              return undefined;
+            }
+            if (isFollowing) revealBlock(body, block);
+          }
 
           // Invisible repaint-forcer over the already-read sentences (see header).
           const ghostbust = api.make();
@@ -990,10 +1019,10 @@ function readAlongSession(
           // A non-prose block (table / chart) is tall — centre/fit the whole block so
           // it isn't truncated, instead of centring a (stale) sentence range.
           const unit = units[currentIdx];
-          const body = scroller.querySelector<HTMLElement>(".markdown-body");
+          const body = scroller.querySelector<HTMLElement>(".markdown-body, .doc");
           if (unit && unit.kind !== "prose" && body) {
             const el = blockElForUnit(body, unit);
-            if (el) {
+            if (el && !el.closest("[data-changed]")) {
               fitScroll(scroller, el);
               return undefined;
             }
@@ -1021,7 +1050,7 @@ function readAlongSession(
         run: () => {
           const api = highlightApi();
           const body = scroller.querySelector<HTMLElement>(
-            ".markdown-body",
+            ".markdown-body, .doc",
           );
           if (!active || !api || !body) return undefined;
           // Paused sentence is shown as DOM spans, which split this block's text nodes —
@@ -1039,7 +1068,7 @@ function readAlongSession(
           const loc = unit && unit.kind === "prose" && unit.text.trim()
             ? ensureLocated(body).get(currentIdx)
             : undefined;
-          if (!loc) {
+          if (!loc || (body.classList.contains("doc") && spokenRangeIdx !== currentIdx)) {
             api.remove(HL_ACTIVE);
             return undefined;
           }
@@ -1077,7 +1106,7 @@ function readAlongSession(
         on: [active, playing, units],
         run: () => {
           const body = scroller.querySelector<HTMLElement>(
-            ".markdown-body",
+            ".markdown-body, .doc",
           );
           if (!active || !body) return undefined;
 

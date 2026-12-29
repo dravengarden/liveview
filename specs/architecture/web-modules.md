@@ -162,3 +162,22 @@ The publisher build also produces a browser module and offline CSS with
 embedded fonts. These resources MUST remain addressable independently of the
 currently installed reader. The client module records the renderer bundle
 digest so an engine change invalidates the publish cache.
+
+### req-wm0013: Stored renderer chapters
+
+The reader MUST use the published HTML only when the device holds the body
+and all its named dependencies. It MUST keep a complete chapter through a
+failed update. Older clients still find the legacy text path. The replica
+checks the digest on download and the host checks executable bytes again
+before loading a module. A chapter uses the renderer's CSS and client from
+its own publication. Opening it MUST NOT fetch the optional block index or
+run legacy enrichment.
+
+The reader MUST retain scroll share alongside local block positions and
+announce a navigation target before locating it inside a component. Changing
+controls persists their values by chapter revision and block. A recording
+whose units cannot be located continues without an invented highlight.
+
+- Verified-by: `test:web/src/replica/document.test.ts::a partial chapter keeps every previous dependency through a restart and rollback`
+- Verified-by: `test:web/src/reader/places.test.ts::convert a scroll share once and follow the nearest surviving block after an edit`
+- Verified-by: `check:library-gate`

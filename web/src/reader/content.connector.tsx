@@ -192,7 +192,11 @@ function Lightbox(): ReactNode {
 }
 
 function ArticleConnector(slot: ContentConnectorProps): ReactNode {
-  const { html } = useAtomValue(articleHtml);
+  const { html, published } = useAtomValue(articleHtml);
+  const { t } = useAtomValue(i18n);
+  const labels = useMemo(() => ({
+    contents: t("reader.inChapter"), search: t("reader.search"), missing: t("reader.noMatch"),
+  }), [t]);
   const { contentMaxWidth, lineHeight } = useAtomValue(readingLayout);
   const { mountProgress, scroller } = useAtomValue(article);
   const hasPager = useAtomValue(neighbours) !== null;
@@ -212,6 +216,8 @@ function ArticleConnector(slot: ContentConnectorProps): ReactNode {
     <>
       <MarkdownArticle
         html={html}
+        published={published}
+        labels={labels}
         columnWidth={READING_COLUMN_MAX}
         contentMaxWidth={contentMaxWidth}
         lineHeight={lineHeight}

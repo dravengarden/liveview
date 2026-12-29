@@ -16,17 +16,21 @@ const transport = storeAtom("article transport", Effect.map(Playback, (s) => s.t
 const path = Atom.make((get) => get(location).path);
 const body = Atom.make((get) => get(chapter).content ?? "");
 /** The open chapter's HTML, with its Interactive View fences taken out. */
-export const articleHtml = Atom.make((get) => splitFences(get(body)));
+export const articleHtml = Atom.make((get) => {
+  const { published } = get(chapter);
+  return published ? { html: get(body), fences: [], published } : splitFences(get(body));
+});
 
 /** Attaches enrichment, scroll restoration and read-along to the rendered
  *  chapter. A new function only when the chapter changes. */
 export const articleMount = Atom.make((get) => {
-  const { html, fences } = get(articleHtml);
+  const { html, fences, published } = get(articleHtml);
   const open = get(path);
-  const shownIn = get.once(location);
+  const shownIn = get(location);
   return get(article).mount({
     html,
     fences,
+    published,
     path: open ?? "",
     edition: { lang: shownIn.lang, rendition: shownIn.rendition },
     section: shownIn.section,

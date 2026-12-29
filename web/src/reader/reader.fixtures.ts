@@ -421,6 +421,14 @@ export const HugeChapter = reading({
   ).join("") + `<p>${"unbroken".repeat(60)}</p><pre><code>${"wide ".repeat(120)}</code></pre>`,
 });
 export const LoadingChapter = reading({ content: null });
+export const LegacyChapter = reading({ content: "<h1>Navigation</h1><p>Take the eastern passage.</p>" });
+export const IncompleteChapter = reading({
+  content: "<h1>Navigation</h1><p>The previous edition remains available during an update.</p>",
+});
+export const StaticChapter = reading({
+  published: { hash: "example", lang: "en", outline: [] },
+  content: '<h1>Water levels</h1><figure data-component="chart@1"><figcaption>Water level at noon</figcaption><table><tbody><tr><th>Monday</th><td>2 m</td></tr><tr><th>Tuesday</th><td>3 m</td></tr></tbody></table></figure>',
+});
 export const NothingOpen = reading({}, { path: null });
 export const ChapterOffline = reading({ error: "offline" });
 export const ChapterFailed = reading({ error: "failed" });

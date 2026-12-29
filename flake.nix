@@ -343,6 +343,7 @@
           ];
           PLAYWRIGHT_CORE = "${pkgs.playwright-driver}";
           WEBKIT = "${pkgs.playwright-driver.components.webkit}/pw_run.sh";
+          CHROMIUM = "${chromium}/chrome-headless-shell-linux64/chrome-headless-shell";
         };
       };
     };

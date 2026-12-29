@@ -1,3 +1,4 @@
+import { hasPublished } from "@/replica/document.ts";
 // The reader's location and every way it changes: opening books and chapters,
 // edition and rendition switches, the URL hash, back/forward, the cold-relaunch
 // resume and the return to the shelf. One navigation epoch orders all of them;
@@ -237,12 +238,18 @@ export function createReaderNavigation(
     // Contents, and the book's progress so that the article restores its scroll.
     // Neither is needed to show the chapter: a server that is slow to answer gets
     // the usual grace, and what comes later is still taken in.
+    // Queue the document read first, ahead of low-priority spine and progress
+    // transactions. A newer position can arrive until the first gesture.
+    const local = hasPublished(path, rendition, lang);
+    if (local) show(path, lang, rendition);
     const contents = catalog.loadSpine(slug, rendition)
       .then((spine) => catalog.putSpine(slug, rendition, spine))
       .catch((e: unknown) => console.error("Failed to fetch rendition tree:", e));
+    const loaded = Promise.all([contents, progress.loadBook(slug, path)]);
+    if (local) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
-      Promise.all([contents, progress.loadBook(slug, path)]),
+      loaded,
       new Promise((resolve) => {
         timer = setTimeout(resolve, REPLICA_FRESH_GRACE_MS);
       }),
