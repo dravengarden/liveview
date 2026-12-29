@@ -67,13 +67,21 @@ struct Worker {
     output: BufReader<ChildStdout>,
 }
 
+#[cfg(not(test))]
 fn sibling(name: &str) -> io::Result<PathBuf> {
-    let exe = env::current_exe()?;
-    #[cfg(test)]
-    if let Some(target) = exe.parent().and_then(Path::parent).and_then(Path::parent) {
-        return Ok(target.join("release").join(name));
-    }
-    Ok(exe.with_file_name(name))
+    Ok(env::current_exe()?.with_file_name(name))
+}
+
+// Cargo's `build-dir` may put a test binary far from the target directory, where
+// `just build-worker` leaves the worker.
+#[cfg(test)]
+#[allow(clippy::unnecessary_wraps)]
+fn sibling(name: &str) -> io::Result<PathBuf> {
+    let target = env::var_os("CARGO_TARGET_DIR").map_or_else(|| "target".into(), PathBuf::from);
+    Ok(Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(target)
+        .join("release")
+        .join(name))
 }
 
 pub fn assets_path() -> Result<PathBuf, String> {
