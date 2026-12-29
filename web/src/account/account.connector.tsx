@@ -44,8 +44,8 @@ export function AccountSettingsConnector(): ReactNode {
         hint={t(signedIn ? "account.signOutHint" : "account.offlineHint")}
         actions={signedIn
           ? [
-            { label: t("account.signOut"), onPress: () => end(false) },
-            { label: t("account.signOutEverywhere"), onPress: () => end(true) },
+            { label: t("account.signOut"), onPress: () => end({ everywhere: false }) },
+            { label: t("account.signOutEverywhere"), onPress: () => end({ everywhere: true }) },
           ]
           : [{ label: t("account.signIn"), onPress: () => begin() }]}
         busy={state.status === "signing-in" || attempt.waiting}

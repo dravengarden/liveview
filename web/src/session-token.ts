@@ -1,8 +1,8 @@
 // The native app's session token, in memory only: the Keychain keeps it (see
 // native-session.ts). A browser has none; its cookie is out of reach of scripts.
 //
-// A module of its own, without imports of the network layer, because the replica
-// worker holds a copy too.
+// A module of its own, without imports of the network layer or of Effect (so no
+// `Redacted`), because the replica worker holds a copy too.
 
 import { createSignal } from "./_store/signal.ts";
 import { isPrivateRoute } from "./session.domain.ts";

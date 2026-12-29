@@ -124,10 +124,35 @@ test("an unreachable server does not end a session", async () => {
     await startSession();
     await checkSession();
     assert.equal(sessionState.get().status, "signed-in");
-    assert.equal(await signOut(false), false);
+    assert.equal(await signOut({ everywhere: false }), false);
     assert.equal(sessionState.get().status, "signed-in");
   });
 });
+
+test("an answer that is not about a session changes nothing", async () => {
+  serve(() => session(true));
+  await checkSession();
+  for (const body of [null, {}, { signed_in: "no" }, { signed_in: false, ends_at: "soon" }]) {
+    serve(() => Response.json(body));
+    await checkSession();
+    assert.equal(sessionState.get().status, "signed-in", JSON.stringify(body));
+  }
+});
+
+test("a redeemed code without a token is not a session", () =>
+  inApp(
+    (start) => ({
+      callback: `liveview-signin://done?code=once&state=${start.searchParams.get("state")}`,
+    }),
+    async (kept) => {
+      for (const body of [null, {}, { token: "" }, { token: 7 }]) {
+        serve(() => Response.json(body));
+        assert.equal(await signInWithHost(SERVER, SERVER), "unavailable");
+      }
+      assert.equal(kept.size, 0);
+      assert.equal(sessionToken(), null);
+    },
+  ));
 
 test("signing in without a connection stays on the page", async () => {
   await withDocument(async () => {
@@ -172,7 +197,7 @@ test("signing out touches nothing that is stored for reading", async () => {
       bodies.push(JSON.parse(String(init?.body)));
       return Response.json({ ended: 1 });
     });
-    assert.equal(await signOut(true), true);
+    assert.equal(await signOut({ everywhere: true }), true);
     assert.deepEqual(bodies, [{ everywhere: true }]);
     assert.deepEqual(sessionState.get(), { status: "signed-out", problem: null });
     assert.match(localStorage.getItem("lv.syncq.v1") ?? "", /a\.md/);

@@ -7,6 +7,7 @@
 // here makes a request.
 
 import { sha256 } from "@noble/hashes/sha2.js";
+import { Option, Schema } from "effect";
 import { memoryStore, type ReadableStore } from "./_store/store.domain.ts";
 import { BUNDLED, onRemoteChange, REMOTE } from "./apiBase.ts";
 import {
@@ -78,6 +79,14 @@ interface Answer {
   readonly publicOrigin: string;
 }
 
+const parseSession = Schema.decodeUnknownSync(Schema.Struct({
+  signed_in: Schema.Boolean,
+  ends_at: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  public_origin: Schema.optionalKey(Schema.String),
+}));
+
+const parseRedeemed = Schema.decodeUnknownOption(Schema.Struct({ token: Schema.NonEmptyString }));
+
 /** What the server says about this client: "off" without sign-in, null when it
  *  could not be asked. */
 async function askServer(): Promise<Answer | "off" | null> {
@@ -87,12 +96,11 @@ async function askServer(): Promise<Answer | "off" | null> {
     if (!response.ok) return null;
     // A server older than sign-in answers with the page itself.
     if (!response.headers.get("content-type")?.includes("json")) return "off";
-    const body = (await response.json()) as Record<string, unknown>;
-    if (typeof body["signed_in"] !== "boolean") return null;
+    const body = parseSession(await response.json());
     return {
-      signedIn: body["signed_in"],
-      endsAt: typeof body["ends_at"] === "number" ? body["ends_at"] * 1000 : null,
-      publicOrigin: typeof body["public_origin"] === "string" ? body["public_origin"] : "",
+      signedIn: body.signed_in,
+      endsAt: typeof body.ends_at === "number" ? body.ends_at * 1000 : null,
+      publicOrigin: body.public_origin ?? "",
     };
   } catch {
     return null;
@@ -318,8 +326,9 @@ export async function signInWithHost(
     });
     if (response.status === 400) return "expired";
     if (!response.ok) return "unavailable";
-    const { token } = (await response.json()) as { token?: unknown };
-    if (typeof token !== "string") return "unavailable";
+    const redeemed = parseRedeemed(await response.json());
+    if (Option.isNone(redeemed)) return "unavailable";
+    const { token } = redeemed.value;
     if (!await storeHostSession(token, remote)) return "unavailable";
     setSessionToken(token, remote);
     return null;
@@ -330,7 +339,7 @@ export async function signInWithHost(
 
 /** End this session on the server, or every session. Resolves false when the server
  *  could not be told: then nothing changed. Downloads and progress stay. */
-export async function signOut(everywhere: boolean): Promise<boolean> {
+export async function signOut({ everywhere }: { readonly everywhere: boolean }): Promise<boolean> {
   try {
     const response = await fetch(server("/auth/logout"), {
       method: "POST",

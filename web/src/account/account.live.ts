@@ -5,9 +5,9 @@ import { Account, SignOutFailed } from "./account.service.ts";
 export const AccountLive = Layer.succeed(Account, {
   session: sessionState,
   signIn: Effect.promise(signIn),
-  signOut: (everywhere) =>
+  signOut: (options) =>
     Effect.flatMap(
-      Effect.promise(() => signOut(everywhere)),
+      Effect.promise(() => signOut(options)),
       (told) => told ? Effect.void : Effect.fail(new SignOutFailed()),
     ),
 });

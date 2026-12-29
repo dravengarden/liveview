@@ -28,11 +28,11 @@ test("the account follows the session, and a failed sign-out leaves it alone", (
   registry.mount(signOut);
   registry.set(signIn, undefined);
   assert.equal(registry.get(session).status, "signed-in");
-  registry.set(signOut, false);
+  registry.set(signOut, { everywhere: false });
   assert.ok(AsyncResult.isFailure(registry.get(signOut)));
   assert.equal(registry.get(session).status, "signed-in");
   online = true;
-  registry.set(signOut, false);
+  registry.set(signOut, { everywhere: false });
   assert.equal(registry.get(session).status, "signed-out");
 });
 

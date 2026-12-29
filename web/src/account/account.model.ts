@@ -10,7 +10,7 @@ export const signIn = AppRuntime.fn((_: void) =>
   tracked("sign in", Effect.flatMap(Account, (s) => s.signIn))
 );
 
-/** Ends this session, or every session with `true`. */
-export const signOut = AppRuntime.fn((everywhere: boolean) =>
-  tracked("sign out", Effect.flatMap(Account, (s) => s.signOut(everywhere)))
+/** Ends this session, or every session with `everywhere`. */
+export const signOut = AppRuntime.fn((options: { readonly everywhere: boolean }) =>
+  tracked("sign out", Effect.flatMap(Account, (s) => s.signOut(options)))
 );
