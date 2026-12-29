@@ -1,0 +1,7 @@
+:where(.doc[data-doc-headings="numbered"]) { counter-reset: doc-section; }
+:where(.doc[data-doc-headings="numbered"]) > h2 { counter-increment: doc-section; counter-reset: doc-sub; }
+:where(.doc[data-doc-headings="numbered"]) > h3 { counter-increment: doc-sub; counter-reset: doc-part; }
+:where(.doc[data-doc-headings="numbered"]) > h4 { counter-increment: doc-part; }
+:where(.doc[data-doc-headings="numbered"] > h2)::before { content: counter(doc-section) " " / ""; }
+:where(.doc[data-doc-headings="numbered"] > h3)::before { content: counter(doc-section) "." counter(doc-sub) " " / ""; }
+:where(.doc[data-doc-headings="numbered"] > h4)::before { content: counter(doc-section) "." counter(doc-sub) "." counter(doc-part) " " / ""; }

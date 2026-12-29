@@ -16,6 +16,7 @@ import { canonicalText } from "./canonical-text.domain.ts";
 import type { Catalog } from "./catalog.ts";
 import { componentSyntax, componentTree, groupContainers } from "./component-syntax.ts";
 import { formulaSyntax, formulaTree } from "./formula.ts";
+import { notesIn, noteSyntax, noteTree } from "./footnotes.ts";
 import { splitFrontMatter } from "./front-matter.domain.ts";
 import { limits } from "./limits.ts";
 import type { SourceBlock as Block, RawBlock, Equation, Inline, Listing, ListItem, TableCell } from "./model.domain.ts";
@@ -38,14 +39,17 @@ export interface ParsedDocument {
 
 export function parseMarkdown(
   text: string, files?: Files, syntax?: Pick<Catalog, "containers" | "fences" | "alerts" | "disclosure" | "strict">,
+  namespace?: string, lang = "en",
 ): ParsedDocument {
   const containers = syntax?.containers ?? {};
   const { text: frontMatter, body: source } = splitFrontMatter(
     text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n"),
   );
   const { report, all } = createProblems();
+  const notes = source.includes("[^");
   const tree = fromMarkdown(source, {
     extensions: [
+      ...(notes ? [noteSyntax(source)] : []),
       ...formulaSyntax(source),
       ...componentSyntax(source, containers, syntax?.strict),
       ...addressSyntax(source),
@@ -56,6 +60,7 @@ export function parseMarkdown(
       limits(report),
     ],
     mdastExtensions: [
+      ...(notes ? [noteTree] : []),
       formulaTree,
       componentTree,
       addressTree,
@@ -72,6 +77,7 @@ export function parseMarkdown(
   const shallow = tree.children.filter((node) => !tooDeep.has(node));
   shallow.forEach(linkAddresses);
   const definitions = definitionsIn(shallow);
+  const endnotes = notes ? notesIn(shallow, source, namespace, report, lang) : undefined;
 
   const typed = (node: Nodes): string => source.slice(startOf(node), endOf(node));
 
@@ -167,7 +173,7 @@ export function parseMarkdown(
       case "html":
         return inlines([node]);
       case "footnoteReference":
-        return [unsupported(node, "A footnote")];
+        return [endnotes!.reference(node.identifier, typed(node), placeOf(node))];
     }
   };
 
@@ -256,6 +262,7 @@ export function parseMarkdown(
         return [{ kind: "rule", line }];
       case "table":
         return [table(node)];
+      case "footnoteDefinition":
       case "definition":
         return [];
       case "html":
@@ -332,7 +339,8 @@ export function parseMarkdown(
     return first?.type === "html" && /^<svg[\s>]/i.test(first.value);
   };
 
-  return { blocks: blocks(tree.children), hasRawBlocks, listings, equations, report, problems: all, resources: units.resources(), frontMatter };
+  const body = blocks(tree.children);
+  return { blocks: endnotes?.append(body, blocks) ?? body, hasRawBlocks, listings, equations, report, problems: all, resources: units.resources(), frontMatter };
 }
 
 /** Match the published heading fragments. Inline tags contribute no letters,

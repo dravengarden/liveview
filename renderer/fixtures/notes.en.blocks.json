@@ -1,0 +1,70 @@
+{
+  "contract": 4,
+  "lang": "en",
+  "blocks": [
+    {
+      "id": "0bmecehf9xc",
+      "hash": "0bmecehf9xc",
+      "kind": "prose",
+      "tag": "h1",
+      "text": "Keeping a tide journal",
+      "formulas": [],
+      "targets": [],
+      "line": 1
+    },
+    {
+      "id": "2g4mikcyj73",
+      "hash": "2g4mikcyj73",
+      "kind": "prose",
+      "tag": "p",
+      "text": "Record the height at the copper mark.1",
+      "footnoteCalls": [
+        {
+          "number": 1,
+          "at": 37
+        }
+      ],
+      "formulas": [],
+      "targets": [],
+      "line": 3
+    },
+    {
+      "id": "0z2zppjdfrp",
+      "hash": "0z2zppjdfrp",
+      "kind": "prose",
+      "tag": "p",
+      "text": "Return at dusk and use the same mark.1",
+      "footnoteCalls": [
+        {
+          "number": 1,
+          "at": 37
+        }
+      ],
+      "formulas": [],
+      "targets": [],
+      "line": 5
+    },
+    {
+      "id": "1h4yhyzus3h",
+      "hash": "1h4yhyzus3h",
+      "kind": "prose",
+      "tag": "p",
+      "text": "The mark is on the east side of the pier.",
+      "formulas": [],
+      "targets": [],
+      "line": 7,
+      "footnote": 1
+    },
+    {
+      "id": "1hqo3u0sth7",
+      "hash": "1hqo3u0sth7",
+      "kind": "prose",
+      "tag": "p",
+      "text": "If spray hides it, record the time and try again later.",
+      "formulas": [],
+      "targets": [],
+      "line": 9,
+      "footnote": 1
+    }
+  ]
+}

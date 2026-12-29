@@ -1,0 +1,17 @@
+/* An explicit list chooses the cards. Other kinds use the bare treatment. */
+:where(.doc[data-doc-cards]) aside:where([data-tone]) {
+  --doc-ground: inherit;
+  background: transparent;
+  padding-block: 0;
+  font-size: .94em;
+}
+:where(.doc[data-doc-cards~="key"]) aside:where([data-tone="key"]),
+:where(.doc[data-doc-cards~="note"]) aside:where([data-tone="note"]),
+:where(.doc[data-doc-cards~="prereq"]) aside:where([data-tone="prereq"]),
+:where(.doc[data-doc-cards~="warning"]) aside:where([data-tone="warning"]) {
+  --doc-ground: var(--doc-card-bg, var(--doc-surface));
+  background: var(--doc-ground);
+  padding: var(--doc-card-padding, 1em);
+  border: var(--doc-card-edge, 1px solid var(--doc-line));
+  border-radius: var(--doc-corner);
+}

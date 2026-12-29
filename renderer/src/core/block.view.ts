@@ -10,7 +10,7 @@ import type { RootAttributes } from "./placement.domain.ts";
 import type { Child, Element } from "./tree.domain.ts";
 
 /** Words for what the page shows without words, in the document's language. */
-export type Labels = Readonly<Record<TaskState | "table" | "drawing" | "math" | "code" | "copy" | "copied" | "failed", string>>;
+export type Labels = Readonly<Record<TaskState | "table" | "drawing" | "math" | "code" | "copy" | "copied" | "failed" | "notes" | "back", string>>;
 
 export interface PageContext {
   /** Attributes of every block and list item that has some. */
@@ -80,14 +80,14 @@ export function blockView(block: Block, page: PageContext): Element {
         ),
       );
     }
-    case "list":
-      return element(
+    case "list": {
+      const list = element(
         block.start === null ? "ul" : "ol",
         { ...root, start: block.start === null || block.start === 1 ? undefined : block.start },
         block.items.map((item) =>
           element(
             "li",
-            { ...page.roots.get(item), "data-task": item.task ?? undefined },
+            { ...page.roots.get(item), ...(item.note ? { id: item.note.id } : {}), "data-task": item.task ?? undefined },
             item.task === null ? [] : element("input", {
               type: "checkbox",
               disabled: true,
@@ -96,9 +96,15 @@ export function blockView(block: Block, page: PageContext): Element {
             }),
             inlineView(item.content, page.formulas),
             inner(item.blocks),
+            item.note?.calls.map((id, i) => element("a", {
+              href: "#" + id, role: "doc-backlink", "data-chrome": "",
+              "aria-label": page.labels.back + " " + item.note!.number + "." + (i + 1),
+            }, i ? " ↩" + (i + 1) : "↩")) ?? [],
           )
         ),
       );
+      return block.notes ? element("section", { role: "doc-endnotes", "aria-label": page.labels.notes }, list) : list;
+    }
   }
 }
 

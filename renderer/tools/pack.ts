@@ -103,6 +103,7 @@ function smoke(dir: string, archive: Buffer) {
   execFileSync(process.execPath, ["install", "--ignore-scripts", "--no-progress"], { cwd: dir });
   const script = `
     import { render } from "liveview-renderer";
+    import { stylesFor } from "liveview-renderer/styles";
     import { readFileSync } from "node:fs";
     import assert from "node:assert/strict";
     const root = "node_modules/liveview-renderer/fixtures/";
@@ -111,6 +112,7 @@ function smoke(dir: string, archive: Buffer) {
       const page = await render(load(file), {lang: file.split(".").at(-2), files: {"leaf.svg": "hash-of-leaf"}});
       assert.deepEqual(page.problems, []);
       assert.ok(page.html.length > 0);
+      for (const sheet of stylesFor(page.html)) assert.ok(readFileSync(new URL(import.meta.resolve(sheet))).length);
       assert.deepEqual(page.blocks, JSON.parse(load(file.replace(/.md$/, ".blocks.json"))));
     }
   `;

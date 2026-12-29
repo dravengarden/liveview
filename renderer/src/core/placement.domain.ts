@@ -1,4 +1,4 @@
-import { type BlockKind, type BlockList, type BlockRecord, type Formula, CONTRACT } from "../contract/blocks.domain.ts";
+import { type BlockKind, type BlockList, type BlockRecord, type FootnoteCall, type Formula, CONTRACT } from "../contract/blocks.domain.ts";
 import { blockDigest, blockIds } from "../contract/digest.domain.ts";
 import { createAnchors } from "./anchor.domain.ts";
 import { canonicalText, tableText } from "./canonical-text.domain.ts";
@@ -40,7 +40,7 @@ interface Found {
 
 type Descriptions = ReadonlyMap<ComponentBlock, { readonly description: Description }>;
 
-export function placeBlocks(blocks: readonly Block[], lang: string, components: Descriptions): Placement {
+export function placeBlocks(blocks: readonly Block[], lang: string, components: Descriptions, sourceLines = true): Placement {
   const found = blocks.flatMap(block => recordsOf(block, components));
   const ids = blockIds(found.map(({ record }) => record.hash));
   const anchorOf = createAnchors();
@@ -61,23 +61,21 @@ export function placeBlocks(blocks: readonly Block[], lang: string, components: 
       ...(anchor === null ? {} : { id: anchor }),
       "data-block": block,
       "data-kind": record.kind,
-      "data-line": record.line,
-
+      ...(sourceLines ? { "data-line": record.line } : {}),
     });
   }
   // Containers without their own record still need a source anchor.
-  for (const block of blocks) {
+  if (sourceLines) for (const block of blocks) {
     if (!roots.has(block)) roots.set(block, { "data-sourcepos": `${block.line}:1-${block.line}:1` });
   }
   return {
-    title: records.find((record) => record.tag === "h1")?.text ?? null,
+    title: records.find((record) => record.tag === "h1" && !record.footnote)?.text ?? null,
     outline,
     list: { contract: CONTRACT, lang, blocks: records },
     roots,
   };
 }
 
-/** What a block says itself, then what the blocks inside it say, in reading order. */
 /** What a block says itself, then what the blocks inside it say, in reading order. */
 function recordsOf(block: Block, components: Descriptions): readonly Found[] {
   const nested = (child: Block) => recordsOf(child, components);
@@ -104,7 +102,8 @@ function recordsOf(block: Block, components: Descriptions): readonly Found[] {
     case "list":
       return block.items.flatMap((item) => [
         ...prose(item, "li", item.content),
-        ...item.blocks.flatMap(nested),
+        ...(item.note ? item.blocks.flatMap(nested).map(({ node, record }) =>
+          ({ node, record: { ...record, footnote: item.note!.number } })) : item.blocks.flatMap(nested)),
       ]);
     case "quote":
       return block.blocks.flatMap(nested);
@@ -112,8 +111,9 @@ function recordsOf(block: Block, components: Descriptions): readonly Found[] {
       return [...prose(block, block.tag, block.content), ...block.blocks.flatMap(nested)];
     case "table": {
       const formulas: Formula[] = [];
+      const calls: FootnoteCall[] = [];
       return [
-        ...recordOf(block, "table", "table", tableText(block, formulas), formulas),
+        ...recordOf(block, "table", "table", tableText(block, formulas, calls), formulas, calls),
         ...[...block.head, ...block.rows].flat().flatMap((cell) => cell.blocks.flatMap(nested)),
       ];
     }
@@ -132,14 +132,15 @@ const withAligned = (block: Block): readonly Block[] =>
 
 const prose = (node: Found["node"], tag: string, content: readonly Inline[]): readonly Found[] => {
   const formulas: Formula[] = [];
-  return recordOf(node, "prose", tag, canonicalText(content, formulas), formulas);
+  const calls: FootnoteCall[] = [];
+  return recordOf(node, "prose", tag, canonicalText(content, formulas, 0, calls), formulas, calls);
 };
 
 /** A block that says nothing, such as an empty list item, has no record. */
-function recordOf(node: Found["node"], kind: BlockKind, tag: string, text: string, formulas: readonly Formula[] = []): readonly Found[] {
+function recordOf(node: Found["node"], kind: BlockKind, tag: string, text: string, formulas: readonly Formula[] = [], calls?: readonly FootnoteCall[]): readonly Found[] {
   if (text === "") return [];
   const hash = blockDigest(kind, text, formulas);
   const table = "kind" in node && node.kind === "table" ? { headerRows: node.head.length } : {};
-  return [{ node, record: { hash, kind, tag, text, ...table,
+  return [{ node, record: { hash, kind, tag, text, ...table, ...(calls?.length ? { footnoteCalls: calls } : {}),
     ...("kind" in node && node.kind === "listing" && node.spoken !== undefined ? { spoken: node.spoken } : {}), formulas, targets: [], line: node.line } }];
 }

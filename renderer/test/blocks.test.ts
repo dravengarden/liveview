@@ -45,7 +45,7 @@ function proseText(root: Element): string {
   return text.replace(/\s+/gu, " ").trim();
 }
 
-for (const [name, lang] of [["components", "en"], ["code", "en"], ["math", "en"], ["prose", "en"], ["prose", "zh"], ["parts", "en"], ["parts", "zh"]] as const) {
+for (const [name, lang] of [["notes", "en"], ["components", "en"], ["code", "en"], ["math", "en"], ["prose", "en"], ["prose", "zh"], ["parts", "en"], ["parts", "zh"]] as const) {
   const options = { lang, files: { "leaf.svg": "hash-of-leaf" } };
   const source = (): Promise<string> => readFile(fixture(`${name}.${lang}.md`), "utf8");
   const load = async (): Promise<RenderResult> => render(await source(), options);

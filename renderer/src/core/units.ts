@@ -58,7 +58,9 @@ export function createUnits(files: Files | undefined, report: Report): Units {
 
   return {
     link: ({ url, title, bare }, children, place) => {
-      const content = withoutLinks(children);
+      // A footnote in a link label must keep its own address and backlink.
+      const calls: Inline[] = [];
+      const content = withoutLinks(children, calls);
       if (!isSafeAddress(url)) {
         report(
           "unsafe-link",
@@ -66,9 +68,9 @@ export function createUnits(files: Files | undefined, report: Report): Units {
           `A link may not go to \`${url}\`.`,
           "Use http, https, mailto, tel or a relative address.",
         );
-        return content;
+        return content.concat(calls);
       }
-      return [{ kind: "link", href: normalizeUri(url), ...(title ? { title } : {}), bare, children: content }];
+      return [{ kind: "link", href: normalizeUri(url), ...(title ? { title } : {}), bare, children: content }, ...calls];
     },
     image: ({ url, alt, title, width, height }, typed, place) => {
       const path = filePath(url);
@@ -100,8 +102,12 @@ export function createUnits(files: Files | undefined, report: Report): Units {
 }
 
 /** A link inside a link has no meaning, and browsers would end the outer one. */
-const withoutLinks = (content: readonly Inline[]): readonly Inline[] =>
+const withoutLinks = (content: readonly Inline[], calls: Inline[]): readonly Inline[] =>
   content.flatMap((inline): readonly Inline[] => {
-    if (inline.kind === "link") return withoutLinks(inline.children);
-    return ["children" in inline ? { ...inline, children: withoutLinks(inline.children) } : inline];
+    if (inline.kind === "link" && inline.call) {
+      calls.push(inline);
+      return [];
+    }
+    if (inline.kind === "link") return withoutLinks(inline.children, calls);
+    return ["children" in inline ? { ...inline, children: withoutLinks(inline.children, calls) } : inline];
   });

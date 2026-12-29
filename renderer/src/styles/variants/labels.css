@@ -1,0 +1,4 @@
+/* Opt in after theme.css. Attributes belong to the host's .doc element. */
+:where(.doc) :is(p, summary, figcaption, dt, button, label):where([data-header], [data-disclosure] > summary, [data-code] > figcaption, [data-results] dt, [role=tab], [data-controls] label) {
+  font-family: var(--doc-font-label, var(--doc-font));
+}

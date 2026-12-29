@@ -1,0 +1,13 @@
+/* Only the outer box widens, even for code inside a tab or a diagram in a figure. */
+@media screen {
+  :where(.doc[data-doc-wide~="code"]) > figure:where([data-code]),
+  :where(.doc[data-doc-wide~="code"]) > div:where([data-tabs]:has([data-code])),
+  :where(.doc[data-doc-wide~="table"]) > div:where([data-table]),
+  :where(.doc[data-doc-wide~="diagram"]) > figure:where([data-component="diagram@1"]),
+  :where(.doc[data-doc-wide~="figure"]) > figure:where([data-figure]) {
+    margin-inline: calc(-1 * clamp(0px, var(--doc-outset, 6rem), 50vw - 50% - 1rem));
+    width: auto;
+    max-width: none;
+  }
+  :where(.doc[data-doc-wide~="table"] > [data-table]) > table { min-width: 100%; }
+}

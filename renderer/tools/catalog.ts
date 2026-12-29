@@ -66,3 +66,12 @@ for (const [layer, paths] of Object.entries(sheets)) {
   const all = ["styles/" + layer + ".css", ...(layer === "theme" ? ["fonts/inter.css"] : []), ...paths];
   await emit("src/" + layer + ".css", all.map(p => '@import "./' + p + '";\n').join(""));
 }
+await emit("src/catalog/styles.gen.ts", generated + "export const layers = " + json(
+  Object.fromEntries(Object.entries(sheets).map(([layer, paths]) =>
+    [layer, paths.filter(p => p.startsWith("components/")).map(p => p.split("/")[1])]))
+) + " as const;\n");
+
+// Keep the single-file entry usable by hosts that inline it without a CSS loader.
+const variants = ["labels", "cards", "code", "wide", "headings", "tabs"];
+const css = await Promise.all(variants.map(name => readFile(new URL("src/styles/variants/" + name + ".css", root), "utf8")));
+await emit("src/styles/variants.css", css.join("\n"));
