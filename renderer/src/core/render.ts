@@ -17,7 +17,7 @@ export interface RenderOptions {
   /** Language of the document, as a BCP 47 tag such as `en` or `zh-CN`. */
   readonly lang: string;
   /**
-   * Content hashes of the files that the host has, by path from the document.
+   * File hashes or image metadata supplied by the host, by path from the document.
    * With it, an image whose file is not there is an error.
    */
   readonly files?: Files;

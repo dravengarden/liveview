@@ -38,7 +38,9 @@ for (const dir of (await readdir(new URL("src/components/", root))).sort()) {
     if (syntax !== "directive") fences.push(sourceFence ?? name);
     if (live) {
       clients.push('import { enhance as ' + id + ' } from "../components/' + dir + '/' + name + '.client.ts";');
-      behaviours.push('  "' + name + '@' + version + '": ' + id + ',');
+      const flag = "DOC_SKIP_" + name.replaceAll("-", "_");
+      clients.push("declare const " + flag + ": boolean;");
+      behaviours.push('  ...(typeof ' + flag + ' !== "undefined" && ' + flag + ' ? {} : { "' + name + '@' + version + '": ' + id + ' }),');
     }
     guide.push("## " + name, "", entry.description, "", entry.whenToUse, "");
     for (const alias of Object.keys(aliases ?? {})) guide.push("Alias `" + alias + "` sets `" + JSON.stringify(aliases?.[alias]) + "`.", "");

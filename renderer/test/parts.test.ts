@@ -37,7 +37,9 @@ test("an image lists its file once, with the host's hash, and nothing is read", 
   assert.deepEqual(closed.resources, [{ path: "a b.png", hash: "h1" }, { path: "../c.png", hash: null }]);
   assert.deepEqual(codes(closed), [["error", "missing-file", 3, 27]]);
   assert.match(closed.html, /<p [^>]*data-kind="image"[^>]*><img src="\.\/img\/\.\.\/a%20b\.png#x" alt="one"/);
-  assert.match(closed.html, /src="\.\.\/c\.png" alt="three" title="t"/);
+  assert.doesNotMatch(closed.html, /c\.png/);
+  assert.match(closed.html, /<span data-missing="">three<\/span>/);
+  assert.match(open.html, /src="\.\.\/c\.png" alt="three" title="t"/);
   // An image in a sentence has no words there; one that stands alone is a block.
   assert.deepEqual(closed.blocks.blocks.map(({ kind, text }) => [kind, text]), [["image", "one"], ["prose", "in text"]]);
   assert.deepEqual((await load("![a](constructor)", { files: {} })).resources, [{ path: "constructor", hash: null }]);

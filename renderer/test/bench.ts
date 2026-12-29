@@ -73,6 +73,9 @@ const deeper = (line: (depth: number) => string) => (size: number): string => {
 
 /** Documents that made, or could make, the time grow faster than the length. */
 export const HOSTILE: Readonly<Record<string, (size: number) => string>> = {
+  "many listings": repeat(":::listing\n~~~\nX\n~~~\n:::at 1\nNote\n:::\n"),
+  "many figures": repeat(":::figure\n![A](a.png)\n\nCaption\n:::\n"),
+  "many procedures": repeat(":::steps\n:::step Start\nA\n:::step End\nB\n:::\n"),
   "many tabs": repeat(":::tabs\n:::tab A\nOne\n:::tab B\nTwo\n:::\n"),
   "many folds": repeat(":::fold Extra\nBody\n:::\n"),
   "deep folds": repeat(":::fold Extra\n".repeat(70) + "Body\n" + ":::\n".repeat(70)),
@@ -213,6 +216,8 @@ export async function sizes(): Promise<Readonly<Record<string, number>>> {
       "base.css", "theme.css", "components/diagram/base.css", "components/diagram/theme.css", "fonts/inter.css",
     ].map(name => readFile(path(name), "utf8")))).join("\n")),
     componentStyles: size((await Promise.all([
+      "components/figure/base.css", "components/figure/theme.css", "components/listing/theme.css",
+      "components/steps/theme.css", "components/walkthrough/theme.css",
       "parts/theme.css", "components/callout/theme.css", "components/tabs/base.css", "components/tabs/theme.css",
     ].map(name => readFile(path(name), "utf8")))).join("\n")),
     inter: (await readFile(path("fonts/inter-latin-wght-normal.woff2"))).length,

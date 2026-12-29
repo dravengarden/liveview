@@ -3,9 +3,19 @@ export const syntax = {
   "containers": {
     "callout": [],
     "prereq": [],
+    "figure": [],
     "fold": [],
+    "listing": [
+      "at"
+    ],
+    "steps": [
+      "step"
+    ],
     "tabs": [
       "tab"
+    ],
+    "walkthrough": [
+      "step"
     ]
   },
   "fences": [

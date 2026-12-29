@@ -25,7 +25,7 @@ export type { RenderResult, TreeResult } from "./core/render.ts";
 export { type RenderOptions, render, renderTree } from "./render.ts";
 export { element, text, toHtml } from "./core/html.ts";
 export type { Attributes, Element, Node, Root, Text } from "./core/tree.domain.ts";
-export type { Files, Resource } from "./core/units.ts";
+export type { Files, ImageFile, Resource } from "./core/units.ts";
 export { mathResources } from "./core/math-resources.ts";
 export { type Catalog, type Readers, readBlocks } from "./core/catalog.ts";
 export type { ComponentDefinition, Description, Input, Json, Prepared } from "./contract/component.domain.ts";

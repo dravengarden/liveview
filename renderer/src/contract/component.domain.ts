@@ -38,6 +38,8 @@ export interface ComponentDefinition {
     readonly slot: (name: string) => Node;   // goes anywhere in the returned tree
   }): Element;                           // hast; attributes have their HTML names
   readonly labels: Readonly<Record<string, Json>>;  // words the component adds, by language
+  /** A collection slot may wrap its child blocks in a semantic list. */
+  readonly slotTags?: Readonly<Record<string, "ol" | "ul" | "figcaption">>;
   readonly live: boolean;                // has behaviour in the reader's script
 }
 export interface Description {

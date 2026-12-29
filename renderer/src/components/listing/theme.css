@@ -1,0 +1,8 @@
+:where(.doc) section:where([data-component="listing@1"]) { margin-block-end: var(--doc-gap); }
+:where(.doc [data-component="listing@1"]) > ol:where([data-slot]) { list-style: none; padding: 0; }
+:where(.doc [data-component="listing@1"] > ol) > li { font-size: .94em; }
+@media screen and (min-width: 760px) {
+  :where(.doc) section:where([data-component="listing@1"]) { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); gap: .5em 1em; align-items: start; }
+  :where(.doc [data-component="listing@1"]) > p:where([data-header]) { grid-column: 1 / -1; }
+  :where(.doc [data-component="listing@1"]) > div:where([data-slot="body"]) { min-width: 0; }
+}

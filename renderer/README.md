@@ -94,6 +94,18 @@ The default renderer loads definitions used on this page. Explicitly importing t
 
 GitHub alerts become callouts. NOTE and TIP use note, IMPORTANT uses key, and WARNING and CAUTION use warning. A details element becomes a native fold with the summary's plain title. Both remain readable offline.
 
+### Figures and annotated listings
+
+Write `:::figure`, one ordinary Markdown image or Mermaid fence, a blank line, caption prose and `:::`. Images need alternative text. With `files: { "leaf.png": { hash, width: 800, height: 600, src } }` the browser reserves the intrinsic ratio before the bytes arrive. The trusted host can supply a local address, an object URL or a data URL in `src`. Without it the document-relative address stays in place. Hash strings remain valid for files without size metadata. Missing files report their source line and show alternative text. The image opens at full size with Enter or a tap. Escape returns to the figure. Diagrams keep their own viewer.
+
+Inside `:::listing Title` write one normal code fence followed by notes such as `:::at 3` or `:::at {lines="1-2 5"}` and their Markdown. Close the group with `:::`. The code keeps its own title, syntax colours, marks, copy control, id and targets. The narrator reads the notes and their line labels and skips the code. A walkthrough may also surround an annotated listing. A page without these behaviours can omit them with `DOC_SKIP_figure` and `DOC_SKIP_listing`.
+
+### Steps and walkthroughs
+
+Use `:::steps` with two to twelve `:::step Title` children for an ordered procedure. A `:::walkthrough Title` begins with one Mermaid or code fence and has two to nine steps. Give each step `{on="A B"}` for diagram nodes or `{on="1 3-5"}` for code lines. The checker reports missing targets at the step. Titles and bodies stay in reading order, with a localized step number in the spoken title.
+
+The controls call `announce` on the mounted article. Each guide listens for places in its steps and resolves the corresponding parts through `locate`. The static page and print layout contain the complete sequence. Use `slotTags: { items: "ol" }` for a list slot whose child roots are list items. The preview builds one script for the versions present. Bundlers can set `DOC_SKIP_walkthrough`, `DOC_SKIP_tabs` or `DOC_SKIP_diagram` to true to omit unused installers.
+
 ### Tabs
 
 A group holds two to five named alternatives. Each panel has a block for its title and its own body blocks. Without the script and when printing, every title and panel appears in order. With `enhance` and `base.css`, Left and Right wrap, Home and End jump to the ends, and focus selects the tab. Tab moves to the panel. Call `announce(root, { block, target: "block" })` before scrolling to a search result, narration cue or section link. It reveals the path through nested panels and folds without moving keyboard focus. Disposing the installation restores the original stack.
@@ -241,15 +253,15 @@ Speed is part of the contract. `just renderer-check` fails when one of these doe
 | Time for four times the length, for ordinary documents and about 40 hostile ones. In step it is 4, with the square of the length 16 | 8 | 1 to 7.1 |
 | Core `base.css` after gzip | 700 bytes | 652 |
 | Core `theme.css` after gzip | 3,000 bytes | 2,755 |
-| Diagram styles, font declaration and imports after gzip | 3,200 bytes | 2,715 |
-| Component styles after gzip | 1,100 bytes | 955 |
+| Diagram styles, font declaration and imports after gzip | 3,200 bytes | 2,744 |
+| Component styles after gzip | 2,000 bytes | 1,827 |
 | Inter WOFF2 | 50,000 bytes | 48,256 |
-| The package's own code, minified, after gzip | 46,000 bytes | 44,822 |
+| The package's own code, minified, after gzip | 48,000 bytes | 47,140 |
 | Language registry with grammars, minified and gzipped | 170,000 bytes | 159,807 |
-| Reader script, minified and gzipped | 3,500 bytes | 3,106 |
+| Reader script, minified and gzipped | 4,600 bytes | 4,591 |
 | Contract with DOM lookup, minified and gzipped | 2,200 bytes | 1,229 |
 
-The publishing budget includes 15,000 additional bytes for the lazy checker, state and expression evaluation, and component definitions. Shared controls and callout styles have a separate budget. The diagram model, drawing checks and static SVG adapter add 10,000 bytes to the publishing budget. The viewer adds 2,500 bytes to the reader budget. The catalog, raw syntax, parallel preparation and validated slot views add 3,000 bytes to the own-code budget. The code listing, registry and Shiki adapter add 3,000 bytes to the own-code budget. The two palettes, line numbers, marks, frame and controls add 700 to the theme budget. Grammar data and reader behaviour have separate budgets. The time limits for prose are unchanged.
+Image metadata, captions and line-note validation add 2,000 bytes to the publishing limit. The image viewer and listing layout add 400 bytes to the component style limit. The guide adds 500 bytes to the component style limit for the ordered rail and diagram surface, and 1,100 bytes to the reader limit for place lookup, buttons and resize handling. The publishing budget includes 15,000 additional bytes for the lazy checker, state and expression evaluation, and component definitions. Shared controls and callout styles have a separate budget. The diagram model, drawing checks and static SVG adapter add 10,000 bytes to the publishing budget. The viewer adds 2,500 bytes to the reader budget. The catalog, raw syntax, parallel preparation and validated slot views add 3,000 bytes to the own-code budget. The code listing, registry and Shiki adapter add 3,000 bytes to the own-code budget. The two palettes, line numbers, marks, frame and controls add 700 to the theme budget. Grammar data and reader behaviour have separate budgets. The time limits for prose are unchanged.
 
 `bun run bench` prints the numbers, including the time per formula (about 0.09 ms for a fraction and a power on a workstation). The generated documents, which are dense with marks, take 4 to 7 ms for 10,000 characters; real chapters take about 3 ms, and 2 ms is the median for a whole one. More than nine tenths of that is Markdown parsing.
 
