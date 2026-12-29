@@ -3,7 +3,10 @@ export const syntax = {
   "containers": {
     "callout": [],
     "prereq": [],
-    "fold": []
+    "fold": [],
+    "tabs": [
+      "tab"
+    ]
   },
   "fences": [
     "state",

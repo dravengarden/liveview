@@ -302,6 +302,78 @@
           "source": ":::fold Why the result is even {open}\nEach term has a matching partner.\n:::"
         }
       ]
+    },
+    "tab": {
+      "name": "tab",
+      "version": 1,
+      "live": false,
+      "child": true,
+      "syntax": "directive",
+      "label": "title",
+      "description": "One alternative.",
+      "whenToUse": "Inside tabs only. Its next sibling ends the panel.",
+      "props": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "short name for the alternative",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "content": {
+        "accepts": "markdown",
+        "min": 1
+      },
+      "examples": []
+    },
+    "tabs": {
+      "name": "tabs",
+      "version": 1,
+      "live": true,
+      "syntax": "directive",
+      "props": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "children": {
+        "tab": {
+          "description": "One alternative.",
+          "label": "title",
+          "props": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "short name for the alternative",
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            "required": [
+              "title"
+            ],
+            "additionalProperties": false
+          },
+          "min": 2,
+          "max": 5
+        }
+      },
+      "description": "Several ways to do the same thing.",
+      "whenToUse": "Offer alternatives such as languages or platforms. Use a list for consecutive steps.",
+      "examples": [
+        {
+          "title": "Two languages",
+          "source": ":::tabs\n:::tab JavaScript\n```js\nconsole.log(42)\n```\n:::tab Python\n```python\nprint(42)\n```\n:::"
+        }
+      ]
     }
   }
 }

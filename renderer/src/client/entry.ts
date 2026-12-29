@@ -5,7 +5,7 @@ import { builtins } from "../catalog/client.gen.ts";
 
 export type Behaviour = (root: ParentNode) => () => void;
 
-export type Behaviours = Readonly<Record<string, (element: HTMLElement) => () => void>>;
+export type Behaviours = Readonly<Record<string, (element: HTMLElement, root: ParentNode) => () => void>>;
 
 const isLegacy = (extra: Behaviours | readonly Behaviour[]): extra is readonly Behaviour[] => Array.isArray(extra);
 
@@ -18,7 +18,7 @@ export function enhance(root: ParentNode, extra: Behaviours | readonly Behaviour
     const install = Object.hasOwn(versions, key) && versions[key];
     if (install) {
       try {
-        cleanups.push(install(node));
+        cleanups.push(install(node, root));
       } catch {
         // Keep the static view and start the other components.
       }

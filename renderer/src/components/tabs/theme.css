@@ -1,0 +1,8 @@
+:where(.doc) div:where([data-tabs]) { margin: 0 0 var(--doc-gap); }
+:where(.doc) section:where([data-panel]) { margin-block: .8em; }
+@media screen {
+  :where(.doc [data-tabs]) > div:where([role="tablist"]) { display: flex; gap: 1.15em; border-bottom: 1px solid var(--doc-line); }
+}
+:where(.doc [data-tabs] > [role="tablist"]) > button { flex: none; max-width: 100%; min-height: 44px; padding: .5em .15em; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--doc-muted); font: 600 .9em/1.4 var(--doc-font); overflow-wrap: anywhere; cursor: pointer; }
+:where(.doc [data-tabs]) button:where([role="tab"][aria-selected="true"]) { color: var(--doc-accent); border-color: currentColor; }
+:where(.doc [data-tabs]) button:where([role="tab"]:focus-visible) { outline: 2px solid var(--doc-accent); outline-offset: -3px; }

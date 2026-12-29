@@ -55,3 +55,33 @@ Give a proof or a longer example. Keep essential steps and warnings visible.
 Each term has a matching partner.
 :::
 ~~~~
+
+## tab
+
+One alternative.
+
+Inside tabs only. Its next sibling ends the panel.
+
+- `title` (string, required) short name for the alternative
+## tabs
+
+Several ways to do the same thing.
+
+Offer alternatives such as languages or platforms. Use a list for consecutive steps.
+
+- 2 to 5 `tab` children
+
+### Two languages
+
+~~~~markdown
+:::tabs
+:::tab JavaScript
+```js
+console.log(42)
+```
+:::tab Python
+```python
+print(42)
+```
+:::
+~~~~

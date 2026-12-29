@@ -74,7 +74,7 @@ const page = await render(":::note Before folding\nUse a **square**.\n:::", { la
 - Write deterministic definitions without a browser, network, clock or shared document state. Draw a readable page without scripts or component CSS. For styles use the shared tokens and selectors of at most one element's weight. Provide accessible names and keyboard controls in the document's language. Exercise a definition with `renderComponent(definition, block, lang)` from `liveview-renderer/testing`.
 - A React host can read `renderTree(...).components?.[blockId]` for the name, version, props and prepared data. Match the id to the tree's `data-block` and pass the data to a host component. Keep its root and rendered slots. The HTML result omits this build-time data.
 
-For optional behaviour set `live: true` and call `enhance(root, { "note@1": install })`. Each installer receives its component element and returns a cleanup function. Supply any state needed by the reader in attributes written by the view. Preserve the root and slots. Only a slotless view may replace its contents, marking changes with `data-changed`. Unknown versions keep their static view.
+For optional behaviour set `live: true` and call `enhance(root, { "note@1": install })`. Each installer receives its component element and the page root and returns a cleanup function. Supply any state needed by the reader in attributes written by the view. Preserve the root and slots. Only a slotless view may replace its contents, marking changes with `data-changed`. Unknown versions keep their static view.
 
 ### Open catalog, closed versions
 
@@ -85,6 +85,10 @@ See [the author guide](AUTHORING.md) and [the machine-readable catalog](catalog.
 The default renderer loads definitions used on this page. Explicitly importing the full catalog gives synchronous lookup for every definition. `createCatalog(syntax, registrations)` applies the shared checker to host entries too. It resolves names, supplies the initial `bound` values and puts numbered children in the `items` slot. A scope owner receives its checked `state`. Only such an owner can contain a state fence. No built-in opens a scope yet. YAML loads only for data props.
 
 GitHub alerts become callouts. NOTE and TIP use note, IMPORTANT uses key, and WARNING and CAUTION use warning. A details element becomes a native fold with the summary's plain title. Both remain readable offline.
+
+### Tabs
+
+A group holds two to five named alternatives. Each panel has a block for its title and its own body blocks. Without the script and when printing, every title and panel appears in order. With `enhance` and `base.css`, Left and Right wrap, Home and End jump to the ends, and focus selects the tab. Tab moves to the panel. Call `announce(root, { block, target: "block" })` before scrolling to a search result, narration cue or section link. It reveals the path through nested panels and folds without moving keyboard focus. Disposing the installation restores the original stack.
 
 ### Code
 
@@ -228,12 +232,12 @@ Speed is part of the contract. `just renderer-check` fails when one of these doe
 | Time for four times the length, for ordinary documents and about 40 hostile ones. In step it is 4, with the square of the length 16 | 8 | 1 to 7.1 |
 | Core `base.css` after gzip | 700 bytes | 652 |
 | Core `theme.css` after gzip | 3,000 bytes | 2,755 |
-| Diagram styles, font declaration and imports after gzip | 3,200 bytes | 2,706 |
-| Component styles after gzip | 1,100 bytes | 628 |
+| Diagram styles, font declaration and imports after gzip | 3,200 bytes | 2,715 |
+| Component styles after gzip | 1,100 bytes | 955 |
 | Inter WOFF2 | 50,000 bytes | 48,256 |
-| The package's own code, minified, after gzip | 46,000 bytes | 44,240 |
+| The package's own code, minified, after gzip | 46,000 bytes | 44,795 |
 | Language registry with grammars, minified and gzipped | 170,000 bytes | 159,807 |
-| Reader script, minified and gzipped | 3,500 bytes | 2,555 |
+| Reader script, minified and gzipped | 3,500 bytes | 3,106 |
 | Contract with DOM lookup, minified and gzipped | 2,200 bytes | 1,182 |
 
 The publishing budget includes 15,000 additional bytes for the lazy checker, state and expression evaluation, and component definitions. Shared controls and callout styles have a separate budget. The diagram model, drawing checks and static SVG adapter add 10,000 bytes to the publishing budget. The viewer adds 2,500 bytes to the reader budget. The catalog, raw syntax, parallel preparation and validated slot views add 3,000 bytes to the own-code budget. The code listing, registry and Shiki adapter add 3,000 bytes to the own-code budget. The two palettes, line numbers, marks, frame and controls add 700 to the theme budget. Grammar data and reader behaviour have separate budgets. The time limits for prose are unchanged.
