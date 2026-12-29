@@ -687,6 +687,18 @@ def tap_status_bar(page):
     page.tap_at(page.width * (0.5 if page.width < 600 else 0.3), 10)
 
 
+def at_rest(where, seconds=8):
+    """The position after a flick has run out, which takes longer on a busy Mac."""
+    begun, last = time.monotonic(), where()
+    while time.monotonic() - begun < seconds:
+        time.sleep(0.5)
+        now = where()
+        if now == last:
+            return now
+        last = now
+    raise AssertionError(f"still moving after {seconds} s, at {last} px")
+
+
 def expect_top(page, place, where):
     """`where` tells how far the page is from its top."""
     before = where()
@@ -725,7 +737,7 @@ def status_bar(page, _):
 
     page.flick()
     time.sleep(1.5)
-    before = page.shelf_top()
+    before = at_rest(page.shelf_top)
     page.tap("label:Settings")
     time.sleep(1)
     expect(page.dialog(), "the settings did not open")
