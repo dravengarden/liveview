@@ -1,6 +1,7 @@
 // One HTML file that shows a document in every theme, without a server or network.
 
 import { readFile } from "node:fs/promises";
+import { mathResources } from "../src/core/math-resources.ts";
 import type { RenderResult } from "../src/core/render.ts";
 
 const styles = new URL("../src/styles/", import.meta.url);
@@ -43,6 +44,7 @@ export async function previewPage(
   const names = baseOnly ? ["base.css"] : ["base.css", "theme.css", "ink.css"];
   const css = await Promise.all(names.map((name) => readFile(new URL(name, styles), "utf8")));
   const { html, title, blocks, problems } = result;
+  if (html.includes("data-formula=")) css.push(await mathCss());
   return `<!doctype html>
 <html lang="${escapeHtml(blocks.lang)}" data-theme="default" data-color-scheme="light">
 <meta charset="utf-8">
@@ -65,3 +67,14 @@ ${html.replace(/(<img src=")([^"]*)/g, (_, tag: string, src: string) => tag + (i
 
 const escapeHtml = (text: string): string =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+
+/** A preview is a single file, so embed the modern format of each face. */
+async function mathCss(): Promise<string> {
+  const css = await readFile(new URL(import.meta.resolve(mathResources[0])), "utf8");
+  const fonts = new Map(await Promise.all(mathResources.filter((path) => path.endsWith(".woff2")).map(async (path) => {
+    const bytes = await readFile(new URL(import.meta.resolve(path)));
+    return [path, bytes.toString("base64")] as const;
+  })));
+  return css.replace(/src:url\((fonts\/[^)]+\.woff2)\)[^}]+/g, (_, path: string) =>
+    `src:url(data:font/woff2;base64,${fonts.get("katex/dist/" + path)}) format("woff2")`);
+}

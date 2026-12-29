@@ -12,11 +12,13 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 /** What this package installs. All are public, with a licence as free as its own. */
 const ALLOWED = [
+  "katex",
   "mdast-util-from-markdown",
   "mdast-util-gfm-autolink-literal",
   "mdast-util-gfm-strikethrough",
   "mdast-util-gfm-table",
   "mdast-util-gfm-task-list-item",
+  "mermaid",
   "micromark-core-commonmark",
   "micromark-extension-cjk-friendly",
   "micromark-extension-cjk-friendly-gfm-strikethrough",

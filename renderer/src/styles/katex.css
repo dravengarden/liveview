@@ -1,0 +1,2 @@
+/* Resolve with the host's CSS bundler, including the relative font URLs. */
+@import "katex/dist/katex.min.css";

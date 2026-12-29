@@ -8,7 +8,7 @@ import { growth, HOSTILE, ORDINARY, sizes, speed } from "./bench.ts";
 const RELATIVE: Readonly<Record<string, number>> = { english: 1.3, chinese: 1.9, mixed: 1.5 };
 
 /** Bytes after gzip. */
-const SIZES: Readonly<Record<string, number>> = { "base.css": 700, "theme.css": 2300, "own code": 14_000 };
+const SIZES: Readonly<Record<string, number>> = { "base.css": 700, "theme.css": 2300, "own code": 15_000 };
 
 /** For four times the length. In step it is 4, with the square of the length 16. */
 const GROWTH = 8;

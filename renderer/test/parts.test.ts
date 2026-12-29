@@ -84,15 +84,14 @@ test("a document that starts with a rule keeps its text", async () => {
   }
 });
 
-test("a formula is an error once in each block", async () => {
-  for (
-    const [source, line, column] of [
-      ["so $x$ and $y$", 1, 4], ["$$\na + b\n$$", 1, 1], ["a\n**b $x^2$** c", 2, 5], ["- a\n- $n$个", 2, 3],
-      ["| a |\n|---|\n| $\\frac{a}{b}$ |", 3, 3], ["# O $O(n)$", 1, 5], ["$`x`$", 1, 1], ["costs \\$5, $x$", 1, 12],
-      ["$k\\%$ of it", 1, 1], ["it is $$a$$ here", 1, 7], ["> a\n> $x$", 2, 3],
-    ] as const
-  ) {
-    assert.deepEqual(codes(await load(source)), [["error", "unsupported", line, column]], source);
+test("formulas survive Markdown nesting and escapes", async () => {
+  for (const source of [
+    "so $x$ and $y$", "$$\na + b\n$$", "a\n**b $x^2$** c", "- a\n- $n$个", "# O $O(n)$",
+    "costs \\$5, $x$", "$k\\%$ of it", "it is $$a$$ here", "> a\n> $x$", "$x_{i}*y_{j}$",
+  ]) {
+    const result = await load(source);
+    assert.deepEqual(result.problems, [], source);
+    assert.match(result.html, /<math /, source);
   }
 });
 
@@ -101,10 +100,10 @@ test("a dollar sign alone is no formula", async () => {
     const source of [
       "$5 and $6", "$10k–$500k", "from $0.09/GB to $45", "$HOME/$USER", "$5到$6", "US$5 (or $6)", "**$35k** and **$40k**",
       "\\$a$", "`$x$`", "[a $5](b$c$d.md)", "$1, $2", "$5/$6", "+$500 → -$20", "$", "pid $$ here", "a $$$ b $$$", "<b title=\"$x$\">c</b>",
-      "$A:$B", "$FOO和$BAR",
+      "$A:$B", "$FOO和$BAR", "$x $", "$ x$", "$a$2", "**$A** or **$B**",
     ]
   ) {
-    assert.deepEqual((await load(source)).problems.filter(({ code }) => code === "unsupported"), [], source);
+    assert.doesNotMatch((await load(source)).html, /data-formula/, source);
   }
 });
 

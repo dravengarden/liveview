@@ -19,8 +19,18 @@ export interface Image {
   readonly height?: number;
 }
 
+export interface Equation {
+  readonly kind: "math";
+  readonly tex: string;
+  readonly display: boolean;
+  readonly source: string;
+  readonly line: number;
+  readonly column: number;
+}
+
 /** A run of text, or a unit inside one. */
 export type Inline =
+  | Equation
   | Image
   | {
     readonly kind: "element";
@@ -44,6 +54,7 @@ export type Inline =
 
 /** A block, with the line of the source where it starts, from 1. */
 export type Block =
+  | Equation
   | { readonly kind: "paragraph"; readonly line: number; readonly content: readonly Inline[] }
   | {
     readonly kind: "heading";

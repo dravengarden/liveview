@@ -8,6 +8,7 @@ export interface Place {
 export type ProblemCode =
   | "html-attribute"
   | "image-without-alt"
+  | "invalid-formula"
   | "missing-file"
   | "remote-file"
   | "stray-html"

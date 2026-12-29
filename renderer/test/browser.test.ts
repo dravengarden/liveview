@@ -82,3 +82,19 @@ test("a host's rules win, a reset does not, and base.css alone keeps the page wh
   assert.deepEqual(found["themed"], [true, [true, true], true]);
   assert.deepEqual(found["baseOnly"], [true, [true, true], true]);
 });
+
+test("wide displays scroll inside the column and leave room for MathML", async () => {
+  const base = await readFile(new URL("base.css", styles), "utf8");
+  const katex = await readFile(new URL(import.meta.resolve("katex/dist/katex.min.css")), "utf8");
+  const found = await measure({
+    math: {
+      css: base + katex.replace(/@font-face\{[^}]+\}/g, ""),
+      source: `$$${"a+".repeat(90)}b$$`,
+      measure: `const box = document.querySelector("[data-scroll]");
+        box.scrollLeft = 50;
+        return [document.documentElement.scrollWidth <= innerWidth, box.scrollLeft, box.tabIndex,
+          box.querySelector("annotation").textContent.length, box.querySelector(".katex-html").ariaHidden];`,
+    },
+  });
+  assert.deepEqual(found["math"], [true, 50, 0, 181, "true"]);
+});
