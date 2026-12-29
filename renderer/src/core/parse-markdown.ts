@@ -12,10 +12,12 @@ import { gfmStrikethroughCjkFriendly } from "micromark-extension-cjk-friendly-gf
 import { gfmTable } from "micromark-extension-gfm-table";
 import { gfmTaskListItem } from "micromark-extension-gfm-task-list-item";
 import { addressSyntax, addressTree, linkAddresses } from "./bare-addresses.ts";
+import type { Catalog } from "./catalog.ts";
+import { componentSyntax, componentTree, groupContainers } from "./component-syntax.ts";
 import { formulaSyntax, formulaTree } from "./formula.ts";
 import { splitFrontMatter } from "./front-matter.domain.ts";
 import { limits } from "./limits.ts";
-import type { Block, Equation, Inline, Listing, ListItem, TableCell } from "./model.domain.ts";
+import type { Block as PlainBlock, SourceBlock as Block, RawBlock, Equation, Inline, Listing, ListItem, TableCell } from "./model.domain.ts";
 import { createHtmlReader, type Piece, paragraph } from "./parse-html.ts";
 import { createProblems, type Place, type Problem, type Report } from "./problem.domain.ts";
 import { settleText } from "./settle-text.domain.ts";
@@ -32,7 +34,13 @@ export interface ParsedDocument {
   readonly frontMatter: string | null;
 }
 
-export function parseMarkdown(text: string, files?: Files): ParsedDocument {
+export function parseMarkdown(text: string, files?: Files, syntax?: undefined, unsupportedFences?: readonly string[]):
+  ParsedDocument & { readonly blocks: readonly PlainBlock[] };
+export function parseMarkdown(text: string, files: Files | undefined, syntax: Pick<Catalog, "containers" | "fences">): ParsedDocument;
+export function parseMarkdown(
+  text: string, files?: Files, syntax?: Pick<Catalog, "containers" | "fences">, unsupportedFences: readonly string[] = [],
+): ParsedDocument {
+  const containers = syntax?.containers ?? {};
   const { text: frontMatter, body: source } = splitFrontMatter(
     text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n"),
   );
@@ -40,6 +48,7 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
   const tree = fromMarkdown(source, {
     extensions: [
       ...formulaSyntax(source),
+      ...componentSyntax(source, containers),
       ...addressSyntax(source),
       gfmTable(),
       gfmTaskListItem(),
@@ -49,6 +58,7 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
     ],
     mdastExtensions: [
       formulaTree,
+      componentTree,
       addressTree,
       gfmTableFromMarkdown(),
       gfmTaskListItemFromMarkdown(),
@@ -128,6 +138,8 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
         return [{ kind: "text", text: node.value }];
       case "formula":
         return [equation(node)];
+      case "rawValue":
+        return [{ kind: "raw", text: node.value }];
       case "inlineCode":
         return [{ kind: "code", text: node.value }];
       case "break":
@@ -165,7 +177,7 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
       kind: "list",
       line: lineOf(node),
       start: node.ordered === true ? node.start ?? 1 : null,
-      items: node.children.map((item): ListItem => {
+      items: node.children.map((item): ListItem<RawBlock> => {
         const [first, ...rest] = item.children;
         const own = !loose && first?.type === "paragraph" && !startsDrawing(first);
         return {
@@ -229,9 +241,17 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
         return [];
       case "html":
         return blocks([node]);
+      case "directive": {
+        const [, name = "", head = ""] = /^:::([\w-]*)[ \t]*(.*)$/.exec(node.value) ?? [];
+        return [{ kind: "raw", name, line, head, body: [] }];
+      }
       case "code": {
         const language = node.lang ?? "";
-        if (language.toLowerCase() === "mermaid") {
+        if (syntax?.fences.includes(language.toLowerCase())) {
+          const head = typed(node).split("\n", 1)[0]!.replace(/^(?:`+|~+)[ \t]*\S+[ \t]*/, "");
+          return [{ kind: "raw", name: language.toLowerCase(), line, head, body: node.value }];
+        }
+        if (unsupportedFences.includes(language.toLowerCase())) {
           return [{ kind: "paragraph", line, content: [unsupported(node, "A diagram")] }];
         }
         const listing: Listing = {
@@ -247,6 +267,11 @@ export function parseMarkdown(text: string, files?: Files): ParsedDocument {
 
   /** Raw HTML may hold the blocks after it, so all blocks beside it are read with it. */
   const blocks = (nodes: readonly RootContent[]): readonly Block[] => {
+    const parsed = flow(nodes);
+    return nodes.some(node => node.type === "directive") ? groupContainers(parsed, containers, report) : parsed;
+  };
+
+  const flow = (nodes: readonly RootContent[]): readonly Block[] => {
     if (!nodes.some((node) => node.type === "html" || startsDrawing(node))) return nodes.flatMap(block);
     const pieces: Piece[] = [];
     let after = 0;

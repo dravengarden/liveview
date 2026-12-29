@@ -3,12 +3,35 @@
 
 export type Behaviour = (root: ParentNode) => () => void;
 
+export type Behaviours = Readonly<Record<string, (element: HTMLElement) => () => void>>;
+
+const builtins: Behaviours = {};
+const isLegacy = (extra: Behaviours | readonly Behaviour[]): extra is readonly Behaviour[] => Array.isArray(extra);
+
 /** One installation per mounted page. The host calls the returned disposer on unmount. */
-export function enhance(root: ParentNode, extra: readonly Behaviour[] = []): () => void {
+export function enhance(root: ParentNode, extra: Behaviours | readonly Behaviour[] = {}): () => void {
   const cleanups = [...root.querySelectorAll<HTMLButtonElement>("button[data-copy-code]")].map(installCopy);
-  for (const install of extra) cleanups.push(install(root));
+  const versions = isLegacy(extra) ? builtins : { ...builtins, ...extra };
+  for (const node of root.querySelectorAll<HTMLElement>("[data-component]")) {
+    const key = node.getAttribute("data-component")!;
+    const install = Object.hasOwn(versions, key) && versions[key];
+    if (install) {
+      try {
+        cleanups.push(install(node));
+      } catch {
+        // Keep the static view and start the other components.
+      }
+    }
+  }
+  if (isLegacy(extra)) for (const install of extra) cleanups.push(install(root));
   return () => {
-    while (cleanups.length) cleanups.pop()?.();
+    while (cleanups.length) {
+      try {
+        cleanups.pop()?.();
+      } catch {
+        // A broken extension must not strand the other mounted components.
+      }
+    }
   };
 }
 

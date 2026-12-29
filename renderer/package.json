@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/entry.ts",
     "./languages": "./src/languages/entry.ts",
+    "./testing": "./src/testing/entry.ts",
     "./client": "./src/client/entry.ts",
     "./contract": "./src/contract/entry.ts",
     "./expression": "./src/expression/entry.ts",

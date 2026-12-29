@@ -16,12 +16,13 @@ export type ProblemCode =
   | "unknown-element"
   | "unsafe-html"
   | "unsafe-link"
+  | "component-syntax"
   | "unsupported";
 
 /** Something the author should know. A document with an error is not published. */
 export interface Problem extends Place {
   readonly level: "error" | "information";
-  readonly code: ProblemCode;
+  readonly code: string;
   readonly message: string;
   readonly hint?: string;
 }

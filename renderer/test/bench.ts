@@ -73,6 +73,8 @@ const deeper = (line: (depth: number) => string) => (size: number): string => {
 
 /** Documents that made, or could make, the time grow faster than the length. */
 export const HOSTILE: Readonly<Record<string, (size: number) => string>> = {
+  "unmatched values": repeat("{{"),
+  "raw values": repeat("{{n}} "),
   "long code line": (size) => "```json\n" + "(".repeat(size) + "\n```",
   "long code block": (size) => "```json\n" + repeat('  "name": 42,\n')(size) + "```",
   "small code blocks": repeat("```json\n42\n```\n"),
@@ -201,6 +203,7 @@ export async function sizes(): Promise<Readonly<Record<string, number>>> {
     "base.css": size(await readFile(path("styles/base.css"))),
     "theme.css": size(await readFile(path("styles/theme.css"))),
     "own code": size(await bundle("entry.ts", true)),
+    contract: size(await bundle("contract/entry.ts")),
     languages: size(await bundle("languages/entry.ts")),
     client: size(await bundle("client/entry.ts")),
   };

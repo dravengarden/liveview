@@ -9,7 +9,7 @@
 import { type DefaultTreeAdapterTypes, parseFragment } from "parse5";
 import { canonicalText } from "./canonical-text.domain.ts";
 import { readDrawing } from "./drawing.ts";
-import type { Align, Block, ContainerTag, Inline, InlineTag, ListItem, TableCell, TableRow } from "./model.domain.ts";
+import type { Align, SourceBlock as Block, ContainerTag, Inline, InlineTag, RawBlock, ListItem, TableCell, TableRow } from "./model.domain.ts";
 import type { Place, Report } from "./problem.domain.ts";
 import { settleText } from "./settle-text.domain.ts";
 import { lastUpTo } from "./sorted.domain.ts";
@@ -264,7 +264,7 @@ export function createHtmlReader(units: Units, report: Report): HtmlReader {
     };
 
     /** The text at the start of an element, then the blocks after it. */
-    const parts = ({ childNodes }: Element): Pick<ListItem, "content" | "blocks"> => {
+    const parts = ({ childNodes }: Element): Pick<ListItem<RawBlock>, "content" | "blocks"> => {
       const first = childNodes.findIndex(isBlock);
       const end = first < 0 ? childNodes.length : first;
       return {
@@ -307,7 +307,7 @@ export function createHtmlReader(units: Units, report: Report): HtmlReader {
             kind: "list",
             line,
             start: tagName === "ul" ? null : Number.isSafeInteger(start) ? start : 1,
-            items: childNodes.flatMap((child): readonly ListItem[] => {
+            items: childNodes.flatMap((child): readonly ListItem<RawBlock>[] => {
               if ("tagName" in child && child.tagName === "li") {
                 attributes(child, ["value"]);
                 return [{ line: lineOf(child), task: null, ...parts(child) }];
@@ -349,8 +349,8 @@ export function createHtmlReader(units: Units, report: Report): HtmlReader {
     const table = (node: Element): readonly Block[] => {
       attributes(node, ["border", "cellpadding", "cellspacing", "align", "width"]);
       const captions: Block[] = [];
-      const head: TableRow[] = [];
-      const rows: TableRow[] = [];
+      const head: TableRow<RawBlock>[] = [];
+      const rows: TableRow<RawBlock>[] = [];
       for (const part of node.childNodes) {
         if (!("tagName" in part)) continue;
         if (part.tagName === "caption") captions.push(...flow(part.childNodes));
@@ -366,7 +366,7 @@ export function createHtmlReader(units: Units, report: Report): HtmlReader {
       return [...captions, { kind: "table", line: lineOf(node), head, rows }];
     };
 
-    const cell = (node: Node): readonly TableCell[] => {
+    const cell = (node: Node): readonly TableCell<RawBlock>[] => {
       if (!("tagName" in node) || (node.tagName !== "td" && node.tagName !== "th")) return [];
       const given = attributes(node, ["align", "valign", "colspan", "rowspan", "scope", "width", "nowrap"]);
       return [{

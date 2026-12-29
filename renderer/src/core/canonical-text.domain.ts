@@ -33,6 +33,8 @@ function rawText(content: readonly Inline[], equations: string[]): string {
         equations.push(inline.tex);
         return "\0";
       case "text":
+      case "value":
+      case "raw":
       case "code":
         return inline.text;
       case "break":

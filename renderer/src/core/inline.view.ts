@@ -12,6 +12,9 @@ function unitView(inline: Inline, formulas: Formulas): Child {
   switch (inline.kind) {
     case "math":
       return formulas.get(inline)!;
+    case "value":
+      return element("span", { "data-value": inline.source }, inline.text);
+    case "raw":
     case "text":
       return inline.text;
     case "code":

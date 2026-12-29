@@ -2,7 +2,7 @@
 // narration, search, links to a place, reading positions.
 
 /** Raised when ids, canonical text or the target grammar change. */
-export const CONTRACT = 3;
+export const CONTRACT = 4;
 
 export type BlockKind = "prose" | "code" | "table" | "math" | "image" | "component";
 
