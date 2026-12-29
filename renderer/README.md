@@ -2,9 +2,14 @@
 
 Turns Markdown into a typed document and static HTML while a site is published or built. The page is complete without a script and without the network. Every block has an id that narration, search and links can point to.
 
+## Install and render
+
+Install the release archive with `bun add ./liveview-renderer-0.1.0.tgz`. The package ships TypeScript modules. Use Bun or a TypeScript-aware bundler. Only the optional reader and styles belong in the browser.
+
 ```ts
 import { render } from "liveview-renderer";
 
+const source = "# Field notes\n\nA short walk.";
 const { html, title, outline, blocks, resources, frontMatter, problems } = await render(source, {
   lang: "en",
   files: { "map.png": "<content hash>" }, // optional
@@ -26,9 +31,28 @@ The same source, version and language give the same bytes. Relative links stay r
 
 To learn what a document needs, render it without `files` and read `resources`. With `files`, a file that is not in it is an error.
 
+### Choose a style
+
+Wrap the HTML in `<article class="doc" lang="en">`. Put `data-color-scheme="light"` or `"dark"` on an ancestor.
+
+- **None** keeps native HTML. The host supplies layout and typography. Published diagrams carry their own drawing rules.
+- **Base** adds overflow handling and sizing. Import `liveview-renderer/base.css`.
+- **Theme** adds typography and colours. Import both styles in order, then set any `--doc-*` tokens or element rules you want to change.
+
+```ts
+import "liveview-renderer/base.css";
+import "liveview-renderer/theme.css";
+import { enhance } from "liveview-renderer/client";
+
+const dispose = enhance(document.querySelector("article.doc")!);
+// Call dispose() before replacing the article.
+```
+
+For formulas include `liveview-renderer/katex.css` and bundle the fonts locally. See [Styles](#styles) for the full list of hooks and [Add a component](#add-a-component) for an external catalog.
+
 ### Offline worker
 
-`liveview-renderer/worker` exports `worker(lines, version, catalog?)`, an async generator of JSON lines. The host supplies the package version and an optional catalog. LiveView's entry in `web/worker` uses the default catalog. The first line is `{"version":"0.1.0","contract":4}`. Each subsequent line answers one `{source, lang, files?}` request in order. The reply is exactly `JSON.stringify(await render(source, options))`. An invalid request or thrown exception gives `{error: string}`. Document problems stay on the returned page.
+`liveview-renderer/worker` exports `worker(lines, version, catalog?)`, an async generator of JSON lines. The host supplies the package version and an optional catalog. The first line is `{"version":"0.1.0","contract":4}`. Each subsequent line answers one `{source, lang, files?}` request in order. The reply is exactly `JSON.stringify(await render(source, options))`. An invalid request or thrown exception gives `{error: string}`. Document problems stay on the returned page.
 
 `liveview render [--lang en] [--jobs 4] chapter.md ...` writes one result per successful file in input order. Errors name the file on stderr and cause a nonzero exit after the remaining files finish. Language defaults to `zh` in a `zh` directory and `en` elsewhere. No content is published. Nix provides the bundle and Bun. For Cargo builds, `just build` puts a standalone worker beside the binary. Linux uses `setpriv` from util-linux to terminate even a busy worker on parent exit.
 
@@ -40,7 +64,7 @@ A `mermaid` fence selects `diagram@1` from the default catalog. Import `catalog`
 
 Only a page containing a diagram loads the publishing engine. It checks both widths against the source and stores static SVG, with a second drawing when the wide one needs a different layout on a phone. Both use the same target keys. CSS selects one at a time. A failed diagram keeps its source and reports the document line. The optional `enhance` script adds the full-screen viewer and uses the visible drawing.
 
-Run `bun tools/diagram-coverage.ts --library <directory>` from this package to check every Markdown page and both widths offline. The tool also accepts a JSON array of objects with a `code` string.
+In the source checkout run `bun tools/diagram-coverage.ts --library <directory>` from this package to check every Markdown page and both widths offline. The tool also accepts a JSON array of objects with a `code` string.
 
 ### Add a component
 
@@ -96,7 +120,7 @@ GitHub alerts become callouts. NOTE and TIP use note, IMPORTANT uses key, and WA
 
 ### Exploration and charts
 
-Put one `state` fence directly inside `:::explore Question`. Define named `controls` (slider, toggle or choice), `data` (rows, range or another dataset with optional filtering and calculated columns) and `values` (checked expressions). Inline `{{total | round(1)}}`, a `results` fence and a `chart` fence read the nearest scope. A standalone chart can take one Markdown table with a header, up to 500 rows and one to four series. Include units in the labels. A marker follows a numeric input or calculation along the horizontal axis. Bars run horizontally in series order. Lines have distinct dash patterns. A disclosure gives the exact values and opens on a `row:n` announcement.
+Put one `state` fence directly inside `:::explore Question`. Define named `controls` (slider, toggle or choice), `data` (rows, range or another dataset with optional filtering and calculated columns) and `values` (checked expressions). Inline `{{total | round(1)}}`, a `results` fence and a `chart` fence read the nearest scope. A standalone chart can take one Markdown table with a header, up to 500 rows and one to four series. Include units in the labels. A marker follows a numeric input or calculation along the horizontal axis. Use `markerLabel` for its caption. Omit axis labels to leave them unnamed. Results preserve the number unless you supply `digits`. Controls follow the last bound chart by default. Set `{controls=start}` or `{controls=end}` on the group to change that order. Bars run horizontally in series order. Lines have distinct dash patterns. A disclosure gives the exact values and opens on a `row:n` announcement.
 
 Contract 4 records the starting values. Publication, printing and the page without scripts all show that state. Undefined calculations and magnitudes above 10¹⁵ show an unavailable message. The reader coalesces changes into one animation frame, updates the SVG in place and waits 400 ms for results to settle before announcing them. While a scope has `data-changed`, lookup returns the whole block. Reset restores precise targets.
 
@@ -122,7 +146,7 @@ A group holds two to five named alternatives. Each panel has a block for its tit
 
 Fences and indented blocks keep their text. For a title and marked lines, write the opening fence followed by `ts title="Fold paper" {1,3-5}`. Numbers start at one and count blank lines. The caption, line numbers and controls are outside the code text. A shell or console listing can hold a curl command with a single-quoted JSON object or array after `-d`, `--data`, `--data-raw`, `--data-binary` or `--json`. The body gets JSON colours in place.
 
-The theme shows numbers for five lines or more, for a listing with marked lines, or when the fence asks for them with `ts line-numbers`. The `line:n` targets are always present. A host can show numbers on all listings with `.doc [data-number] { display: inline-block; }` or hide them all with `.doc [data-number] { display: none; }`.
+The theme shows numbers for five lines or more, for a listing with marked lines, or when the fence asks for them with `ts line-numbers`. The theme counts lines with CSS and gives each number an empty spoken alternative. The `line:n` targets are always present. A host can show numbers on all listings with `.doc [data-code] [data-target]::before { display: inline-block; }` or hide them all with `.doc [data-code] [data-target]::before { display: none; }`.
 
 `render` and `renderTree` take an optional `languages` array. It replaces the [defaults](src/languages/defaults.ts). Import `languages` and the `CodeLanguage` type from `liveview-renderer/languages` to extend them. Each entry supplies a name, aliases, display label, licence and a lazy TextMate grammar with the same name. Include notices for the grammar and its dependencies in `THIRD-PARTY-NOTICES`. An unknown name stays on plain code and gets one information report per occurrence. An unnamed block stays plain silently.
 
@@ -234,7 +258,7 @@ These attributes are a public contract, like the block ids. Everything else is p
 | Attribute | On | Meaning |
 |---|---|---|
 | `data-block`, `data-kind`, `data-line` | Every block | Its id, its kind (`prose`, `table`, `image`, `math`, `code`, `component`), and its line in the source |
-| `data-sourcepos` | Every top-level block | Its first line, as `12:1-12:1` |
+| `data-sourcepos` | Top-level containers without a block record | Their first line, as `12:1-12:1` |
 | `data-formula` | `span` or `code` | A formula or its fallback. Use the block record for its text instead of reading two copies from the visual and MathML trees |
 | `data-component` | Live root | Name and version, such as `note@1` |
 | `data-slot` | Slot wrapper | Slot name |
@@ -242,10 +266,9 @@ These attributes are a public contract, like the block ids. Everything else is p
 | `data-fallback` | `div` | Component fallback |
 | `data-code` | `figure` | The author’s language name, or empty |
 | `data-unnumbered` | `figure` | A short listing whose numbers the theme hides |
-| `data-number` | `span` | One-based line number displayed by the theme |
 | `data-target`, `data-marked` | `span` | Line key, with the second attribute on marked lines |
 | `data-token` | `span` | Code colour role in the theme |
-| `data-chrome` | Caption, copy button and number | Ignore for narration and copying |
+| `data-chrome` | Caption and copy button | Ignore for narration and copying |
 | `data-scroll` | `div` or `pre` | A box that may scroll sideways. The keyboard can reach it |
 | `data-table`, `data-drawing` | The same `div` | What is in it: one `table`, or one `svg` |
 | `data-align` | `th`, `td`, `div` | `left`, `center` or `right`, if the author chose it |
@@ -257,19 +280,19 @@ Speed is part of the contract. `just renderer-check` fails when one of these doe
 
 | What | Limit | Now |
 |---|---|---|
-| Time for ordinary documents, as a multiple of a [reference loop](test/bench.ts) over 10,000 characters | English 1.3, Chinese 1.9, mixed 1.5 | 0.47, 0.89, 0.75 |
+| Time for ordinary documents, as a multiple of a reference loop in `test/bench.ts` over 10,000 characters | English 1.3, Chinese 1.9, mixed 1.5 | 0.47, 0.89, 0.75 |
 | Time for four times the length, for ordinary documents and about 40 hostile ones. In step it is 4, with the square of the length 16 | 8 | 1 to 7.1 |
 | Core `base.css` after gzip | 700 bytes | 652 |
-| Core `theme.css` after gzip | 3,000 bytes | 2,755 |
+| Core `theme.css` after gzip | 3,000 bytes | 2,784 |
 | Diagram styles, font declaration and imports after gzip | 3,200 bytes | 2,785 |
-| Component styles after gzip | 2,500 bytes | 2,415 |
+| Component styles after gzip | 2,700 bytes | 2,559 |
 | Inter WOFF2 | 50,000 bytes | 48,256 |
-| The package's own code, minified, after gzip | 52,000 bytes | 51,569 |
+| The package's own code, minified, after gzip | 54,000 bytes | 52,473 |
 | Language registry with grammars, minified and gzipped | 170,000 bytes | 159,807 |
-| Reader script, minified and gzipped | 14,000 bytes | 13,808 |
+| Reader script, minified and gzipped | 15,000 bytes | 14,197 |
 | Contract with DOM lookup, minified and gzipped | 2,200 bytes | 1,229 |
 
-The shared expression kernel, control bindings and live SVG updates add 9,300 bytes to the full reader limit. Publishing controls, readouts and chart geometry adds 4,000 bytes to the own-code limit and their styles add 500 bytes to the component limit.
+Responsive tick selection, reference labels and control placement add 2,000 bytes to the publishing budget, 1,000 to the reader and 200 to the component styles. The shared expression kernel, control bindings and live SVG updates add 9,300 bytes to the full reader limit. Publishing controls, readouts and chart geometry adds 4,000 bytes to the own-code limit and their styles add 500 bytes to the component limit.
 
 Image metadata, captions and line-note validation add 2,000 bytes to the publishing limit. The image viewer and listing layout add 400 bytes to the component style limit. The numbered buttons add 100 bytes to the reader allowance. The guide adds 500 bytes to the component style limit for the ordered rail and diagram surface, and 1,100 bytes to the reader limit for place lookup, buttons and resize handling. The publishing budget includes 15,000 additional bytes for the lazy checker, state and expression evaluation, and component definitions. Shared controls and callout styles have a separate budget. The diagram model, drawing checks and static SVG adapter add 10,000 bytes to the publishing budget. The viewer adds 2,500 bytes to the reader budget. The catalog, raw syntax, parallel preparation and validated slot views add 3,000 bytes to the own-code budget. The code listing, registry and Shiki adapter add 3,000 bytes to the own-code budget. The two palettes, line numbers, marks, frame and controls add 700 to the theme budget. Grammar data and reader behaviour have separate budgets. The time limits for prose are unchanged.
 
@@ -284,11 +307,14 @@ Image metadata, captions and line-note validation add 2,000 bytes to the publish
 ## Working on it
 
 ```bash
+just renderer-pack                  # verify and write the archive, inventory and checksums to renderer/dist
 just renderer-check                 # types, lint, layers, imports, tests and budgets
 just renderer-page chapter.md       # one HTML page in both themes; prints its path
 ```
 
-The code follows the repository's [TypeScript guideline](../specs/architecture/typescript.md). Problems are data and only the optional reader script has a lifetime, so it uses plain functions and no Effect. Also:
+Run these commands in the source checkout. The packer uses the locked dependency graph to include licence notices, checks the fixtures, builds twice and verifies an install in a temporary directory. To check a downloaded archive and inventory, run `sha256sum -c SHA256SUMS` beside them.
+
+The code follows the repository's TypeScript guideline. Problems are data and only the optional reader script has a lifetime, so it uses plain functions and no Effect. Also:
 
 - No UI framework. A view is a function from the typed document to a tree, and only `html.ts` writes HTML, so all escaping is in one place.
 - No document state survives a call.

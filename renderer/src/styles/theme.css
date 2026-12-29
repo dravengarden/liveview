@@ -332,6 +332,7 @@
 }
 
 :where(.doc [data-code]) code {
+  counter-reset: doc-line;
   background: transparent;
   padding: 0;
   font: inherit;
@@ -341,7 +342,13 @@
   background: var(--doc-code-mark);
 }
 
-:where(.doc [data-code]) span:where([data-number]) {
+:where(.doc [data-code]) span:where([data-target]) {
+  counter-increment: doc-line;
+}
+
+:where(.doc [data-code] [data-target])::before {
+  content: counter(doc-line);
+  content: counter(doc-line) / "";
   display: inline-block;
   min-width: 3ch;
   margin-inline-end: 1.2em;
@@ -350,12 +357,8 @@
   user-select: none;
 }
 
-:where(.doc [data-unnumbered]) span:where([data-number]) {
+:where(.doc [data-unnumbered] [data-target])::before {
   display: none;
-}
-
-:where(.doc [data-code] [data-number])::before {
-  content: attr(data-number);
 }
 
 :where(.doc) span:where([data-token="comment"]) {

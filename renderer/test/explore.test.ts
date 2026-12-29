@@ -60,6 +60,23 @@ test("publish the initial values, chart and table with row targets and no active
   assert.match(line.html, /data-marker="" d="M100 0V100"/);
 });
 
+test("round ticks, optional names, author precision and control placement", async () => {
+  const s = source().replace(/(~~~results[^]*?~~~)\n\n(~~~chart[^]*?~~~)/, "$2\n\n$1").replace("type: area", "type: bar")
+    .replace("title: Sizes", "title: Lengths").replace("marker: scale", "marker: scale\nmarkerLabel: Limit")
+    .replace(", digits: 1", "").replace(", label: Position", "").replace(", label: Size (mm)", "")
+    .replace("x * scale", "x * 12.9 - 17.4");
+  const { html, problems } = await show(s);
+  assert.deepEqual(problems, []);
+  assert.match(html, /<dd>3<\/dd>/);
+  assert.match(html, /data-marker-label[^>]*>Limit/);
+  assert.match(html, /data-ticks=""[^]*?>-5<[^]*?>0<[^]*?>5<[^]*?>10</);
+  assert.doesNotMatch(html, /<figcaption|>size</);
+  assert.ok(html.indexOf("data-plot") < html.indexOf("data-controls"));
+  assert.ok(html.indexOf("data-controls") < html.indexOf("data-results"));
+  const moved = await show(s.replace("explore Lengths", "explore Lengths {controls=end}"));
+  assert.ok(moved.html.indexOf("data-controls") > moved.html.indexOf("data-results"));
+});
+
 test("unavailable numbers, empty filters and invalid scopes", async () => {
   for (const s of [source(0), source().replace("6 / scale", "1e12 * 1e12")]) {
     const page = await show(s);

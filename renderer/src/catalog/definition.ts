@@ -1,7 +1,12 @@
 import type { ComponentDefinition, Json } from "../contract/component.domain.ts";
 import type { CatalogEntry } from "./contract.domain.ts";
 
+import type { Block } from "../core/model.domain.ts";
+import type { Props } from "./contract.domain.ts";
+
 export interface Registration {
+  /** Partition direct children before preparation, keeping document order. */
+  readonly layout?: (body: readonly Block[], props: Props) => Record<string, readonly Block[]>;
   readonly entry: CatalogEntry;
   readonly definition: ComponentDefinition;
 }

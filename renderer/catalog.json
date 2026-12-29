@@ -246,7 +246,7 @@
       "syntax": "both",
       "label": "title",
       "description": "A line, area or grouped bar chart with a data table.",
-      "whenToUse": "Name a dataset and its x and y columns in a scope, or supply a Markdown table. Include units in labels.",
+      "whenToUse": "Name a dataset and its x and y columns in a scope, or supply a Markdown table. Axis labels are optional. Use markerLabel to name the reference line.",
       "props": {
         "type": "object",
         "properties": {
@@ -263,6 +263,12 @@
               "area",
               "bar"
             ]
+          },
+          "markerLabel": {
+            "type": "string",
+            "description": "reference line label",
+            "minLength": 1,
+            "maxLength": 20
           },
           "data": {
             "type": "string",
@@ -287,8 +293,7 @@
               }
             },
             "required": [
-              "column",
-              "label"
+              "column"
             ],
             "additionalProperties": false
           },
@@ -311,8 +316,7 @@
                 }
               },
               "required": [
-                "column",
-                "label"
+                "column"
               ],
               "additionalProperties": false
             },
@@ -386,7 +390,7 @@
       "syntax": "directive",
       "label": "title",
       "description": "Change named inputs and follow the results in the same passage.",
-      "whenToUse": "Ask one question. Put one state fence inside the group. Every control should change an answer.",
+      "whenToUse": "Ask one question. Put one state fence inside the group. Controls follow the bound chart. Use controls=start or controls=end to move them.",
       "props": {
         "type": "object",
         "properties": {
@@ -395,6 +399,13 @@
             "description": "question",
             "minLength": 1,
             "maxLength": 120
+          },
+          "controls": {
+            "type": "string",
+            "enum": [
+              "start",
+              "end"
+            ]
           }
         },
         "required": [

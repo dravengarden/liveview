@@ -9,7 +9,7 @@ export function input(props: Json): Results {
 }
 export function format(item: Item, value: unknown, empty: string): string {
   if (typeof value !== "number" || !(Math.abs(value) <= 1e15)) return empty;
-  const digits = item.digits ?? 0;
+  const number = item.digits === undefined ? String(value) : value.toFixed(item.digits);
   const unit = item.unit ?? "";
-  return value.toFixed(digits) + (unit && !/^[%×]/.test(unit) ? " " : "") + unit;
+  return number + (unit && !/^[%×]/.test(unit) ? " " : "") + unit;
 }

@@ -171,7 +171,9 @@ export function createCatalog(syntax: Syntax, registrations: readonly Registrati
             }
             const slots: Record<string, readonly Block[]> = {};
             const first = content[0];
-            if (entry.content?.accepts === "media") {
+            const layout = registry.get(name)?.layout;
+            if (layout) Object.assign(slots, layout(content, input));
+            else if (entry.content?.accepts === "media") {
               const diagram = first?.kind === "component" && registry.get(first.name)?.entry.sourceFence;
               if (first && first.kind !== "image" && !diagram) {
                 add(line, { code: "wrong-content", message: "Expected one image or diagram before the caption." });
