@@ -14,8 +14,8 @@ import { checkSession, noteSessionRequired, sessionState } from "@/session.ts";
 import { emitServerSettingPush } from "@/syncBackends.ts";
 import { flushSyncQueue } from "@/syncQueue.ts";
 import { dispatchChapterReady } from "@/syncStore.ts";
-import type { WsMessage } from "@/types/protocol.domain";
 import { webSocketUrl } from "@/webSocketUrl.ts";
+import { type LiveMessage, parseLiveMessage } from "./live-message.ts";
 import type { LiveUpdateHandlers } from "./sync.service.ts";
 
 /** The server ended the socket because its session ended. */
@@ -29,6 +29,35 @@ export function openLiveUpdates(
   let stopped = false;
   let activeSocket: WebSocket | null = null;
   let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
+
+  const receive = (message: LiveMessage): void => {
+    switch (message.type) {
+      case "chapter-ready":
+        dispatchChapterReady(message);
+        return;
+      case "AppVersion":
+        // SERVER PUSH: the server announces its current app-bundle version on
+        // connect (and a deploy = restart = reconnect = a fresh push). TS
+        // probes /app-dist, putFromUrl + activate, then reloads silently.
+        // Off the native shell runOtaCheck is a no-op.
+        void runOtaCheck();
+        return;
+      case "ContentUpdate":
+        onContentUpdate(message.path, message.lang, message.file_type, message.content);
+        return;
+      case "TreeUpdate":
+        onTreeUpdate(message.tree);
+        return;
+      case "SettingUpdate":
+        // Live cross-device settings push: feed the value to any mirrored
+        // store subscribed on this key (it re-reconciles). The client also
+        // sees the echo of its OWN PUT here — that's a no-op (remote == local).
+        emitServerSettingPush(message.key, message.value);
+        return;
+      case "LibraryUpdate":
+        dispatchLibraryUpdate(message.revision);
+    }
+  };
 
   const connect = (): void => {
     // Signed out: the server would refuse the socket. Signing in connects again.
@@ -57,52 +86,12 @@ export function openLiveUpdates(
       // here — a deploy = server restart = reconnect = fresh AppVersion push.
     };
 
-    ws.onmessage = (event: MessageEvent<string>) => {
+    ws.onmessage = (event: MessageEvent<unknown>) => {
       if (stopped || activeSocket !== ws) return;
-      try {
-        // The audio worker pushes a lower-cased `chapter-ready` (not part of the
-        // WsMessage union) when a chapter's audio finishes baking.
-        const raw = JSON.parse(event.data) as
-          & { type?: string }
-          & Record<
-            string,
-            string
-          >;
-        if (raw.type === "chapter-ready") {
-          dispatchChapterReady({
-            book: raw["book"] ?? "",
-            rendition: raw["rendition"] ?? "",
-            lang: raw["lang"] ?? "",
-            path: raw["path"] ?? "",
-          });
-          return;
-        }
-        const msg = raw as unknown as WsMessage;
-        if (msg.type === "AppVersion") {
-          // SERVER PUSH: the server announces its current app-bundle version on
-          // connect (and a deploy = restart = reconnect = a fresh push). TS
-          // probes /app-dist, putFromUrl + activate, then reloads silently.
-          // Off the native shell runOtaCheck is a no-op.
-          void runOtaCheck();
-        } else if (msg.type === "ContentUpdate") {
-          onContentUpdate(
-            msg.path,
-            msg.lang,
-            msg.file_type,
-            msg.content,
-          );
-        } else if (msg.type === "TreeUpdate") {
-          onTreeUpdate(msg.tree);
-        } else if (msg.type === "SettingUpdate") {
-          // Live cross-device settings push: feed the value to any mirrored
-          // store subscribed on this key (it re-reconciles). The client also
-          // sees the echo of its OWN PUT here — that's a no-op (remote == local).
-          emitServerSettingPush(msg.key, msg.value);
-        } else if (msg.type === "LibraryUpdate") {
-          dispatchLibraryUpdate(msg.revision);
-        }
-      } catch (e) {
-        console.error("Failed to parse WebSocket message:", e);
+      const parsed = parseLiveMessage(event.data);
+      if (parsed.kind === "message") receive(parsed.message);
+      else if (parsed.kind === "malformed") {
+        console.error("Failed to parse WebSocket message:", parsed.cause);
       }
     };
 
