@@ -21,15 +21,35 @@ type Words = typeof labels.en;
 // Only the pinned engine's checked SVG comes here. Keep the tree structural so
 // the same view works with the HTML writer and hosts that consume hast directly.
 const shapes = new Set(["svg", "g", "rect", "line", "path", "circle", "ellipse", "polygon", "polyline", "text", "tspan", "title", "desc", "defs"]);
-function shape(node: DefaultTreeAdapterTypes.ChildNode): Node {
+// Only fixed publisher rules can enter a style element. Zero specificity keeps
+// the drawing responsive to the host without depending on a page stylesheet.
+const paint = {
+  "dg-box": { fill: "var(--doc-_mb)", stroke: "var(--doc-_nb)", "stroke-width": "var(--doc-_sw)", filter: "var(--doc-_ds)" },
+  "dg-tip": { fill: "none", stroke: "var(--doc-_ah)", "stroke-linejoin": "round" },
+} as const;
+const rules = Object.entries(paint).map(([key, attrs]) => ({
+  key,
+  entries: Object.entries(attrs),
+  css: ":where(.dg-svg ." + key + "){" + Object.entries(attrs).map(([name, value]) => name + ":" + value).join(";") + "}",
+}));
+function shape(node: DefaultTreeAdapterTypes.ChildNode, used: Set<string>): Node {
   if ("value" in node) return { type: "text", value: node.value };
   if (!("tagName" in node) || !shapes.has(node.tagName)) throw new Error("Unexpected diagram element");
   const attrs: Record<string, string> = {};
   for (const { name, value, prefix } of node.attrs) {
     if (/^(?:on|id$|href$|src$)/i.test(name) || /(?:url\s*\(|@import)/i.test(value)) throw new Error("Unexpected diagram attribute");
+    if (name === "data-id") continue;
     attrs[prefix ? `${prefix}:${name}` : name] = value;
   }
-  return element(node.tagName, attrs, node.childNodes.map(shape));
+  const rule = node.tagName === "rect" ? rules[0] : node.tagName === "path" ? rules[1] : undefined;
+  if (rule && rule.entries.every(([name, value]) => attrs[name] === value)) {
+    used.add(rule.css);
+    for (const [name] of rule.entries) delete attrs[name];
+    attrs["class"] = attrs["class"] ? attrs["class"] + " " + rule.key : rule.key;
+  }
+  const children = node.childNodes.map(child => shape(child, used));
+  if (node.tagName === "svg" && used.size) children.unshift(element("style", { "data-chrome": "" }, [...used].join("")));
+  return element(node.tagName, attrs, children);
 }
 
 export const view: ComponentDefinition["view"] = ({ root, data, labels }) => {
@@ -39,7 +59,7 @@ export const view: ComponentDefinition["view"] = ({ root, data, labels }) => {
   // SAFETY: both language tables have this shape.
   const words = labels as Words;
   const controls = Object.fromEntries(Object.entries(words.viewer).map(([key, value]) => [`data-${key.toLowerCase()}`, value]));
-  const drawings = parseFragment((drawn.narrow ?? "") + drawn.wide).childNodes.map(shape);
+  const drawings = parseFragment((drawn.narrow ?? "") + drawn.wide).childNodes.map(node => shape(node, new Set()));
   return element("figure", { ...root, class: ["dg", root["class"]].filter(Boolean).join(" "), "data-component": "diagram@1", ...controls },
     element("div", { class: "dg-stage", tabindex: 0, role: "group", "aria-label": words.kinds[drawn.diagram] }, drawings),
     element("p", { class: "dg-alt" }, drawn.text),

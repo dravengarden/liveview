@@ -26,10 +26,11 @@ The next step replaces the file.
 
 A line, area or grouped bar chart with a data table.
 
-Name a dataset and its x and y columns in a scope, or supply a Markdown table. Include units in labels.
+Name a dataset and its x and y columns in a scope, or supply a Markdown table. Axis labels are optional. Use markerLabel to name the reference line.
 
 - `title` (string, required) what the chart shows
 - `type` (line, area, bar, required)
+- `markerLabel` (string) reference line label
 - `data` (string) dataset
 - `x` (object)
 - `y` (array)
@@ -67,9 +68,10 @@ flowchart LR
 
 Change named inputs and follow the results in the same passage.
 
-Ask one question. Put one state fence inside the group. Every control should change an answer.
+Ask one question. Put one state fence inside the group. Controls follow the bound chart. Use controls=start or controls=end to move them.
 
 - `title` (string, required) question
+- `controls` (start, end)
 
 ### A slider
 

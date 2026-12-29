@@ -308,6 +308,7 @@
             pkgs.cargo-machete
             pkgs.rust-analyzer
             pkgs.just
+            pkgs.gnutar # deterministic renderer archive
             pkgs.util-linux
             vasco.packages.${system}.default
             pkgs.jq

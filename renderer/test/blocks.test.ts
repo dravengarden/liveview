@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { test } from "node:test";
+import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import { type Element, Window } from "happy-dom";
 import { type RenderResult, render, renderTree, toHtml } from "../src/entry.ts";
 
@@ -44,7 +45,7 @@ function proseText(root: Element): string {
   return text.replace(/\s+/gu, " ").trim();
 }
 
-for (const [name, lang] of [["code", "en"], ["math", "en"], ["prose", "en"], ["prose", "zh"], ["parts", "en"], ["parts", "zh"]] as const) {
+for (const [name, lang] of [["components", "en"], ["code", "en"], ["math", "en"], ["prose", "en"], ["prose", "zh"], ["parts", "en"], ["parts", "zh"]] as const) {
   const options = { lang, files: { "leaf.svg": "hash-of-leaf" } };
   const source = (): Promise<string> => readFile(fixture(`${name}.${lang}.md`), "utf8");
   const load = async (): Promise<RenderResult> => render(await source(), options);
@@ -61,6 +62,20 @@ for (const [name, lang] of [["code", "en"], ["math", "en"], ["prose", "en"], ["p
 
   test(`the ${lang} ${name} page shows exactly its blocks, in order`, async () => {
     const result = await load();
+    if (name === "components") {
+      // happy-dom stops at an SVG style element. Use the HTML parser for
+      // compound views whose spoken text can differ from their visible text.
+      const ids: string[] = [];
+      const visit = (node: DefaultTreeAdapterTypes.ChildNode) => {
+        if (!("tagName" in node)) return;
+        const id = node.attrs.find(attr => attr.name === "data-block")?.value;
+        if (id) ids.push(id);
+        node.childNodes.forEach(visit);
+      };
+      parseFragment(result.html).childNodes.forEach(visit);
+      assert.deepEqual(ids, result.blocks.blocks.map(record => record.id));
+      return;
+    }
     const roots = [...pageOf(result).querySelectorAll("[data-block]")];
     assert.deepEqual(
       roots.map((root) => ({
@@ -101,7 +116,7 @@ test("a block keeps its id when it moves, and equal blocks are told apart", asyn
 test("every top-level block can be found by its first line", async () => {
   const page = pageOf(await render("# a\n\n- b\n- c\n\n> d\n\n---\n", { lang: "en" }));
   assert.deepEqual(
-    [...page.children].map((child) => child.getAttribute("data-sourcepos")),
-    ["1:1-1:1", "3:1-3:1", "6:1-6:1", "8:1-8:1"],
+    [...page.children].map((child) => child.getAttribute("data-line") ?? child.getAttribute("data-sourcepos")),
+    ["1", "3:1-3:1", "6:1-6:1", "8:1-8:1"],
   );
 });

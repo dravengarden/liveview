@@ -49,7 +49,20 @@ test("both drawings equal the prototype under concurrent preparation", async () 
     assert.equal(createHash("sha256").update(svg.replaceAll("--doc-", "--")).digest("hex"), original[name], name);
     const page = (await html(source)).replaceAll("--doc-", "--");
     const actual = [...page.matchAll(/<svg .*?<\/svg>/gs)].map(([drawing]) => drawing).join("");
-    assert.equal(actual, svg.replaceAll("--doc-", "--").replace(/<([a-z]+)([^>]*?)\/>/gi, "<$1$2></$1>"));
+    // Compare every geometry, target and word after expanding the fixed paint classes.
+    const expanded = actual.replace(/<svg .*?<\/svg>/gs, drawing => {
+      const rules = new Map([...drawing.matchAll(/:where\(\.dg-svg \.(dg-\w+)\)\{([^}]+)\}/g)]
+        .map(([, key, css]) => [key, css!.split(";").map(pair => {
+          const [property, value] = pair.split(":");
+          return ' ' + property + '="' + value + '"';
+        }).join("")]));
+      return drawing.replace(/<style data-chrome="">[^<]*<\/style>/g, "")
+        .replace(/ class="([^"]*?)(dg-box|dg-tip)"/g, (_, other: string, key: string) =>
+          (other ? ' class="' + other.trim() + '"' : "") + rules.get(key));
+    });
+    const ordered = (s: string) => s.replace(/<[a-z]+ [^>]*>/gi, tag => tag.split(" ")[0] +
+      (tag.match(/ [\w:-]+="[^"]*"/g) ?? []).sort().join("") + ">");
+    assert.equal(ordered(expanded), ordered(svg.replaceAll("--doc-", "--").replace(/ data-id="[^"]*"/g, "").replace(/<([a-z]+)([^>]*?)\/>/gi, "<$1$2></$1>")));
   }));
 });
 
@@ -184,7 +197,10 @@ test("the view puts the block's attributes on its outermost element and holds no
 });
 
 test("nothing is active, and nothing is loaded from anywhere", async () => {
-  for (const [name, source] of examples) assert.doesNotMatch(await html(source), /<script|<foreignObject|<image|<style|@import|url\(|\son\w+="|(?:href|src)="/i, name);
+  for (const [name, source] of examples) assert.doesNotMatch(await html(source), /<script|<foreignObject|<image|@import|url\(|\son\w+="|(?:href|src)="/i, name);
+  const drawing = await html(EXAMPLES.flowchart);
+  assert.match(drawing, /<style data-chrome="">:where\(\.dg-svg \.dg-/);
+  assert.doesNotMatch(drawing, /data-id=/);
   const hostile = await html('flowchart TD\n A["<img src=x onerror=alert(1)>"] --> B\n click A "javascript:alert(1)"');
   assert.doesNotMatch(hostile, /<img|<a |href=/i);
 });
