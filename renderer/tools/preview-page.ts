@@ -27,21 +27,28 @@ document.getElementById("theme").onclick = () => show(page.dataset.theme === "in
 document.getElementById("scheme").onclick = () => show(page.dataset.theme, page.dataset.colorScheme === "dark" ? "light" : "dark");
 `;
 
-/** `images` has a `data:` address for each `src` in the page that has a file. */
+export interface PreviewOptions {
+  /** A `data:` address for each `src` in the page that has a file. */
+  readonly images?: ReadonlyMap<string, string>;
+  /** Only `base.css`, to see what is left without a theme. */
+  readonly baseOnly?: boolean;
+  /** Rules of an imagined host, after the package's own. */
+  readonly hostCss?: string;
+}
+
 export async function previewPage(
   result: RenderResult,
-  images: ReadonlyMap<string, string> = new Map(),
+  { images = new Map(), baseOnly = false, hostCss = "" }: PreviewOptions = {},
 ): Promise<string> {
-  const css = await Promise.all(
-    ["document.css", "themes/ink.css"].map((name) => readFile(new URL(name, styles), "utf8")),
-  );
+  const names = baseOnly ? ["base.css"] : ["base.css", "theme.css", "ink.css"];
+  const css = await Promise.all(names.map((name) => readFile(new URL(name, styles), "utf8")));
   const { html, title, blocks, problems } = result;
   return `<!doctype html>
 <html lang="${escapeHtml(blocks.lang)}" data-theme="default" data-color-scheme="light">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title ?? "Document")}</title>
-<style>${css.join("\n")}${PAGE_CSS}</style>
+<style>${[...css, PAGE_CSS, hostCss].join("\n")}</style>
 <nav><button id="theme">Theme</button><button id="scheme">Light or dark</button></nav>
 <main><article class="doc">
 ${html.replace(/(<img src=")([^"]*)/g, (_, tag: string, src: string) => tag + (images.get(src) ?? src))}

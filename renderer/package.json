@@ -8,7 +8,9 @@
     ".": "./src/entry.ts",
     "./contract": "./src/contract/entry.ts",
     "./expression": "./src/expression/entry.ts",
-    "./styles.css": "./src/styles/document.css"
+    "./base.css": "./src/styles/base.css",
+    "./theme.css": "./src/styles/theme.css",
+    "./ink.css": "./src/styles/ink.css"
   },
   "files": [
     "src",

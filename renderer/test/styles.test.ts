@@ -32,7 +32,7 @@ function contrast(tokens: Tokens, a: string, b: string): number {
 }
 
 test("text is readable in every theme, light and dark", async () => {
-  const [base, ink] = await Promise.all([css("document.css"), css("themes/ink.css")]);
+  const [base, ink] = await Promise.all([css("theme.css"), css("ink.css")]);
   const light = tokens(base, ":where(:root)");
   const dark = new Map([...light, ...tokens(base, ':where([data-color-scheme="dark"])')]);
   const inkLight = new Map([...light, ...tokens(ink, '[data-theme="ink"]')]);
@@ -52,18 +52,80 @@ test("text is readable in every theme, light and dark", async () => {
   }
 });
 
+const FILES = ["base.css", "theme.css", "ink.css"];
+
 test("a theme sets tokens that exist, and nothing else", async () => {
-  const [base, ink] = await Promise.all([css("document.css"), css("themes/ink.css")]);
+  const [base, theme, ink] = await Promise.all([css("base.css"), css("theme.css"), css("ink.css")]);
   const properties = (sheet: string): readonly string[] =>
     [...sheet.matchAll(/^\s+([\w-]+):/gm)].map(([, name = ""]) => name);
-  const known = new Set(properties(base).filter((name) => name.startsWith("--doc-")));
+  // A token without a value of its own has a fallback where it is used.
+  const optional = [...theme.matchAll(/var\((--doc-[\w-]+),/g)].map(([, name = ""]) => name);
+  const known = new Set([...properties(theme).filter((name) => name.startsWith("--doc-")), ...optional]);
   assert.deepEqual(properties(ink).filter((name) => !known.has(name)), []);
-  const used = [...base.matchAll(/var\((--[\w-]+)/g)].map(([, name = ""]) => name);
+  const used = [...theme.matchAll(/var\((--[\w-]+)\)/g)].map(([, name = ""]) => name);
   assert.deepEqual(used.filter((name) => !known.has(name)), []);
+  const shown = new Set([...used, ...optional]);
+  // For cards, frames and callouts, which components bring.
+  const waiting = ["--doc-page", "--doc-corner", "--doc-corner-s"];
+  assert.deepEqual([...known].filter((name) => !shown.has(name) && !waiting.includes(name)), []);
+  assert.doesNotMatch(base, /var\(/);
 });
 
-test("the stylesheet loads nothing and stays cheap to scroll", async () => {
-  for (const sheet of [await css("document.css"), await css("themes/ink.css")]) {
-    assert.doesNotMatch(sheet, /@import|url\(|filter\s*:|blend-mode/);
+test("base.css has no colour, font or spacing", async () => {
+  const properties = new Set([...(await css("base.css")).matchAll(/^\s+([\w-]+):/gm)].map(([, name = ""]) => name));
+  assert.deepEqual([...properties].filter((name) => /color|background|font|margin|padding|border|line-height/.test(name)), []);
+});
+
+test("the stylesheets load nothing and stay cheap to scroll", async () => {
+  for (const sheet of await Promise.all(FILES.map(css))) {
+    assert.doesNotMatch(sheet, /@import|url\(|filter\s*:|blend-mode|!important/);
   }
+});
+
+/** A selector list, cut at the commas outside parentheses. */
+function selectors(list: string): readonly string[] {
+  let depth = 0;
+  let from = 0;
+  const found: string[] = [];
+  for (const [at, sign] of [...list].entries()) {
+    if (sign === "(") depth += 1;
+    if (sign === ")") depth -= 1;
+    if (sign === "," && depth === 0) {
+      found.push(list.slice(from, at).trim());
+      from = at + 1;
+    }
+  }
+  return [...found, list.slice(from).trim()];
+}
+
+/** What is left of a selector without its `:where(…)`, which count nothing. */
+function counted(selector: string): string {
+  const start = selector.indexOf(":where(");
+  if (start < 0) return selector.replace(/[\s>+~]+/g, " ").trim();
+  let depth = 0;
+  let end = start + ":where".length;
+  do {
+    if (selector[end] === "(") depth += 1;
+    if (selector[end] === ")") depth -= 1;
+    end += 1;
+  } while (depth > 0);
+  return counted(selector.slice(0, start) + selector.slice(end));
+}
+
+test("every rule counts as one element at most, so any class of a host wins", async () => {
+  for (const name of ["base.css", "theme.css"]) {
+    const lists = [...(await css(name)).matchAll(/([^{};]+)\{/g)].map(([, list = ""]) => list.trim())
+      .filter((list) => !list.startsWith("@"));
+    assert.ok(lists.length > 5 && lists.every((list) => list.startsWith(":where(")), name);
+    for (const selector of lists.flatMap(selectors)) {
+      const parts = counted(selector).split(" ").filter((part) => part !== "");
+      // One element, or a choice of elements; the marker of a list item is a part of it.
+      const isOne = (part: string): boolean =>
+        /^[a-z][a-z0-9]*(?:::marker)?$/.test(part) || /^:is\([a-z0-9, ]+\)$/.test(part);
+      const joined = counted(selector).replace(/,\s+/g, ",");
+      assert.ok(parts.length === 0 || isOne(joined), `${name}: ${selector} counts ${joined}`);
+    }
+  }
+  assert.equal(counted(":where(.doc:is(a)) h2"), "h2");
+  assert.equal(counted(":where(.doc) .a > b"), ".a b");
 });

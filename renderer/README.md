@@ -76,9 +76,31 @@ Each has a `level`, a stable `code`, a `message`, `line` and `column` from 1, an
 - In the page, `data-block`, `data-kind` and `data-line` are on the element. Text inside a nested `data-block`, such as a list in a list item, belongs to that block alone.
 - A change of ids, text or grammar raises `CONTRACT` and is a breaking release.
 
-## Themes
+## Styles
 
-Import `liveview-renderer/styles.css` once, and put `data-color-scheme="light"` or `"dark"` above the document. A host changes the look only by setting `--doc-*` tokens; [`document.css`](src/styles/document.css) lists them with their defaults, and [`themes/ink.css`](src/styles/themes/ink.css) is a complete example.
+The page is complete semantic HTML without any stylesheet. Two files build on it, and both are optional:
+
+| File | What it does |
+|---|---|
+| `liveview-renderer/base.css` | Keeps a document from breaking the page: wide tables and drawings scroll in their own box, images stay in the column, long words wrap. No colour, font or spacing |
+| `liveview-renderer/theme.css` | The look, on top of `base.css` |
+
+Put the blocks in an element with the class `doc`, and `data-color-scheme="light"` or `"dark"` above it. Three ways to change the look:
+
+- **Tokens.** [`theme.css`](src/styles/theme.css) lists the `--doc-*` tokens with their defaults, and [`ink.css`](src/styles/ink.css) is a complete theme made of them.
+- **Rules.** Every selector of both files counts as one element, so any rule with a class wins without `!important`, as in `.doc h2 { … }`, and so does a later rule for the element alone. A reset such as `* { margin: 0 }` does not win. The files use no `@layer`, because a rule outside every layer would beat them; you may import them into a layer of your own.
+- **Your own theme.** Leave `theme.css` out and write against the elements and the attributes below.
+
+These attributes are a public contract, like the block ids. Everything else is plain HTML elements.
+
+| Attribute | On | Meaning |
+|---|---|---|
+| `data-block`, `data-kind`, `data-line` | Every block | Its id, its kind (`prose`, `table`, `image`), and its line in the source |
+| `data-sourcepos` | Every top-level block | Its first line, as `12:1-12:1` |
+| `data-scroll` | `div` | A box that may scroll sideways. The keyboard can reach it |
+| `data-table`, `data-drawing` | The same `div` | What is in it: one `table`, or one `svg` |
+| `data-align` | `th`, `td`, `div` | `left`, `center` or `right`, if the author chose it |
+| `data-task` | `li` | `open` or `done`. Its first element is the box |
 
 ## Working on it
 
