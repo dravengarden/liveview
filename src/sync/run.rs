@@ -345,7 +345,7 @@ async fn publish(
     // V1 warns on a missing illustration. A V2 diagnostic must not prevent
     // unrelated books publishing, nor let half a book reach the reader.
     if !cfg.body_v2.is_empty() {
-        recordings::import(store, cfg.narration_dir.as_deref(), &mut corpus).await?;
+        recordings::import(store, cfg.narration_dir.as_deref(), &mut corpus).await;
     }
     let failed = &corpus.documents.failures;
     let selected;
@@ -1719,11 +1719,80 @@ mod tests {
         assert_eq!(same.root, first.root);
         assert_eq!(same.rendered, 0);
         fs::write(dir.join("one.md.json"), b"{").unwrap();
-        assert!(site.try_sync().await.is_err());
+        let incomplete = site.sync().await;
+        assert_eq!(incomplete.check_warnings, 1);
+        assert_eq!(incomplete.root, first.root);
+    }
+
+    #[tokio::test]
+    async fn recording_remux_failure_keeps_only_matching_audio_and_publishes_text() {
+        let (site, dir) = recording_site().await;
+        let url = "/api/manifest/it?body=2";
+        let track = dir.join("one.md.mp3");
+        let good = read(&track).unwrap();
+        fs::write(&track, b"ID3damaged").unwrap();
+        site.file("two.md", "Meadow");
+        let failed = site.sync().await;
+        assert_eq!(failed.check_warnings, 1);
+        let answer = recording_answer(&site, url).await;
+        assert_eq!(answer["chapters"].as_array().unwrap().len(), 2);
+        assert!(answer["chapters"][0]["document"]["recording"].is_null());
+        fs::write(&track, good).unwrap();
+        site.sync().await;
+        let original = recording_answer(&site, url).await;
+        let pair = &original["chapters"][0]["document"]["recording"];
+        assert!(pair.is_object());
+        fs::write(&track, b"ID3damaged").unwrap();
+        site.file("two.md", "Hill");
+        let retry = site.sync().await;
+        assert_eq!((retry.rendered, retry.check_warnings), (1, 1));
         assert_eq!(
-            site.store.state().await.unwrap().root_hash,
-            Some(first.root)
+            recording_answer(&site, url).await["chapters"][0]["document"]["recording"],
+            *pair
         );
+        site.file("one.md", "Cove");
+        fs::remove_file(dir.join("one.md.json")).unwrap();
+        assert_eq!(site.sync().await.rendered, 1);
+        assert!(
+            recording_answer(&site, url).await["chapters"][0]["document"]["recording"].is_null()
+        );
+    }
+
+    #[tokio::test]
+    async fn recording_repair_drops_either_missing_object_or_registration() {
+        for part in ["bundle", "sound"] {
+            for registration in [false, true] {
+                let (mut site, _) = recording_site().await;
+                let first = site.sync().await;
+                let url = "/api/manifest/it?body=2";
+                let answer = recording_answer(&site, url).await;
+                let hash = answer["chapters"][0]["document"]["recording"][part]["hash"]
+                    .as_str()
+                    .unwrap();
+                if registration {
+                    sqlx::query("DELETE FROM assets WHERE content_hash = ?1")
+                        .bind(hash)
+                        .execute(site.store.db().pool())
+                        .await
+                        .unwrap();
+                } else {
+                    site.store.files().delete(hash).await.unwrap();
+                }
+                site.cfg.narration_dir = None;
+                site.cfg.repair = true;
+                let repaired = site.sync().await;
+                assert_eq!(
+                    repaired.check_warnings, 1,
+                    "{part} registration={registration}"
+                );
+                assert_eq!(repaired.rendered, 0);
+                assert_ne!(first.root, repaired.root);
+                let page = &recording_answer(&site, url).await["chapters"][0]["document"];
+                assert!(page["recording"].is_null());
+                assert!(page["hash"].is_string());
+                assert_eq!(site.sync().await.check_warnings, 0);
+            }
+        }
     }
 
     #[tokio::test]

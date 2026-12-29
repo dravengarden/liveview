@@ -189,6 +189,10 @@ unit's `block` and `blockHash` MUST match one block's `id` and `hash`.
 A mismatch MUST publish the text without the recording and name the
 chapter in a warning. A supplied directory replaces the recording set.
 Without one, an existing recording survives while its blocks match.
+A recording failure MUST warn with the chapter and allow text publication.
+When an import fails, keep the previous pair only if it still matches.
+Reuse requires both registered objects to exist, including during repair.
+A missing object or registration drops both references with a warning.
 
 The publisher MUST remux the MP3 into CAF without re-encoding. Only
 the version 2 document in the book manifest and DAG carries `recording`
@@ -200,6 +204,8 @@ Import MUST leave ordinary speech, its jobs, voice and marks independent.
 
 - Verified-by: `test:src/sync/run.rs::recording_uses_caf_and_is_backed_up_with_its_bundle`
 - Verified-by: `test:src/sync/run.rs::recording_survives_ordinary_synthesis`
+- Verified-by: `test:src/sync/run.rs::recording_remux_failure_keeps_only_matching_audio_and_publishes_text`
+- Verified-by: `test:src/sync/run.rs::recording_repair_drops_either_missing_object_or_registration`
 - Verified-by: `test:src/sync/run.rs::recording_never_replaces_legacy_marks_even_after_rollback`
 - Verified-by: `test:src/sync/run.rs::recording_rejects_a_stale_unit_and_keeps_publishing_text`
 - Verified-by: `test:src/sync/run.rs::default_publication_preserves_every_object_and_script`
