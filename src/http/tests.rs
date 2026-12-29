@@ -17,7 +17,7 @@ use std::sync::Arc;
 use tokio::sync::{RwLock, broadcast};
 use tower::ServiceExt;
 
-pub(super) fn state_over(
+pub(crate) fn state_over(
     store: Arc<dyn ContentStore>,
     obj: Arc<dyn BlobStore>,
     catalog: Catalog,
@@ -43,11 +43,11 @@ pub(super) fn state_over(
     })
 }
 
-pub(super) fn app(state: SharedState) -> Router {
+pub(crate) fn app(state: SharedState) -> Router {
     build_app_with_policy(state, HttpPolicy::parse(None, None).unwrap())
 }
 
-pub(super) async fn get(app: &Router, uri: &str, headers: &[(HeaderName, &str)]) -> Response {
+pub(crate) async fn get(app: &Router, uri: &str, headers: &[(HeaderName, &str)]) -> Response {
     let mut request = axum::http::Request::get(uri);
     for (name, value) in headers {
         request = request.header(name, *value);
@@ -58,7 +58,7 @@ pub(super) async fn get(app: &Router, uri: &str, headers: &[(HeaderName, &str)])
         .unwrap()
 }
 
-pub(super) async fn body_bytes(response: Response) -> Vec<u8> {
+pub(crate) async fn body_bytes(response: Response) -> Vec<u8> {
     axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap()

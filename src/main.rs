@@ -104,8 +104,13 @@ fn main() {
         .unwrap_or_else(|| tokio::runtime::Runtime::new().expect("Failed to create tokio runtime"));
 
     match cli.command.clone() {
-        Some(Command::Render { files, lang, jobs }) => {
-            let success = rt.block_on(content::document::run(files, lang, jobs.get()));
+        Some(Command::Render {
+            files,
+            lang,
+            jobs,
+            body_v2,
+        }) => {
+            let success = rt.block_on(content::document::run(files, lang, jobs.get(), body_v2));
             if !success {
                 std::process::exit(1);
             }

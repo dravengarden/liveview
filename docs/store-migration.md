@@ -138,3 +138,58 @@ A name in `objects/` is the BLAKE3 hash of the file, except for the type
 `application/vnd.liveview.body+gzip` in `assets`: there it is the hash of the
 content before compression. A name with a suffix is derived from the object
 before the first dot.
+
+## Chapter bodies
+
+By default `liveview sync` publishes version 1. Repeat `--body-v2 SLUG` for
+each book that should also have version 2. Each run declares the full set.
+Use the same corpus and other sync flags as before. A document error aborts
+the entire publish, including any other books in the same batch. No reader
+sees a partial book. Unreferenced objects are eligible for normal collection.
+
+The table layout and SQLite user version stay the same. In a selected text
+Markdown row, `body_hash` still names version 1. The existing `body_version`
+is 2 and `resources` maps logical names to registered hashes. Its `body` entry
+names version 2. Other keys name `client.js`, `style.css`, optional `math.css`
+and `image:<decoded relative path>`. Fonts are inside the CSS. The body hash
+enters the Merkle leaf kind. The script hash, version 1 pack, spoken text,
+units and audio addresses keep their existing rules.
+
+A reader opts in with `?body=2` on `/api/root`, `/api/dag`, `/api/sizes`,
+`/api/manifest/<slug>` and `/api/file`. Use the returned opaque root and ETag
+for that capability only. On books without a second representation the
+reader still gets the old answer. A version 2 DAG text entry has `v: 2`, a
+hash, compressed byte count, immutable URL and a `resources` array. The
+per-book manifest carries the same data in `document`. Each dependency has
+a name, hash, byte count, MIME type and URL. Follow the supplied URLs,
+including the body capability on the immutable URL. Fetch shared files once
+per hash. Existing packs carry version 1, so a pack hit cannot satisfy a
+version 2 address.
+
+The uncompressed JSON envelope contains `v`, `source`, `page` and `resources`.
+The page is the exact renderer result, including HTML, outline, problems and
+`blocks.contract`. Match image paths to the resource names above for their
+dimensions and hashes. Verify the uncompressed body before storing it. Keep
+the old chapter available until every dependency of the new one is stored.
+For a self-contained file, compare the response to the single line from
+`liveview render --body-v2 --lang en chapter.md` including the line terminator.
+This inspection command resolves images only beneath the chapter directory.
+
+### Export and restore
+
+The database snapshot and both directories in the backup procedure include
+both representations. Export the snapshot's file list with
+`sqlite3 -readonly snapshot.db < src/store/sql/export-references.sql`.
+Every row names a folder, hash and MIME type or script. A `MISSING` registration
+or absent file fails verification. For both `application/vnd.liveview.body+gzip`
+and `application/vnd.liveview.body+gzip; version=2`, hash the decompressed
+bytes. Copy the matching database and objects together on restore.
+
+### Rollback
+
+Run the new sync with the same inputs and remove the flag for each book
+being rolled back. To revert the binary, omit all such flags, confirm
+`SELECT count(*) FROM chapters WHERE body_version = 2` returns zero, then
+install the preceding SQLite release. No schema migration or audio rebuild
+is required. The next collection after the grace period removes the extra
+objects. A restore to PostgreSQL still follows the earlier migration procedure.

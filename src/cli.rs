@@ -52,6 +52,9 @@ pub struct Cli {
 pub enum Command {
     /// Render local Markdown to JSON lines, one page and block list per file.
     Render {
+        /// Print the publishable version 2 envelope. Images must be beneath the file's directory.
+        #[arg(long)]
+        body_v2: bool,
         /// Override the document language (defaults to en, or zh under zh/).
         #[arg(long)]
         lang: Option<String>,
@@ -343,6 +346,11 @@ pub struct SyncArgs {
         default_value_t = false
     )]
     pub pregen_text_audio: bool,
+
+    /// Also publish version 2 text for this book slug. Repeat for each book.
+    /// Every sync declares the complete set. Omit a book to revert to version 1.
+    #[arg(long, value_name = "SLUG")]
+    pub body_v2: Vec<String>,
 
     /// Bump to force a full re-render (renderer upgrade).
     /// 2: CJK soft line breaks no longer render as spaces.

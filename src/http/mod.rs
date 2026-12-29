@@ -20,7 +20,7 @@ pub(crate) mod reading;
 pub(crate) mod sign_in;
 pub(crate) mod speech_api;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use apm::*;
 pub(crate) use chapter::*;

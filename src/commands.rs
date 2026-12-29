@@ -49,6 +49,7 @@ pub(crate) async fn run_sync(args: cli::SyncArgs) -> Result<(), String> {
     let resolved = resolve_config(args.config.as_deref())?;
     let cfg = sync::run::SyncCfg {
         store: args.store.dir,
+        body_v2: args.body_v2.into_iter().collect(),
         tts_voice: args.tts_voice,
         text_audio: args.pregen_text_audio,
         render_version: args.render_version,
@@ -59,6 +60,7 @@ pub(crate) async fn run_sync(args: cli::SyncArgs) -> Result<(), String> {
     tracing::info!(
         books = report.books,
         put = report.put,
+        rendered = report.rendered,
         enqueued = report.enqueued,
         skipped = report.skipped,
         stale_audio = report.stale_audio,
@@ -166,7 +168,12 @@ async fn compare_dag(store: &SqliteStore, file: &Path) -> Result<dag_check::Skip
         speech_command(),
         None,
     );
-    let response = api_dag(axum::extract::State(state), HeaderMap::new()).await;
+    let response = api_dag(
+        axum::extract::State(state),
+        axum::extract::Query(BodyQuery::default()),
+        HeaderMap::new(),
+    )
+    .await;
     let after = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .map_err(|e| e.to_string())?;

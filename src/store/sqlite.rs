@@ -108,7 +108,7 @@ impl SqliteStore {
     }
 
     /// Store an object whose name is already known.
-    pub(super) async fn put_packed(&self, packed: Packed, mime: &str) -> Result<String, String> {
+    pub(crate) async fn put_packed(&self, packed: Packed, mime: &str) -> Result<String, String> {
         let Packed { hash, bytes } = packed;
         self.upsert_asset(&hash, mime, bytes.len() as i64).await?;
         self.files.put_if_absent(&hash, bytes, mime).await?;
@@ -206,6 +206,41 @@ fn decode<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
 
 #[async_trait]
 impl ContentStore for SqliteStore {
+    async fn has_documents(&self) -> Result<bool, String> {
+        Ok(self
+            .db
+            .row::<(i64,)>(statement("has_documents"))
+            .await?
+            .is_some())
+    }
+    async fn document_hash(
+        &self,
+        book: &str,
+        rendition: &str,
+        lang: &str,
+        path: &str,
+        fallback: &str,
+    ) -> Result<Option<String>, String> {
+        let row: Option<(Option<String>,)> = self
+            .db
+            .row(
+                statement("document_hash")
+                    .chapter(book, rendition, lang, path)
+                    .bind(fallback),
+            )
+            .await?;
+        Ok(row.and_then(|r| r.0))
+    }
+
+    async fn document_resources(
+        &self,
+        book: Option<&str>,
+    ) -> Result<Vec<super::model::DocumentResource>, String> {
+        self.db
+            .rows(statement("document_resources").bind(book))
+            .await
+    }
+
     async fn preparation_status(&self, paused: Option<bool>) -> Result<serde_json::Value, String> {
         self.prepared(paused).await
     }

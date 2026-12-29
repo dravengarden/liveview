@@ -694,7 +694,12 @@ async fn verify(store: &SqliteStore, export: &Path, all: &Export) -> Result<(), 
         if table.name == "assets" {
             // Bodies, trees and packs are objects only in the new store.
             stored.retain(|_, values| {
-                let own = [bodies::BODY_MIME, bodies::TREE_MIME, bodies::PACK_MIME];
+                let own = [
+                    bodies::BODY_MIME,
+                    bodies::DOCUMENT_MIME,
+                    bodies::TREE_MIME,
+                    bodies::PACK_MIME,
+                ];
                 !matches!(&values[1], Value::Text(mime) if own.contains(&mime.as_str()))
             });
         }

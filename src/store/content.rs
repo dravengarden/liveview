@@ -28,6 +28,26 @@ use crate::store::scripts::speech_texts;
 /// renders on demand. Object-safe (`Arc<dyn ContentStore>`).
 #[async_trait]
 pub trait ContentStore: Send + Sync {
+    async fn has_documents(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+    /// A lookup in the publication index. Never opens either body.
+    async fn document_hash(
+        &self,
+        _book: &str,
+        _rendition: &str,
+        _lang: &str,
+        _path: &str,
+        _fallback: &str,
+    ) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    async fn document_resources(
+        &self,
+        _book: Option<&str>,
+    ) -> Result<Vec<super::model::DocumentResource>, String> {
+        Ok(Vec::new())
+    }
     async fn preparation_status(&self, _paused: Option<bool>) -> Result<serde_json::Value, String> {
         Err("Automatic preparation is unavailable in preview".into())
     }

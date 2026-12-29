@@ -11,6 +11,8 @@
 //! The root names the whole corpus: it is the root of a Merkle DAG over all
 //! content and catalog metadata.
 
+mod documents;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -46,6 +48,7 @@ const ATTEMPTS: usize = 5;
 pub struct SyncCfg {
     /// The store directory.
     pub store: PathBuf,
+    pub body_v2: HashSet<String>,
     pub tts_voice: Option<String>,
     /// Name the voice of the TEXT read-aloud in the deploy root too, not only the
     /// one of audiobooks. It has no other effect: the audio switch of a book
@@ -66,6 +69,7 @@ pub struct SyncCfg {
 pub struct SyncReport {
     pub books: usize,
     pub put: usize,
+    pub rendered: usize,
     /// Chapters queued for the worker in the server.
     pub enqueued: usize,
     /// `--repair` only: chapters that were looked at and are still right.
@@ -105,6 +109,7 @@ struct Artwork {
 /// The corpus as read from disk. It stays the same while a run decides again.
 #[derive(Default)]
 struct Corpus {
+    documents: documents::Publication,
     /// By (book, rendition, language), path-ordered.
     files: HashMap<(String, String, String), Vec<SourceFile>>,
     /// By book.
@@ -324,7 +329,8 @@ async fn publish(
         .finish_garbage(lease)
         .await
         .unwrap_or_else(|error| cleanup_failed(&error));
-    let corpus = scan(store, resolved).await?;
+    let mut corpus = scan(store, resolved).await?;
+    corpus.documents = documents::prepare(store, resolved, cfg, &corpus).await?;
     if corpus.check_warnings > 0 {
         tracing::warn!(
             "content check: {} diagnostic(s) across the corpus \
@@ -516,6 +522,7 @@ impl<'a> Run<'a> {
     ) -> Result<(Changes, Target, SyncReport), String> {
         let mut report = SyncReport {
             books: self.resolved.books.len(),
+            rendered: self.corpus.documents.rendered,
             check_warnings: self.corpus.check_warnings,
             ..Default::default()
         };
@@ -562,6 +569,7 @@ impl<'a> Run<'a> {
                 ));
             }
         }
+        self.corpus.documents.apply(&leaves, &mut changes);
         report.deleted = changes.drop_chapters.len();
         if seen.root_hash.as_ref() == Some(&dag.root)
             && !(changes.chapters.is_empty() && changes.drop_chapters.is_empty())
@@ -785,7 +793,14 @@ impl<'a> Run<'a> {
                         let read_aloud = cfg.text_audio
                             && rendition.kind == RenditionKind::Text
                             && file.file_type == FileType::Markdown;
-                        let leaf_kind = if is_book {
+                        let leaf_kind = if let Some(hash) = corpus.documents.hash(&leaf_path(
+                            &book.slug,
+                            kind,
+                            &edition.lang,
+                            &file.rel,
+                        )) {
+                            format!("text:{hash}")
+                        } else if is_book {
                             format!("audio:{version}:{}:{encoding}", voice())
                         } else if read_aloud {
                             format!("text:{version}:tts:{}:{encoding}", voice())
@@ -1262,6 +1277,7 @@ mod tests {
         async fn new(files: &[(&str, &str)]) -> Self {
             let dir = tempfile::tempdir().unwrap();
             let cfg = SyncCfg {
+                body_v2: HashSet::new(),
                 store: dir.path().join("store"),
                 tts_voice: Some("en-US-AriaNeural".into()),
                 text_audio: false,
@@ -1321,6 +1337,209 @@ mod tests {
             let row = self.store.get_chapter("it", "text", &row.lang, name).await;
             row.unwrap().and_then(|row| row.markdown)
         }
+    }
+
+    #[tokio::test]
+    async fn default_publication_preserves_every_object_and_script() {
+        use sha2::{Digest, Sha256};
+        let site = Site::new(&[
+            ("00.md", "# One\n\nhello"),
+            ("01.md", "# Two\n\nworld"),
+            ("pic.png", "not really an image"),
+        ])
+        .await;
+        let first = site.sync().await;
+        // Recorded with the version 1 publisher, including compressed bytes.
+        assert_eq!(
+            first.root,
+            "33dbcfd157e6363b0cf886ef3465ca849003bbdeba7faabad7a57dc16e6c3065"
+        );
+        let mut digest = Sha256::new();
+        for folder in ["objects", "scripts"] {
+            let mut paths = Vec::new();
+            for dir in fs::read_dir(site.cfg.store.join(folder)).unwrap() {
+                for file in fs::read_dir(dir.unwrap().path()).unwrap() {
+                    paths.push(file.unwrap().path());
+                }
+            }
+            paths.sort();
+            for path in paths {
+                digest.update(path.file_name().unwrap().as_encoded_bytes());
+                digest.update(fs::read(path).unwrap());
+            }
+        }
+        assert_eq!(
+            digest
+                .finalize()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<Vec<_>>()
+                .join(""),
+            "ff59e279912ee08a5e6f67eab96bb65c0aee778cdd805d495a8a914c882e2f73"
+        );
+        assert!(!site.store.has_documents().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn both_readers_share_speech_but_only_one_gets_the_new_body() {
+        use crate::http::tests::{app, body_bytes, get, state_over};
+        use crate::server::catalog::Catalog;
+        use crate::store::bodies::{DOCUMENT_MIME, gunzip, hash_of};
+        use std::sync::Arc;
+        let mut site = Site::new(&[
+            ("one.md", "# First\n\n$x$\n\n![Blue](pic.png)"),
+            ("other.md", "# Other"),
+        ])
+        .await;
+        let image = |width| {
+            image::RgbImage::new(width, 2)
+                .save(site.dir.path().join("content/pic.png"))
+                .unwrap()
+        };
+        image(3);
+        let first = site.sync().await;
+        let client = app(state_over(
+            Arc::new(site.store.clone()),
+            Arc::new(site.store.files().clone()),
+            Catalog::load(&site.store).await.unwrap(),
+            None,
+        ));
+        let fetch = async |url: &str| {
+            let response = get(&client, url, &[]).await;
+            assert_eq!(response.status(), 200, "{url}");
+            body_bytes(response).await
+        };
+        let json = async |url: &str| {
+            serde_json::from_slice::<serde_json::Value>(&fetch(url).await).unwrap()
+        };
+        let url = "/api/file?path=it/one.md";
+        let capable = "/api/file?path=it/one.md&body=2";
+        let old = fetch(url).await;
+        let dag = json("/api/dag").await;
+        assert_eq!(fetch(capable).await, old);
+        assert_eq!(json("/api/dag?body=2").await, dag);
+        let jobs = site.count("SELECT count(*) FROM speech_jobs").await;
+        let speech = async || {
+            site.store
+                .get_chapter("it", "text", "default", "one.md")
+                .await
+                .unwrap()
+                .unwrap()
+                .speech_hash
+        };
+        let original = speech().await;
+        site.cfg.body_v2.insert("it".into());
+        let next = site.sync().await;
+        assert_ne!(next.root, first.root);
+        assert_eq!((next.put, next.enqueued, next.rendered), (0, 0, 2));
+        assert_eq!(jobs, site.count("SELECT count(*) FROM speech_jobs").await);
+        assert_eq!(original, speech().await);
+        assert_eq!(fetch(url).await, old);
+        assert_eq!(fetch("/api/file?path=it/one.md&body=1").await, old);
+        let bytes = fetch(capable).await;
+        let hash = hash_of(DOCUMENT_MIME, &bytes).unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&gunzip(&bytes).unwrap()).unwrap();
+        assert_eq!(body["v"], 2);
+        assert_eq!(body["page"]["title"], "First");
+        assert_eq!(body["page"]["blocks"]["contract"], 4);
+        assert_eq!(body["page"]["outline"][0]["text"], "First");
+        let resources = body["resources"].as_array().unwrap();
+        assert_eq!(resources.len(), 4);
+        let photo = resources
+            .iter()
+            .find(|r| r["name"] == "image:pic.png")
+            .unwrap();
+        assert_eq!(
+            (photo["width"].as_u64(), photo["height"].as_u64()),
+            (Some(3), Some(2))
+        );
+        assert_eq!(body["page"]["resources"][0]["hash"], photo["hash"]);
+        let new_dag = json("/api/dag?body=2").await;
+        assert_eq!(new_dag["root"], json("/api/root?body=2").await["root"]);
+        let entry = new_dag["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["hash"] == hash)
+            .unwrap();
+        assert_eq!(fetch(entry["url"].as_str().unwrap()).await, bytes);
+        assert_eq!(
+            entry["resources"].as_array().unwrap().len(),
+            resources.len()
+        );
+        assert_eq!(
+            get(&client, &format!("/api/blob/{hash}"), &[])
+                .await
+                .status(),
+            404
+        );
+        for r in entry["resources"].as_array().unwrap() {
+            let bytes = fetch(r["url"].as_str().unwrap()).await;
+            assert_eq!(blake3::hash(&bytes).to_string(), r["hash"]);
+            assert_eq!(r["bytes"], bytes.len());
+        }
+        let sizes = json("/api/sizes?body=2").await;
+        assert_eq!(sizes["root"], new_dag["root"]);
+        assert!(sizes["text_bytes"].as_u64().unwrap() > bytes.len() as u64);
+        let book = json("/api/manifest/it?body=2").await;
+        assert_eq!(book["chapters"][0]["document"]["hash"], hash);
+        // The book update timestamp moves the shelf. The chapter addresses
+        // seen by an older reader, including speech, all stay put.
+        let chapter_entries = |value: &serde_json::Value| {
+            value["resources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["kind"] != "list")
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            chapter_entries(&json("/api/dag").await),
+            chapter_entries(&dag)
+        );
+        assert!(
+            json("/api/manifest/it").await["chapters"][0]
+                .get("document")
+                .is_none()
+        );
+        let same = site.sync().await;
+        assert_eq!(same.rendered, 0);
+        assert_eq!(same.root, next.root);
+        site.sql("UPDATE assets SET touched_at=0").await;
+        site.sync().await;
+        let backup: Vec<(String, String, String)> =
+            sqlx::query_as(include_str!("../store/sql/export-references.sql"))
+                .fetch_all(site.store.db().pool())
+                .await
+                .unwrap();
+        assert!(backup.iter().all(|(_, _, mime)| mime != "MISSING"));
+        for r in site.store.document_resources(Some("it")).await.unwrap() {
+            assert!(backup.iter().any(|(_, hash, _)| hash == &r.hash));
+            assert!(site.store.files().size(&r.hash).await.unwrap().is_some());
+        }
+        image(4);
+        let edited = site.sync().await;
+        assert_ne!(edited.root, next.root);
+        assert_eq!((edited.rendered, edited.enqueued), (1, 0));
+        assert_eq!(speech().await, original);
+        assert_ne!(fetch(capable).await, bytes);
+        let before = site.store.manifest_root().await.unwrap();
+        site.file("other.md", "# Other\n\n![Broken](absent.png)");
+        let error = site.try_sync().await.unwrap_err();
+        assert!(error.contains("other.md:3:"), "{error}");
+        assert_eq!(site.store.manifest_root().await.unwrap(), before);
+        assert_eq!(fetch(url).await, old);
+        site.file("other.md", "# Other");
+        image(3);
+        site.cfg.body_v2.clear();
+        let back = site.sync().await;
+        assert_eq!(back.root, first.root);
+        assert_eq!(fetch(capable).await, old);
+        assert!(!site.store.has_documents().await.unwrap());
+        site.sql("UPDATE assets SET touched_at=0").await;
+        site.sync().await;
+        assert!(site.store.files().size(&hash).await.unwrap().is_none());
     }
 
     #[tokio::test]

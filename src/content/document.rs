@@ -2,6 +2,8 @@
 //! complete, validated reply returns the child to the pool, so cancellation,
 //! timeout and protocol failures cannot shift later replies by one document.
 
+pub mod body;
+
 use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use std::{
@@ -65,6 +67,22 @@ struct Worker {
     output: BufReader<ChildStdout>,
 }
 
+fn sibling(name: &str) -> io::Result<PathBuf> {
+    let exe = env::current_exe()?;
+    #[cfg(test)]
+    if let Some(target) = exe.parent().and_then(Path::parent).and_then(Path::parent) {
+        return Ok(target.join("release").join(name));
+    }
+    Ok(exe.with_file_name(name))
+}
+
+pub fn assets_path() -> Result<PathBuf, String> {
+    if let Some(worker) = option_env!("LIVEVIEW_WORKER") {
+        return Ok(Path::new(worker).with_file_name("assets.json"));
+    }
+    sibling("liveview-renderer.json").map_err(|e| e.to_string())
+}
+
 fn command() -> io::Result<Command> {
     if let (Some(bun), Some(bundle)) = (option_env!("LIVEVIEW_BUN"), option_env!("LIVEVIEW_WORKER"))
     {
@@ -72,7 +90,7 @@ fn command() -> io::Result<Command> {
         command.args(["--no-env-file", "--no-install", bundle]);
         Ok(command)
     } else {
-        guarded(&env::current_exe()?.with_file_name("liveview-renderer"))
+        guarded(&sibling("liveview-renderer")?)
     }
 }
 
@@ -286,7 +304,18 @@ fn available_memory() -> usize {
     available
 }
 
-pub async fn run(files: Vec<PathBuf>, lang: Option<String>, jobs: usize) -> bool {
+pub async fn run(files: Vec<PathBuf>, lang: Option<String>, jobs: usize, body_v2: bool) -> bool {
+    let resources = if body_v2 {
+        match body::runtime() {
+            Ok((runtime, _)) => Some(runtime),
+            Err(e) => {
+                eprintln!("{e}");
+                return false;
+            }
+        }
+    } else {
+        None
+    };
     let pool = Pool::new(jobs);
     let mut success = true;
     {
@@ -309,18 +338,23 @@ pub async fn run(files: Vec<PathBuf>, lang: Option<String>, jobs: usize) -> bool
                     lang,
                     files: None,
                 };
-                pool.render(&file, request).await.map(|page| (file, page))
+                let mut page = pool.render(&file, request).await?;
+                if let Some(runtime) = &resources {
+                    page = body::inspect(&pool, &file, &source, lang, page, runtime)
+                        .await
+                        .map_err(|e| format!("{}:{e}", file.display()))?;
+                }
+                if !body_v2 {
+                    page.push(b'\n');
+                }
+                Ok::<_, String>((file, page))
             })
             .buffered(pool.permits.available_permits() * 12);
         let mut out = io::BufWriter::new(io::stdout().lock());
         while let Some(result) = results.next().await {
             match result {
                 Ok((file, bytes)) => {
-                    if let Err(e) = out
-                        .write_all(&bytes)
-                        .and_then(|()| out.write_all(b"\n"))
-                        .and_then(|()| out.flush())
-                    {
+                    if let Err(e) = out.write_all(&bytes).and_then(|()| out.flush()) {
                         eprintln!("{}: {e}", file.display());
                         success = false;
                         break;

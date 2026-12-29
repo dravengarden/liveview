@@ -3,6 +3,7 @@ use super::*;
 #[derive(serde::Deserialize)]
 pub(crate) struct FileQuery {
     pub(crate) path: String,
+    pub(crate) body: Option<String>,
     /// Language edition to read. Omitted ⇒ the book's default edition.
     pub(crate) lang: Option<String>,
     /// Reading mode (`"text"` / `"audio"`). Omitted ⇒ the book's default
@@ -138,6 +139,33 @@ pub(crate) async fn api_file(
     let Some(ctx) = resolve_req(&state, &query).await else {
         return not_found();
     };
+    if query.body.as_deref() == Some("2") {
+        match state
+            .store
+            .document_hash(
+                &ctx.slug,
+                ctx.kind.as_str(),
+                &ctx.lang,
+                &ctx.rest,
+                &ctx.default_lang,
+            )
+            .await
+        {
+            Ok(Some(hash)) => {
+                return match state.obj.get(&hash).await {
+                    Ok(bytes) => packs::gzip_response(
+                        bytes.into(),
+                        "application/json",
+                        "private, no-cache",
+                        Some(&hash),
+                    ),
+                    Err(error) => store_unavailable("document", error),
+                };
+            }
+            Ok(None) => {}
+            Err(error) => return store_unavailable("document index", error),
+        }
+    }
     let chapter = ctx.chapter(&state).await;
     let (row, served_lang) = match chapter {
         Ok(Some(x)) => x,

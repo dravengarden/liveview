@@ -160,3 +160,22 @@ problem remains part of a successful preview.
 
 - Verified-by: `test:src/content/document.rs::mismatch_refuses_input`
 - Verified-by: `test:src/content/document.rs::a_failed_document_does_not_lose_the_next_one`
+
+### req-pb0011: Two chapter representations
+
+A sync MUST publish the old representation for every book and may additionally
+publish version 2 for the text Markdown chapters of selected books. Both
+representations, the resource index and the root MUST change in the same
+fenced batch. An error in a selected document MUST abort the batch and identify
+its file and line. An unchanged chapter with unchanged dependencies MUST reuse
+its body. The body address is BLAKE3 of the exact uncompressed JSON.
+
+Only a reader explicitly requesting `body=2` may receive the new representation.
+Its manifest MUST identify the complete set of resources required by each
+chapter. The device keeps the previous complete copy until the replacement
+and all dependencies are present. The publisher MUST retain every referenced
+object and preserve narration identity across a representation change.
+See [publication and rollback](../../docs/store-migration.md#chapter-bodies).
+
+- Verified-by: `test:src/sync/run.rs::default_publication_preserves_every_object_and_script`
+- Verified-by: `test:src/sync/run.rs::both_readers_share_speech_but_only_one_gets_the_new_body`

@@ -4,6 +4,18 @@
 
 use serde::Serialize;
 
+#[derive(sqlx::FromRow)]
+pub struct DocumentResource {
+    pub book_slug: String,
+    pub rendition: String,
+    pub lang: String,
+    pub rel_path: String,
+    pub name: String,
+    pub hash: String,
+    pub bytes: i64,
+    pub mime: String,
+}
+
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct ChapterRecord {
     pub book_slug: String,

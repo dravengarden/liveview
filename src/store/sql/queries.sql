@@ -26,6 +26,31 @@ SELECT book_slug, rendition, lang, rel_path, file_type, body_hash, asset_hash, a
     marks_hash, content_hash, render_version, audio_voice, speech_hash
 FROM chapters WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4;
 
+-- A version 2 page is additional. body_hash still names the original body.
+-- Every value in resources is a registered hash, including the new body.
+-- name: has_documents
+SELECT 1 FROM chapters WHERE body_version = 2 LIMIT 1;
+
+-- name: document_states
+SELECT book_slug, rendition, lang, rel_path, content_hash, resources,
+    EXISTS(SELECT 1 FROM json_each(resources) r
+        LEFT JOIN assets a ON a.content_hash = r.value AND a.condemned_at IS NULL
+        WHERE a.content_hash IS NULL) AS missing
+FROM chapters WHERE body_version = 2;
+
+-- name: document_hash  (?1 book, ?2 rendition, ?3 lang, ?4 path, ?5 fallback)
+SELECT resources ->> 'body' FROM chapters
+WHERE book_slug = ?1 AND rendition = ?2 AND lang IN (?3, ?5) AND rel_path = ?4
+ORDER BY lang = ?3 DESC LIMIT 1;
+
+-- name: document_resources  (?1 optional book)
+SELECT c.book_slug, c.rendition, c.lang, c.rel_path, r.key AS name, r.value AS hash,
+       a.size AS bytes, a.mime
+FROM chapters c, json_each(c.resources) r
+LEFT JOIN assets a ON a.content_hash = r.value AND a.condemned_at IS NULL
+WHERE c.body_version = 2 AND (?1 IS NULL OR c.book_slug = ?1)
+ORDER BY c.book_slug, c.rendition, c.lang, c.rel_path, r.key;
+
 -- name: tree_hash  (?1 rendition)
 SELECT CASE ?1 WHEN 'text' THEN tree_text_hash WHEN 'audio' THEN tree_audio_hash END
 FROM server_state WHERE id = 1;
@@ -288,6 +313,15 @@ ON CONFLICT (book_slug, rendition, lang, rel_path) DO UPDATE SET
         THEN chapters.audio_speech_hash END,
     body_version = excluded.body_version, resources = excluded.resources,
     content_hash = excluded.content_hash, speech_hash = excluded.speech_hash;
+
+-- name: publish_documents  (?1 [[chapter key, map of name to hash]])
+UPDATE chapters SET
+    body_version = CASE WHEN j.value ->> 1 = '{}' THEN 1 ELSE 2 END,
+    resources = CASE WHEN j.value ->> 1 = '{}' THEN '[]' ELSE j.value ->> 1 END
+FROM json_each(?1) j
+WHERE (book_slug, rendition, lang, rel_path) = (
+    j.value ->> '$[0][0]', j.value ->> '$[0][1]', j.value ->> '$[0][2]', j.value ->> '$[0][3]')
+    AND (SELECT batch_ok FROM server_state WHERE id = 1) = 1;
 
 -- Another script for the same text, after an edit of its narration.
 -- name: publish_scripts  (?1 [[book, rendition, lang, path, speech hash]])
@@ -731,6 +765,7 @@ SELECT content_hash, mime, size FROM assets ORDER BY content_hash;
 -- name: import_unregistered  (D1 takes at most five terms in one compound SELECT)
 SELECT DISTINCT item.value AS hash FROM (
     SELECT json_array(body_hash, asset_hash, audio_hash, marks_hash) AS hashes FROM chapters
+    UNION ALL SELECT resources FROM chapters WHERE body_version = 2
     UNION ALL SELECT json_array(cover_hash, backdrop_hash, card_backdrop_hash, pack_hash)
         FROM books
     UNION ALL SELECT json_array(audio_hash, marks_hash) FROM speech_jobs) AS named,

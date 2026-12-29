@@ -157,3 +157,8 @@ carry source, language and optional resource hashes to the renderer. Only the
 host chooses the catalog. The worker MUST render from those inputs without
 fetching resources or reading document paths. See the
 [worker protocol](../../renderer/README.md#offline-worker).
+
+The publisher build also produces a browser module and offline CSS with
+embedded fonts. These resources MUST remain addressable independently of the
+currently installed reader. The client module records the renderer bundle
+digest so an engine change invalidates the publish cache.

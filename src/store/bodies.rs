@@ -10,6 +10,7 @@ use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use serde::{Deserialize, Serialize};
 
 pub const BODY_MIME: &str = "application/vnd.liveview.body+gzip";
+pub const DOCUMENT_MIME: &str = "application/vnd.liveview.body+gzip; version=2";
 pub const PACK_MIME: &str = "application/vnd.liveview.pack+gzip";
 pub const TREE_MIME: &str = "application/vnd.liveview.tree+gzip";
 
@@ -35,10 +36,7 @@ impl Body {
 
     pub fn pack(&self) -> Result<Packed, String> {
         let json = serde_json::to_vec(self).map_err(|error| format!("encode body: {error}"))?;
-        Ok(Packed {
-            hash: blake3::hash(&json).to_hex().to_string(),
-            bytes: gzip(&json)?,
-        })
+        pack_document(&json)
     }
 
     pub fn unpack(bytes: &[u8]) -> Result<Self, String> {
@@ -49,6 +47,13 @@ impl Body {
             other => Err(format!("body version {other} is not known")),
         }
     }
+}
+
+pub fn pack_document(json: &[u8]) -> Result<Packed, String> {
+    Ok(Packed {
+        hash: blake3::hash(json).to_hex().to_string(),
+        bytes: gzip(json)?,
+    })
 }
 
 pub fn pack_tree(json: &str) -> Result<Packed, String> {
@@ -65,7 +70,7 @@ pub fn unpack_tree(bytes: &[u8]) -> Result<String, String> {
 
 /// The name that stored bytes of this type must have.
 pub fn hash_of(mime: &str, bytes: &[u8]) -> Result<String, String> {
-    let hash = if mime == BODY_MIME {
+    let hash = if matches!(mime, BODY_MIME | DOCUMENT_MIME) {
         blake3::hash(&gunzip(bytes)?)
     } else {
         blake3::hash(bytes)

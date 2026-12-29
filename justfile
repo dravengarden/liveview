@@ -50,6 +50,7 @@ build-web: shell
 # Standalone sibling of the Cargo binary. Nix ships the JS with its pinned Bun.
 build-worker:
   bun install --frozen-lockfile
+  bun web/worker/assets.mjs "${CARGO_TARGET_DIR:-target}/release/liveview-renderer.json"
   bun build web/worker/main.ts --minify --compile --outfile "${CARGO_TARGET_DIR:-target}/release/liveview-renderer"
 
 # Build the release binary with the embedded SPA.
@@ -60,11 +61,13 @@ build: build-web build-worker
 install: build-web build-worker
   cargo install --locked --path . --features embedded
   install -m755 "${CARGO_TARGET_DIR:-target}/release/liveview-renderer" "${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin/liveview-renderer"
+  install -m644 "${CARGO_TARGET_DIR:-target}/release/liveview-renderer.json" "${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin/liveview-renderer.json"
 
 # Uninstall the Cargo binary.
 uninstall:
   cargo uninstall liveview
   rm -f "${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin/liveview-renderer"
+  rm -f "${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin/liveview-renderer.json"
 
 # Format all Rust workspaces.
 fmt:
@@ -109,7 +112,7 @@ dependencies:
   cargo machete --with-metadata app/src-tauri
 
 # Run all Rust and web tests.
-test:
+test: build-worker
   python3 -B tools/test_kokoro_timing.py
   python3 -B tools/ios-gate/test_gate.py
   cargo test --locked --all-targets
@@ -127,7 +130,7 @@ library-gate *flags: build-web
   bun tools/large-library/gate.ts {{flags}}
 
 # Only the tests of the store and of publishing; they need no service.
-test-store:
+test-store: build-worker
   cargo test --locked --bin liveview -- store:: sync::
 
 # Check the native dependency graph without requiring an Apple toolchain.

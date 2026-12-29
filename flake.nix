@@ -189,9 +189,10 @@
           export HOME=$TMPDIR
           cp -R ${webDeps}/. .
           chmod -R u+w .
+          bun web/worker/assets.mjs assets.json
           bun build web/worker/main.ts --minify --target=bun --outfile worker.js
         '';
-        installPhase = "install -Dm644 worker.js $out/worker.js";
+        installPhase = "install -Dm644 -t $out worker.js assets.json";
       };
 
       # Compile the locked dependency graph independently from application

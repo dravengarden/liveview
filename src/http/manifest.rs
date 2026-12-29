@@ -19,6 +19,7 @@ pub(crate) async fn api_tasks(State(state): State<SharedState>) -> impl IntoResp
 pub(crate) async fn api_blob(
     State(state): State<SharedState>,
     axum::extract::Path(hash): axum::extract::Path<String>,
+    Query(query): Query<BodyQuery>,
     headers: axum::http::HeaderMap,
 ) -> impl IntoResponse {
     // The bytes are content-addressed, but the MIME type comes from the asset
@@ -32,7 +33,13 @@ pub(crate) async fn api_blob(
     };
     // Text is stored as gzip. The client gets it unpacked, and those are the
     // bytes that name a body.
-    if mime == bodies::BODY_MIME || mime == bodies::TREE_MIME || mime == bodies::PACK_MIME {
+    if mime == bodies::DOCUMENT_MIME && query.body.as_deref() != Some("2") {
+        return (StatusCode::NOT_FOUND, "blob not found").into_response();
+    }
+    if matches!(
+        mime.as_str(),
+        bodies::BODY_MIME | bodies::DOCUMENT_MIME | bodies::TREE_MIME | bodies::PACK_MIME
+    ) {
         let kind = if mime == bodies::PACK_MIME {
             packs::LINES
         } else {
@@ -48,18 +55,66 @@ pub(crate) async fn api_blob(
         .unwrap_or_else(|_| (StatusCode::NOT_FOUND, "blob not found").into_response())
 }
 
+#[derive(Default, serde::Deserialize)]
+pub(crate) struct BodyQuery {
+    body: Option<String>,
+}
+
+impl BodyQuery {
+    // Keep capability-specific ETags and cached DAGs apart. With no pilot
+    // books the old root is also the complete answer for a capable client.
+    async fn root(&self, state: &AppState) -> Result<(String, bool), String> {
+        let mut root = state.store.manifest_root().await?.unwrap_or_default();
+        let enabled = self.body.as_deref() == Some("2") && state.store.has_documents().await?;
+        if enabled {
+            root.push_str(".v2");
+        }
+        Ok((root, enabled))
+    }
+}
+
+type Documents = HashMap<String, serde_json::Value>;
+
+async fn documents(state: &AppState, book: Option<&str>) -> Result<Documents, String> {
+    let mut pages = Documents::new();
+    for row in state.store.document_resources(book).await? {
+        let path = format!(
+            "{}/{}/{}/{}",
+            row.book_slug, row.rendition, row.lang, row.rel_path
+        );
+        let page = pages
+            .entry(path)
+            .or_insert_with(|| serde_json::json!({"v":2,"resources":[]}));
+        let url = format!("/api/blob/{}", row.hash);
+        if row.name == "body" {
+            page["hash"] = row.hash.into();
+            page["bytes"] = row.bytes.into();
+            page["url"] = format!("{url}?body=2").into();
+        } else {
+            page["resources"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({
+                    "name": row.name,"hash":row.hash,"bytes":row.bytes,"mime":row.mime,"url":url
+                }));
+        }
+    }
+    Ok(pages)
+}
+
 /// `GET /api/manifest/<slug>` — one book's content-addressed chapters (audio +
 /// assets) with blob sizes + audio-task status (the SW's Lane-B prefetch index +
 /// the per-chapter readiness signal). Text/HTML is Lane A, not here.
 pub(crate) async fn api_manifest_book(
     State(state): State<SharedState>,
     axum::extract::Path(slug): axum::extract::Path<String>,
+    Query(query): Query<BodyQuery>,
 ) -> impl IntoResponse {
     let chapters = match state.store.manifest_chapters(&slug).await {
         Ok(value) => value,
         Err(error) => return store_unavailable("manifest_chapters", error),
     };
-    let arr: Vec<_> = chapters
+    let mut arr: Vec<_> = chapters
         .iter()
         .map(|c| {
             serde_json::json!({
@@ -81,6 +136,17 @@ pub(crate) async fn api_manifest_book(
             })
         })
         .collect();
+    if query.body.as_deref() == Some("2") {
+        let mut pages = match documents(&state, Some(&slug)).await {
+            Ok(value) => value,
+            Err(error) => return store_unavailable("documents", error),
+        };
+        for entry in &mut arr {
+            if let Some(page) = pages.remove(&format!("{slug}/{}", entry["id"].as_str().unwrap())) {
+                entry["document"] = page;
+            }
+        }
+    }
     Json(serde_json::json!({ "slug": slug, "chapters": arr })).into_response()
 }
 
@@ -135,9 +201,13 @@ pub(crate) fn manifest_not_modified_response(root: &str) -> Response {
 /// anything change?" probe. The offline client compares this against its cached
 /// manifest's root: if equal, the whole tree is unchanged → reuse everything,
 /// skip the full `/api/dag` fetch + the per-resource rescan. One hash, no work.
-pub(crate) async fn api_root(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    let root = match state.store.manifest_root().await {
-        Ok(value) => value.unwrap_or_default(),
+pub(crate) async fn api_root(
+    State(state): State<SharedState>,
+    Query(query): Query<BodyQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let (root, _) = match query.root(&state).await {
+        Ok(value) => value,
         Err(error) => return store_unavailable("manifest_root", error),
     };
     if manifest_not_modified(&headers, &root) {
@@ -158,9 +228,13 @@ pub(crate) async fn api_root(State(state): State<SharedState>, headers: HeaderMa
 /// as `{ path, hash, kind, bytes, url }`. `hash` is the content address (cache
 /// key); `url` is where to fetch it; `bytes` drives the byte-weighted offline %.
 /// One round-trip → the client has the full content-addressed index.
-pub(crate) async fn api_dag(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    let root = match state.store.manifest_root().await {
-        Ok(value) => value.unwrap_or_default(),
+pub(crate) async fn api_dag(
+    State(state): State<SharedState>,
+    Query(query): Query<BodyQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let (root, enabled) = match query.root(&state).await {
+        Ok(value) => value,
         Err(error) => return store_unavailable("manifest_root", error),
     };
     if manifest_not_modified(&headers, &root) {
@@ -171,6 +245,14 @@ pub(crate) async fn api_dag(State(state): State<SharedState>, headers: HeaderMap
     if let Some(cached) = cache.as_ref().filter(|cached| cached.root == root) {
         return manifest_json_response(&root, cached.body.clone());
     }
+    let mut pages = if enabled {
+        match documents(&state, None).await {
+            Ok(value) => value,
+            Err(error) => return store_unavailable("documents", error),
+        }
+    } else {
+        Documents::new()
+    };
     let chapters = match state.store.dag_chapters().await {
         Ok(value) => value,
         Err(error) => return store_unavailable("dag_chapters", error),
@@ -269,10 +351,16 @@ pub(crate) async fn api_dag(State(state): State<SharedState>, headers: HeaderMap
             };
             let named = script(&c.lang).map(Script::Own).or_else(default);
             let hashes = content::answers::names(&c.content_hash, c.render_version, named);
-            resources.push(serde_json::json!({
-                "path": doc, "hash": hashes.text, "kind": "text",
-                "bytes": c.html_bytes.unwrap_or(0), "url": format!("/api/file?{q}"),
-            }));
+            if let Some(mut page) = pages.remove(&doc) {
+                page["path"] = doc.clone().into();
+                page["kind"] = "text".into();
+                resources.push(page);
+            } else {
+                resources.push(serde_json::json!({
+                    "path": doc, "hash": hashes.text, "kind": "text",
+                    "bytes": c.html_bytes.unwrap_or(0), "url": format!("/api/file?{q}"),
+                }));
+            }
             // Only markdown is read along; the endpoints refuse the rest.
             if c.file_type == "markdown" {
                 // Read-along extras, keyed off content_hash so they're stable per
@@ -520,9 +608,13 @@ pub(crate) fn encode_query_value(value: &str) -> String {
 /// dag (canonical audio uses its exact object size). The client caches this by `root` and
 /// re-fetches only when the root changes; the per-device CACHED progress is the
 /// client's own index — this endpoint is the denominator, not the numerator.
-pub(crate) async fn api_sizes(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    let root = match state.store.manifest_root().await {
-        Ok(value) => value.unwrap_or_default(),
+pub(crate) async fn api_sizes(
+    State(state): State<SharedState>,
+    Query(query): Query<BodyQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let (root, enabled) = match query.root(&state).await {
+        Ok(value) => value,
         Err(error) => return store_unavailable("manifest_root", error),
     };
     if manifest_not_modified(&headers, &root) {
@@ -546,10 +638,39 @@ pub(crate) async fn api_sizes(State(state): State<SharedState>, headers: HeaderM
     }
     let mut books: std::collections::BTreeMap<String, Agg> = std::collections::BTreeMap::new();
     let mut total = Agg::default();
+    let mut published = std::collections::HashSet::new();
+    if enabled {
+        let rows = match state.store.document_resources(None).await {
+            Ok(rows) => rows,
+            Err(error) => return store_unavailable("documents", error),
+        };
+        // Count each download once globally and once per book that uses it.
+        let mut all = std::collections::HashSet::new();
+        let mut within = std::collections::HashSet::new();
+        for row in rows {
+            let e = books.entry(row.book_slug.clone()).or_default();
+            if row.name == "body" {
+                published.insert((row.book_slug.clone(), row.rendition, row.lang, row.rel_path));
+            }
+            if all.insert(row.hash.clone()) {
+                total.text_bytes += row.bytes;
+            }
+            if within.insert((row.book_slug, row.hash)) {
+                e.text_bytes += row.bytes;
+            }
+        }
+    }
     for c in &chapters {
         let e = books.entry(c.book_slug.clone()).or_default();
         if c.file_type == "markdown" || c.file_type == "html" {
-            let b = c.html_bytes.unwrap_or(0);
+            let new = enabled
+                && published.contains(&(
+                    c.book_slug.clone(),
+                    c.rendition.clone(),
+                    c.lang.clone(),
+                    c.rel_path.clone(),
+                ));
+            let b = if new { 0 } else { c.html_bytes.unwrap_or(0) };
             e.text_bytes += b;
             e.text_count += 1;
             total.text_bytes += b;
