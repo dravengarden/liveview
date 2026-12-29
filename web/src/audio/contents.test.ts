@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { contentsAudio, contentsSnapshotScope } from "./contents.domain";
+import { contentsAudio, contentsSnapshotScope, contentsSpine } from "./contents.domain";
+import { bookAudioPlan } from "./book-plan.domain";
 import { loadContentsTree } from "./contents";
+import { audioPreloadPlan } from "./preload.domain";
 import type { TreeNode } from "@/types/content.domain";
 import { selectPreferredVoice, type ChapterVoices } from "./voice-model.domain";
 
@@ -61,4 +63,26 @@ test("title snapshots synchronously supply language and voice-specific durations
   assert.equal(contentsAudio(tree, "en", "bella", "heart", "book/one.md").get("book/one.md")?.seconds, 92.345);
   assert.equal(contentsAudio(tree, "fr", null).size, 0);
   assert.equal(contentsAudio([{ name: "Old", path: "old", is_dir: false, children: [] }], "en", null).size, 0);
+});
+
+test("the chapters are counted in the whole book, not only among those with audio", () => {
+  const chapter = (path: string, audio?: TreeNode["audio"]): TreeNode => ({
+    name: path, path, is_dir: false, children: [], ...(audio ? { audio } : {}),
+  });
+  const heard = (path: string): TreeNode => chapter(path, {
+    en: {
+      id: path,
+      default_voice: "heart",
+      voices: [{ id: "heart", label: "Heart", status: "ready", audio_hash: path, marks_hash: "m", bytes: 1 }],
+    },
+  });
+  // The open chapter and the one after it have no audio.
+  const tree: TreeNode[] = [heard("book/1.md"), {
+    name: "Part", path: "book/part", is_dir: true, children: [chapter("book/part/2.md"), chapter("book/part/3.md")],
+  }, heard("book/4.md"), heard("book/5.md")];
+  const plan = bookAudioPlan(contentsSpine(tree), contentsAudio(tree, "en", null), "book/part/2.md");
+  assert.deepEqual(plan.paths, ["book/1.md", "book/part/2.md", "book/part/3.md", "book/4.md", "book/5.md"]);
+  const { order, later } = audioPreloadPlan(plan.paths, plan.focus, "book", true);
+  assert.deepEqual(order, ["book/part/2.md", "book/part/3.md", "book/4.md"]);
+  assert.deepEqual([...later].sort(), ["book/1.md", "book/5.md"]);
 });

@@ -8,7 +8,7 @@ import { AppRuntime } from "@/app-runtime.ts";
 import { serviceAtom, storeAtom, writableStoreAtom } from "@/app/store-atom.ts";
 import { type BookAudioState, bookAudioState } from "@/audio/book-audio.domain.ts";
 import { type BookAudioPlan, bookAudioPlan } from "@/audio/book-plan.domain.ts";
-import { contentsAudio } from "@/audio/contents.domain.ts";
+import { contentsAudio, contentsSpine } from "@/audio/contents.domain.ts";
 import type { NowPlaying, Track } from "@/audio/playback.domain.ts";
 import { I18n } from "@/i18n/i18n.service.ts";
 import { Shelf } from "@/library/library.service.ts";
@@ -290,7 +290,7 @@ export const unavailableChapters = Atom.make((get) => {
 const openBookPlan = Atom.make((get) => {
   const loaded = get(loadedHere);
   const focus = loaded && get(transport).playing ? loaded.chapterPath : get(openPath);
-  return JSON.stringify(bookAudioPlan(get(chapterAudio), focus));
+  return JSON.stringify(bookAudioPlan(contentsSpine(get(contentsTree)), get(chapterAudio), focus));
 });
 
 /** Downloads the open book's audio, nearest to the listener first. Mount once.

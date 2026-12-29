@@ -221,37 +221,61 @@ pub async fn import(job: &Import<'_>) -> Result<Imported, String> {
         }
     }
     let store = SqliteStore::open_as(job.store, IMPORTING).await?;
+    match fill(&store, job, &export).await {
+        Ok(summary) => Ok(Imported {
+            store,
+            dir: job.store.to_owned(),
+            _lock: lock,
+            summary,
+        }),
+        Err(error) => {
+            close_unfinished(&store).await;
+            Err(error)
+        }
+    }
+}
+
+/// Wait until no connection is open. One that is still closing would remove files
+/// of the next attempt, which have the same names.
+async fn close_unfinished(store: &SqliteStore) {
+    if let Err(error) = store.db.clone().close().await {
+        tracing::warn!(%error, "the unfinished store was not closed");
+    }
+}
+
+/// Fill the empty `store`, and compare it with the export. Returns what was done.
+async fn fill(store: &SqliteStore, job: &Import<'_>, export: &Export) -> Result<String, String> {
     let source = job
         .objects
         .map_or_else(|| job.export.join("objects"), Path::to_owned);
-    let (derivatives, ignored) = copy_objects(&store, job.export, &source).await?;
-    write_rows(&store, job.export, &export).await?;
-    let narrated = write_speech(&store, job).await?;
+    let (derivatives, ignored) = copy_objects(store, job.export, &source).await?;
+    write_rows(store, job.export, export).await?;
+    let narrated = write_speech(store, job).await?;
     let packs = store.pack_all().await?;
-    verify(&store, job.export, &export).await?;
-    verify_speech(&store, job, &narrated).await?;
+    verify(store, job.export, export).await?;
+    verify_speech(store, job, &narrated).await?;
     let books = store.list_books().await?;
     let on = job.audio.iter().collect::<HashSet<_>>().len();
     let rows: u64 = export.rows.values().sum();
     let objects = &export.rows["assets"];
-    Ok(Imported {
-        store,
-        dir: job.store.to_owned(),
-        _lock: lock,
-        summary: format!(
-            "imported and verified {rows} rows, {objects} objects and {derivatives} derivatives; \
+    Ok(format!(
+        "imported and verified {rows} rows, {objects} objects and {derivatives} derivatives; \
              left out {ignored} files that the export does not name; wrote {} scripts and took over \
              {} other voices; wrote {packs} book packs; audio is on for {on} books and off for {}",
-            narrated.scripts,
-            narrated.voices.len(),
-            books.len() - on
-        ),
-    })
+        narrated.scripts,
+        narrated.voices.len(),
+        books.len() - on
+    ))
 }
 
 impl Imported {
     pub fn store(&self) -> &SqliteStore {
         &self.store
+    }
+
+    /// Leave the store without its name; the next import begins again.
+    pub async fn abandon(self) {
+        close_unfinished(&self.store).await;
     }
 
     /// Give the store its name. Nothing is overwritten.
@@ -1006,6 +1030,10 @@ mod tests {
         /// Import, expect a refusal, and return the reason.
         async fn refused(&self) -> String {
             let reason = self.import().await.err().expect("a refusal");
+            // The next attempt uses the same names, so nothing may still be open.
+            let log = self.dir.path().join("store/liveview.db.import-wal");
+            let closed = !log.exists() || reason.contains("is running");
+            assert!(closed, "the unfinished store is still open: {reason}");
             assert!(!self.is_named());
             reason
         }
@@ -1060,7 +1088,7 @@ mod tests {
 
         // The copy of the last attempt is not trusted.
         exported.object(&exported.sound, b"sound");
-        exported.import().await.unwrap();
+        exported.import().await.unwrap().abandon().await;
 
         let text = exported.tables.get_mut("chapters").unwrap()[0]["markdown"].take();
         exported.tables.get_mut("chapters").unwrap()[0]["markdown"] = json!("changed on the way");
@@ -1078,12 +1106,8 @@ mod tests {
         exported.object(&exported.sound, b"sound");
 
         exported.audio.push("unknown".into());
-        assert!(
-            exported
-                .refused()
-                .await
-                .contains("--audio: no book unknown")
-        );
+        let reason = exported.refused().await;
+        assert!(reason.contains("--audio: no book unknown"), "{reason}");
         exported.audio.pop();
         // The store of the failed attempts does not get in the way.
         exported.import().await.unwrap().finish().await.unwrap();

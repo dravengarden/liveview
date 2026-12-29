@@ -88,10 +88,16 @@ async fn to_version_2(file: &mut SqliteConnection, dir: &Path) -> Result<(), Str
         .map(|chapter| {
             let (narration, objects, files) = (&narration, &objects, &files);
             async move {
-                // A lost body is found by the next sync, and its script then too.
-                let Ok(bytes) = objects.get(&chapter.body_hash).await else {
-                    return Ok((chapter, None));
-                };
+                // Without its text a chapter would look silent, and its finished
+                // voices would go. So the file stays as it is until it can be read.
+                let bytes = objects.get(&chapter.body_hash).await.map_err(|error| {
+                    format!(
+                        "the text of {}/{} cannot be read, so the store stays at schema version 1 \
+                         ({error}); if the object is lost, run `liveview sync --repair` with the \
+                         earlier version",
+                        chapter.book_slug, chapter.rel_path
+                    )
+                })?;
                 let source = Body::unpack(&bytes)?.source.unwrap_or_default();
                 let script = script_of(&chapter.rendition, &chapter.lang, &source, narration);
                 let hash = match script {
@@ -198,7 +204,7 @@ async fn settings(file: &mut SqliteConnection) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::content::ContentStore;
+    use super::super::content::{BlobStore, ContentStore};
     use super::super::testing::{Fixture, chapter};
     use crate::speech::SpeechConfig;
 
@@ -225,6 +231,40 @@ mod tests {
         UPDATE books SET audio_on = 1, pack_hash = NULL;
         ALTER TABLE books DROP COLUMN audio_set_at;
         PRAGMA user_version = 1;";
+
+    #[tokio::test]
+    async fn a_text_that_cannot_be_read_stops_the_migration() {
+        let store = Fixture::new().await;
+        store.book("tide").await;
+        store.chapter(&chapter("tide", "01.md", "h", "Words")).await;
+        let body = store.chapter_states().await.unwrap().remove(0).body_hash;
+        let body = body.unwrap();
+        let old = format!(
+            "{VERSION_1}
+             INSERT INTO speech_audio (book_slug, rendition, lang, rel_path, content_hash,
+                                       profile, recipe, status, audio_hash, marks_hash)
+             VALUES ('tide', 'text', 'en', '01.md', 'h', 'one', 'r', 'ready', 'a', 'm');"
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(old))
+            .execute(store.db().pool())
+            .await
+            .unwrap();
+        let bytes = store.files().get(&body).await.unwrap();
+        store.files().delete(&body).await.unwrap();
+        let error = store.try_reopen().await.err().expect("a refusal");
+        assert!(error.contains("tide/01.md"), "{error}");
+        let old = "SELECT count(*) FROM speech_audio, pragma_user_version WHERE user_version = 1";
+        let kept: i64 = sqlx::query_scalar(old)
+            .fetch_one(store.db().pool())
+            .await
+            .unwrap();
+        assert_eq!(kept, 1, "the file is as it was");
+        store.files().put_if_absent(&body, bytes, "").await.unwrap();
+        let moved = store.reopen().await;
+        let voices = moved.speech_assets(None).await.unwrap();
+        assert_eq!(voices.len(), 1);
+        assert_eq!(voices[0].profile, "one");
+    }
 
     #[tokio::test]
     async fn a_file_of_version_1_moves_in_place() {

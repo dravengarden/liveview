@@ -168,6 +168,8 @@ pub struct DagChapter {
     pub marks_size: Option<i64>,
     pub asset_hash: Option<String>,
     pub asset_size: Option<i64>,
+    /// Of the rendition; its narration script stands in for a missing one.
+    pub default_lang: Option<String>,
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]

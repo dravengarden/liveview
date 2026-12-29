@@ -347,7 +347,8 @@ pub struct SyncArgs {
     pub repair: bool,
 
     /// Do not queue audio in this run. A server queues what is missing in the
-    /// books whose audio is on when it starts and once a day.
+    /// books whose audio is on when it starts and once a day. A voice that a book
+    /// declares anew then holds only for audio that is made later.
     #[arg(long, default_value_t = false)]
     pub no_audio: bool,
 }

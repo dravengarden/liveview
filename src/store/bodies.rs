@@ -82,7 +82,7 @@ pub(super) fn gzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
         .map_err(|error| format!("compress: {error}"))
 }
 
-pub(super) fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
+pub fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut plain = Vec::new();
     GzDecoder::new(bytes)
         .read_to_end(&mut plain)

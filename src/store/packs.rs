@@ -21,7 +21,7 @@ use super::content::BlobStore;
 use super::db::statement;
 use super::sqlite::SqliteStore;
 use crate::config::RenditionKind;
-use crate::content::answers;
+use crate::content::answers::{self, Script};
 use crate::shared::FileType;
 
 /// Object reads of one book at the same time.
@@ -99,7 +99,7 @@ fn lines(book: &str, texts: &Texts) -> Vec<u8> {
         };
         let is_text = RenditionKind::Text.is(rendition);
         // The narration of a text may be a script of its own, also that of the
-        // default language. The manifest names only the one of this language.
+        // default language.
         let script = |lang: &str| {
             let stem = path.strip_suffix(".md").filter(|_| is_text)?;
             let path = format!("{stem}.spoken.md");
@@ -107,16 +107,25 @@ fn lines(book: &str, texts: &Texts) -> Vec<u8> {
             Some((page, lang.to_owned()))
         };
         let own = script(lang);
-        let named = own.as_ref().map(|(page, _)| page.content_hash.as_str());
+        let default = match own {
+            None => pages
+                .default_langs
+                .get(rendition)
+                .and_then(|lang| script(lang)),
+            Some(_) => None,
+        };
+        let named = match (&own, &default) {
+            (Some((page, _)), _) => Some(Script::Own(&page.content_hash)),
+            (_, Some((page, lang))) => Some(Script::Default(lang, &page.content_hash)),
+            _ => None,
+        };
         let names = answers::names(&page.content_hash, page.render_version, named);
         let html = body.html.clone().unwrap_or_default();
         let shown = answers::file(&format!("{book}/{path}"), lang, html);
         line(&mut out, &names.text, "text", &shown);
         if FileType::from_path(path) == FileType::Markdown {
-            let default = || script(pages.default_langs.get(rendition)?);
-            let (narrated, served) = own
-                .or_else(default)
-                .unwrap_or_else(|| (page, lang.to_owned()));
+            let script = own.or(default);
+            let (narrated, served) = script.unwrap_or_else(|| (page, lang.to_owned()));
             if let Some(body) = bodies.get(&narrated.body_hash) {
                 let source = body.source.as_deref().unwrap_or_default();
                 line(
@@ -262,7 +271,8 @@ impl SqliteStore {
         Ok(count)
     }
 
-    async fn default_langs(&self) -> Result<Vec<(String, String, String)>, String> {
+    /// (book, rendition, default language)
+    pub async fn default_langs(&self) -> Result<Vec<(String, String, String)>, String> {
         self.db.rows(statement("default_langs")).await
     }
 }
@@ -365,7 +375,9 @@ mod tests {
         };
         let script = r#"{"lang":"en","sentences":["Say one."]}"#;
         assert_eq!(spoken("en:spoken:script").as_deref(), Some(script));
-        // As the route answers: an edition without a script has the default one.
-        assert_eq!(spoken("de:spoken").as_deref(), Some(script));
+        // As the route answers: an edition without a script has the default one,
+        // and another default language is another transcript.
+        assert_eq!(spoken("de:spoken:en:script").as_deref(), Some(script));
+        assert_eq!(spoken("de:spoken"), None);
     }
 }

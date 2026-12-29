@@ -109,6 +109,15 @@ pub(crate) async fn speech_book(state: &AppState, slug: &str) -> Result<serde_js
             let mut chapter = serde_json::json!({"id":format!("{rendition}/{}/{}",source.lang,source.rel_path),"default_voice":default,"voices":choices,"effective":{"default_voice":default,"bitrate_kbps":bitrate,"speed_percent":options.speed_percent.unwrap_or(100),"sources":effective.sources},"encoding":{"container":"caf","codec":"mp3","sample_rate_hz":24000,"channels":1,"bitrate_kbps":bitrate,"speed_percent":options.speed_percent.unwrap_or(100)}});
             if source.silent {
                 chapter["silent"] = true.into();
+            } else if recipes.is_empty() {
+                // Without settings no voice is named, so the chapter says itself how
+                // far its audio is.
+                chapter["status"] = match (&source.audio_hash, &source.job_status) {
+                    (Some(_), _) => "ready",
+                    (None, Some(status)) => status.as_str(),
+                    (None, None) => "available",
+                }
+                .into();
             }
             chapters.push(chapter);
         }

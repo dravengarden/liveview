@@ -57,6 +57,15 @@ pub async fn encode_speech_audio(src: Vec<u8>, voice: &str) -> Result<Vec<u8>, S
     }
 }
 
+/// A temporary file that goes with the work, also when that is dropped halfway.
+pub(super) struct Scratch(pub std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 async fn encode_audio(src: Vec<u8>, args: &[&str]) -> Result<Vec<u8>, String> {
     use tokio::io::AsyncWriteExt;
     let mut tmp = std::env::temp_dir();
@@ -69,6 +78,7 @@ async fn encode_audio(src: Vec<u8>, args: &[&str]) -> Result<Vec<u8>, String> {
         std::process::id(),
         AUDIO_VARIANT.ext
     ));
+    let _scratch = Scratch(tmp.clone());
     let mut cmd = tokio::process::Command::new("ffmpeg");
     cmd.arg("-v").arg("error").arg("-y").arg("-i").arg("pipe:0");
     for a in args {
@@ -77,7 +87,8 @@ async fn encode_audio(src: Vec<u8>, args: &[&str]) -> Result<Vec<u8>, String> {
     cmd.arg(&tmp)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped());
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
     let mut child = cmd.spawn().map_err(|e| format!("spawn ffmpeg: {e}"))?;
     let write_error = if let Some(mut stdin) = child.stdin.take() {
         let result = stdin.write_all(&src).await.err();

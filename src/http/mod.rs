@@ -30,6 +30,7 @@ pub(crate) use manifest::*;
 pub(crate) use reading::*;
 
 use crate::config::RenditionKind;
+use crate::content::answers::Script;
 use crate::server::bytes::{ranged_bytes_response, stored_blob_response};
 use crate::server::state::{AppState, CachedJson, SharedState};
 use crate::shared::{FileType, WsMessage};

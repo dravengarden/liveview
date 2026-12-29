@@ -31,10 +31,10 @@ export interface BookAudio {
 export function bookAudio(catalog: SpeechCatalog | null, request: AudioRequest | null): BookAudio | null {
   if (catalog?.audio_on === undefined || catalog.speech_engine === false) return null;
   const editions: Record<string, Counts> = {};
-  for (const { id, default_voice, voices, silent } of catalog.chapters) {
+  for (const { id, default_voice, voices, silent, status: unnamed } of catalog.chapters) {
     if (silent) continue;
     const edition = id.split("/", 2).join("/");
-    const status = voices.find((voice) => voice.id === default_voice)?.status;
+    const status = voices.find((voice) => voice.id === default_voice)?.status ?? unnamed;
     const { total, done, working, failed } = editions[edition] ?? { total: 0, done: 0, working: 0, failed: 0 };
     editions[edition] = {
       total: total + 1,

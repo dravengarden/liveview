@@ -9,6 +9,7 @@ use serde_json::json;
 
 use super::db::{Statement, lists, statement};
 use super::files::try_lock;
+use super::jobs::enqueue_rows;
 use super::model::ChapterState;
 use super::sqlite::{ServerState, SqliteStore, now_millis, random_token};
 
@@ -93,6 +94,9 @@ pub struct Changes {
     pub clear_audio: Vec<(String, String, String, String, String)>,
     /// As `clear_audio`, for audio that plays until it is made again.
     pub remake_audio: Vec<(String, String, String, String, String)>,
+    /// The jobs for chapters whose default voice changes; see
+    /// [`SqliteStore::revoice`].
+    pub revoiced: Vec<serde_json::Value>,
 }
 
 /// The state that a publish leads to.
@@ -147,7 +151,7 @@ impl Changes {
             .collect()
     }
 
-    fn statements(&self, now: i64) -> Vec<Statement> {
+    fn statements(&self, now: i64, revision: i64) -> Vec<Statement> {
         let mut changed: Vec<&str> = self
             .chapters
             .iter()
@@ -181,6 +185,7 @@ impl Changes {
         send("publish_clear_audio", each(&self.clear_audio));
         send("publish_remake_audio", each(&self.remake_audio));
         all.push(statement("publish_drop_policies"));
+        all.extend(enqueue_rows(self.revoiced.clone(), revision, true));
         all
     }
 }
@@ -257,7 +262,7 @@ impl SqliteStore {
                 .bind(hashes.next().unwrap_or_else(|| "[]".into())),
         ];
         batch.extend(hashes.map(|list| statement("publish_fence_more").bind(list)));
-        batch.extend(changes.statements(now));
+        batch.extend(changes.statements(now, seen.policy_revision));
         batch.push(
             statement("publish_move")
                 .bind(&target.root)

@@ -84,12 +84,12 @@ impl SpeechJob {
     }
 }
 
-fn enqueue(
+/// The rows of [`enqueue_rows`] for the default voices of these chapters.
+fn rows_of(
     wanted: &[(Wanted, i64)],
     policies: &Policies,
     voices: &Voices,
-    revision: i64,
-) -> Vec<Statement> {
+) -> Vec<serde_json::Value> {
     let rows = wanted.iter().map(|(chapter, priority)| {
         let voice = default_voice(voices, &chapter.book_slug, &chapter.rendition);
         let recipe = policies.of(&chapter.book_slug, &chapter.rendition).resolve(
@@ -109,10 +109,16 @@ fn enqueue(
             1
         ])
     });
-    enqueue_rows(rows, revision)
+    rows.collect()
 }
 
-fn enqueue_rows(rows: impl Iterator<Item = serde_json::Value>, revision: i64) -> Vec<Statement> {
+/// Queue these rows under the settings of `revision`; within a publish only if
+/// that is applied.
+pub(super) fn enqueue_rows(
+    rows: impl IntoIterator<Item = serde_json::Value>,
+    revision: i64,
+    publishing: bool,
+) -> Vec<Statement> {
     lists(rows)
         .into_iter()
         .map(|list| {
@@ -120,6 +126,7 @@ fn enqueue_rows(rows: impl Iterator<Item = serde_json::Value>, revision: i64) ->
                 .bind(list)
                 .bind(now_millis())
                 .bind(revision)
+                .bind(publishing)
         })
         .collect()
 }
@@ -182,12 +189,8 @@ impl SqliteStore {
                     (chapter, priority)
                 })
                 .collect();
-            let batch = enqueue(
-                &wanted,
-                &self.policies().await?,
-                &self.voices().await?,
-                revision,
-            );
+            let rows = rows_of(&wanted, &self.policies().await?, &self.voices().await?);
+            let batch = enqueue_rows(rows, revision, false);
             let queued: u64 = self.db.batch(batch).await?.iter().sum();
             if self.state().await?.policy_revision == revision {
                 return Ok(queued);
@@ -196,14 +199,14 @@ impl SqliteStore {
     }
 
     /// The jobs that a change of the settings starts: the chapters with audio, or
-    /// waiting for it, whose default voice is another one than before.
-    pub(super) async fn revoice(
+    /// waiting for it, whose default voice is another one than before. They are
+    /// written with the change itself, because nothing finds them later.
+    pub async fn revoice(
         &self,
         scope: (Option<&str>, Option<&str>),
         before: (&Policies, &Voices),
         after: (&Policies, &Voices),
-        revision: i64,
-    ) -> Result<Vec<Statement>, String> {
+    ) -> Result<Vec<serde_json::Value>, String> {
         let made: Vec<Wanted> = self
             .db
             .rows(statement("audio_made").bind(scope.0).bind(scope.1))
@@ -221,18 +224,7 @@ impl SqliteStore {
             .filter(|chapter| resolve(before, chapter) != resolve(after, chapter))
             .map(|chapter| (chapter, 0))
             .collect();
-        Ok(enqueue(&changed, after.0, after.1, revision))
-    }
-
-    /// Queue what a publish changed: the settings and voices that its books
-    /// declare, compared with `before`. Returns how many chapters were queued.
-    pub async fn queue_revoiced(&self, before: (&Policies, &Voices)) -> Result<u64, String> {
-        let revision = self.state().await?.policy_revision;
-        let after = (self.policies().await?, self.voices().await?);
-        let batch = self
-            .revoice((None, None), before, (&after.0, &after.1), revision)
-            .await?;
-        Ok(self.db.batch(batch).await?.iter().sum())
+        Ok(rows_of(&changed, after.0, after.1))
     }
 
     // ── The switch ───────────────────────────────────────────────────────────
@@ -255,18 +247,19 @@ impl SqliteStore {
         first: Option<ChapterOf<'_>>,
         at: i64,
     ) -> Result<(), String> {
-        let later = statement("audio_switched_after").bind(book).bind(at);
-        if self.db.row::<(i64,)>(later).await?.is_some() {
-            return Ok(());
-        }
-        let mut batch = vec![statement("audio_switch").bind(book).bind(on).bind(at)];
-        if self.is_audio_on(book).await? != on {
-            batch.push(statement("audio_drop_unfinished").bind(book));
-            batch.push(statement("epoch_move"));
-        }
-        self.db.batch(batch).await?;
-        if on {
-            self.retry_jobs(Some(book)).await?;
+        let choice = |name| statement(name).bind(book).bind(on).bind(at);
+        let changes = self
+            .db
+            .batch(vec![
+                choice("audio_switch_epoch"),
+                choice("audio_switch"),
+                statement("audio_drop_unfinished").bind(book),
+                statement("audio_retry").bind(book).bind(at),
+            ])
+            .await?;
+        // A later choice may switch it off again before this: then nothing is
+        // queued, as each statement of the queue proves that the audio is on.
+        if on && changes[1] == 1 {
             self.queue_from(Some(book), first).await?;
         }
         Ok(())
@@ -323,7 +316,7 @@ impl SqliteStore {
                 ASKED,
                 0
             ]);
-            let mut batch = enqueue_rows(std::iter::once(asked), read.revision);
+            let mut batch = enqueue_rows([asked], read.revision, false);
             batch.push(
                 statement("job_promote_book")
                     .bind(&row.book_slug)
@@ -364,9 +357,11 @@ impl SqliteStore {
         Ok((read.revision, recipe))
     }
 
-    pub async fn renew_job(&self, job: &SpeechJob) -> Result<(), String> {
+    /// Keep a claimed job. `false` means that it is lost: the audio was switched
+    /// off, the chapter says something else, or another worker has it.
+    pub async fn renew_job(&self, job: &SpeechJob) -> Result<bool, String> {
         let renew = job.claim("job_renew").bind(now_millis());
-        self.db.execute(renew).await.map(|_| ())
+        Ok(self.db.execute(renew).await? == 1)
     }
 
     /// Record the audio and marks of a claimed job. `false` means that nothing
@@ -440,7 +435,8 @@ impl SqliteStore {
     /// Give each chapter whose audio failed one more attempt once it has rested
     /// for `min_age_ms`. An outage of the provider exhausts every attempt within
     /// seconds; without this, whole books stay silent until somebody asks. What
-    /// was queued more than `max_age_ms` ago is left to an explicit retry.
+    /// was queued more than `max_age_ms` ago, and what somebody asked for, is left
+    /// to an explicit retry.
     pub async fn revive_jobs(&self, min_age_ms: i64, max_age_ms: i64) -> Result<u64, String> {
         let now = now_millis();
         let revive = statement("job_revive")
@@ -456,8 +452,8 @@ impl SqliteStore {
     }
 
     /// Record audio that a request made itself. Only for a chapter that still has
-    /// the script it was made from, no audio for this voice, and settings that
-    /// still ask for the voice. `false` when nothing was written: the result is
+    /// the script it was made from and no audio at all, in a book whose audio is
+    /// on, and with settings that still ask for the voice. `false` when nothing was written: the result is
     /// stale, or a concurrent synthesis was first and its pair should be served,
     /// so audio and marks stay consistent. An error when the objects are not
     /// registered any more: the work has to be done again.
@@ -646,7 +642,7 @@ mod tests {
         store.queue_speech(&row, &bella).await.unwrap();
         let first = claim(&store).await.unwrap();
         assert!(claim(&store).await.is_none());
-        store.renew_job(&first).await.unwrap();
+        assert!(store.renew_job(&first).await.unwrap());
         assert!(claim(&store).await.is_none());
         store.end_leases().await;
         let second = claim(&store).await.unwrap();
@@ -654,7 +650,7 @@ mod tests {
         let before = root(&store).await;
         assert!(!finish(&store, &first, "late").await);
         // Its renewal does not extend the lease of the other worker.
-        store.renew_job(&first).await.unwrap();
+        assert!(!store.renew_job(&first).await.unwrap(), "it is lost");
         store.fail_job(&first, "late").await.unwrap();
         assert_eq!(root(&store).await, before);
         assert!(finish(&store, &second, "good").await);
@@ -974,6 +970,17 @@ mod tests {
             .unwrap();
         }
         let revive = || store.revive_jobs(HOUR, 7 * 24 * HOUR);
+        // What a reader asked for failed before their eyes, and is theirs to repeat.
+        let asked = async |asked: bool| {
+            sqlx::query("UPDATE speech_jobs SET automatic = ?1 WHERE rel_path = '00.md'")
+                .bind(!asked)
+                .execute(store.db().pool())
+                .await
+                .unwrap();
+        };
+        asked(true).await;
+        assert_eq!(revive().await.unwrap(), 0);
+        asked(false).await;
         assert_eq!(revive().await.unwrap(), 1);
         assert_eq!(status(&store, "00.md").await.as_deref(), Some("queued"));
         assert_eq!(status(&store, "01.md").await.as_deref(), Some("failed"));
@@ -1005,30 +1012,127 @@ mod tests {
                 })
                 .await
         };
+        let recipes = "SELECT recipe FROM speech_jobs";
+        let voice: String = sqlx::query_scalar(recipes)
+            .fetch_one(store.db().pool())
+            .await
+            .unwrap();
         let before = root(&store).await;
-        assert!(!bake("old", "v1", "a0").await.unwrap());
+        assert!(!bake("old", &voice, "a0").await.unwrap());
         assert_eq!(canonical(&store, "00.md").await, (None, None));
         assert_eq!(root(&store).await, before);
-        assert!(bake(&script, "v1", "a1").await.unwrap());
+        // The audio of the book was switched off during the synthesis.
+        store.sql("UPDATE books SET audio_on = 0").await;
+        assert!(!bake(&script, &voice, "a0").await.unwrap());
+        assert_eq!(canonical(&store, "00.md").await, (None, None));
+        assert_eq!(root(&store).await, before);
+        store.sql("UPDATE books SET audio_on = 1").await;
+        assert!(bake(&script, &voice, "a1").await.unwrap());
         // Nothing is left to do for the queue.
         assert!(jobs(&store).await.is_empty());
         let baked = root(&store).await;
         assert_ne!(baked, before, "the manifest lists the audio");
-        // The first pair for a voice stays; another voice replaces it.
-        assert!(!bake(&script, "v1", "a2").await.unwrap());
+        // The first recording stays, whatever voice a late one has.
+        for late in [voice.as_str(), "v2"] {
+            assert!(!bake(&script, late, "a2").await.unwrap());
+        }
         assert_eq!(root(&store).await, baked);
-        let made = (Some("a1".into()), Some("v1".into()));
+        let made = (Some("a1".into()), Some(voice.clone()));
         assert_eq!(canonical(&store, "00.md").await, made);
+        // A late one of another voice leaves the job for the voice of now.
+        let forget = "UPDATE chapters SET audio_hash = NULL, marks_hash = NULL,
+                          audio_voice = NULL, audio_speech_hash = NULL";
+        store.sql(forget).await;
+        assert_eq!(store.queue_missing(None).await.unwrap(), 1);
         assert!(bake(&script, "v2", "a3").await.unwrap());
-        let kept = (Some("a3".into()), Some("v2".into()));
-        assert_eq!(canonical(&store, "00.md").await, kept);
+        assert_eq!(jobs(&store).await.len(), 1);
         // Collected before it was recorded: an error, so the work runs again.
+        store.sql(forget).await;
         store.condemn_assets().await;
         let baked = root(&store).await;
-        assert!(bake(&script, "v3", "a4").await.is_err());
+        assert!(bake(&script, &voice, "a4").await.is_err());
         assert!(store.replace_audio_hash("a3", "a4").await.is_err());
-        assert_eq!(canonical(&store, "00.md").await, kept);
+        assert_eq!(canonical(&store, "00.md").await, (None, None));
         assert_eq!(root(&store).await, baked);
+    }
+
+    #[tokio::test]
+    async fn a_worker_does_not_replace_what_a_request_recorded() {
+        let store = queued(&["00.md"]).await;
+        let job = claim(&store).await.unwrap();
+        store.bake("b", "00.md", &job.recipe).await;
+        assert!(finish(&store, &job, "second").await, "the job is done");
+        let kept = (Some("baked-audio".into()), Some(job.recipe));
+        assert_eq!(canonical(&store, "00.md").await, kept);
+        assert!(jobs(&store).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_backfill_looks_again_before_it_queues() {
+        let store = queued(&["00.md"]).await;
+        store.sql("DELETE FROM speech_jobs").await;
+        let missing = store
+            .db
+            .rows(statement("audio_missing").bind(None::<String>));
+        let missing: Vec<Wanted> = missing.await.unwrap();
+        let wanted: Vec<_> = missing.into_iter().map(|chapter| (chapter, 0)).collect();
+        let (policies, voices) = (store.policies().await, store.voices().await);
+        let rows = rows_of(&wanted, &policies.unwrap(), &voices.unwrap());
+        let voice = rows[0][5].as_str().unwrap().to_owned();
+        let revision = store.state().await.unwrap().policy_revision;
+        let queue = async || {
+            let batch = enqueue_rows(rows.clone(), revision, false);
+            store.db.batch(batch).await.unwrap()
+        };
+        // Somebody else was faster.
+        store.bake("b", "00.md", &voice).await;
+        assert_eq!(queue().await, [0]);
+        store.bake("b", "00.md", "another voice").await;
+        assert_eq!(queue().await, [1]);
+    }
+
+    #[tokio::test]
+    async fn the_last_choice_decides_however_the_requests_arrive() {
+        let store = queued(&["00.md", "01.md", "02.md"]).await;
+        let other = store.reopen().await;
+        for round in 0..40 {
+            let at = 1000 * (round + 1);
+            // One device switches on, and another one switches off a moment later.
+            let (on, off) = tokio::join!(
+                store.set_audio("b", true, None, Some(at)),
+                other.set_audio("b", false, None, Some(at + 1)),
+            );
+            on.and(off).unwrap();
+            assert!(!store.audio_on("b").await.unwrap());
+            assert!(jobs(&store).await.is_empty(), "round {round}");
+        }
+        // A choice that lost gives nothing another try.
+        store
+            .set_audio("b", true, None, Some(50_000))
+            .await
+            .unwrap();
+        store.sql("UPDATE speech_jobs SET status = 'failed'").await;
+        let before = root(&store).await;
+        store
+            .set_audio("b", true, None, Some(49_000))
+            .await
+            .unwrap();
+        assert!(jobs(&store).await.iter().all(|job| job.2 == "failed"));
+        assert_eq!(root(&store).await, before);
+    }
+
+    #[tokio::test]
+    async fn a_job_of_a_book_that_is_off_is_not_done() {
+        let store = queued(&["00.md", "01.md"]).await;
+        let job = claim(&store).await.unwrap();
+        let before = root(&store).await;
+        // The switch drops its jobs, so only a job that slipped in gets here.
+        store.sql("UPDATE books SET audio_on = 0").await;
+        assert!(claim(&store).await.is_none());
+        assert!(!store.renew_job(&job).await.unwrap());
+        assert!(!finish(&store, &job, "late").await);
+        assert_eq!(canonical(&store, "00.md").await, (None, None));
+        assert_eq!(root(&store).await, before);
     }
 
     #[tokio::test]

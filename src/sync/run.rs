@@ -343,8 +343,9 @@ async fn publish(
             cfg,
             corpus: &corpus,
         };
-        let (changes, target, mut report) =
-            run.decide(&seen, policies.clone(), &mut written).await?;
+        let (changes, target, mut report) = run
+            .decide(&seen, (&policies, &voices), &mut written)
+            .await?;
         if store.publish(lease, &seen, &changes, &target).await? {
             let configured: HashSet<&str> = changes
                 .policies
@@ -358,12 +359,12 @@ async fn publish(
                 }
             }
             if !cfg.no_audio {
-                report.enqueued = queue_audio(store, (&policies, &voices))
-                    .await
-                    .unwrap_or_else(|error| {
-                        tracing::warn!(%error, "audio was not queued; the server does it later");
-                        0
-                    });
+                let missing = store.queue_missing(None).await.unwrap_or_else(|error| {
+                    tracing::warn!(%error, "audio was not queued; the server does it later");
+                    0
+                });
+                report.enqueued =
+                    changes.revoiced.len() + usize::try_from(missing).unwrap_or(usize::MAX);
             }
             orphans += store
                 .collect_garbage(lease, GC_GRACE)
@@ -380,13 +381,6 @@ async fn publish(
         }
     }
     Err("the store kept changing during the sync; nothing was changed".into())
-}
-
-/// Queue the chapters whose audio is missing, says something else, or has another
-/// voice than the books declare now.
-async fn queue_audio(store: &SqliteStore, before: (&Policies, &Voices)) -> Result<usize, String> {
-    let queued = store.queue_missing(None).await? + store.queue_revoiced(before).await?;
-    Ok(usize::try_from(queued).unwrap_or(usize::MAX))
 }
 
 /// Say that a cleanup is left to a later run. Nothing was collected.
@@ -497,6 +491,13 @@ fn narration(resolved: &Resolved, corpus: &mut Corpus) -> NarrationStore {
     NarrationStore::from_pairs(entries)
 }
 
+fn declared_voice<'b>(book: &'b BookState, own: Option<&'b String>) -> Option<&'b String> {
+    own.or_else(|| {
+        let audio = |r: &&crate::config::RenditionState| r.kind == RenditionKind::Audio;
+        book.renditions.iter().find(audio)?.voice.as_ref()
+    })
+}
+
 struct Run<'a> {
     store: &'a SqliteStore,
     resolved: &'a Resolved,
@@ -510,7 +511,7 @@ impl<'a> Run<'a> {
     async fn decide(
         &self,
         seen: &ServerState,
-        policies: Policies,
+        before: (&Policies, &Voices),
         written: &mut HashMap<String, ChapterRow>,
     ) -> Result<(Changes, Target, SyncReport), String> {
         let mut report = SyncReport {
@@ -519,7 +520,13 @@ impl<'a> Run<'a> {
             ..Default::default()
         };
         let mut changes = Changes::default();
-        let policies = self.declare_policies(policies, &mut changes).await?;
+        let policies = self
+            .declare_policies(before.0.clone(), &mut changes)
+            .await?;
+        if !self.cfg.no_audio {
+            let after = (&policies, &self.declared_voices());
+            changes.revoiced = self.store.revoice((None, None), before, after).await?;
+        }
         let (leaves, dag) = self.catalog(&policies, &mut changes);
         self.drop_catalog(&mut changes).await?;
 
@@ -577,8 +584,9 @@ impl<'a> Run<'a> {
         Ok((changes, target, report))
     }
 
-    /// Pack the books that have another text than before, and those without a
-    /// pack.
+    /// Pack the books that have another text than before, or another language
+    /// whose narration scripts stand in for missing ones, and those without a
+    /// pack. The others keep the pack they have.
     async fn pack(
         &self,
         leaves: &BTreeMap<String, Leaf<'_>>,
@@ -604,16 +612,22 @@ impl<'a> Run<'a> {
             .collect();
         let gone = changes.drop_chapters.iter().map(|(book, ..)| book);
         let changed: HashSet<&String> = texts.keys().map(|(book, ..)| book).chain(gone).collect();
-        let packs = self.store.packs().await?;
+        let mut packs = self.store.packs().await?;
+        let before: HashSet<_> = self.store.default_langs().await?.into_iter().collect();
         let mut books: BTreeMap<&str, Pages> = BTreeMap::new();
         for book in &self.resolved.books {
             let lost = match packs.get(&book.slug) {
                 Some(hash) => self.cfg.repair && self.lacks([&Some(hash.clone()), &None]).await?,
                 None => true,
             };
-            if lost || changed.contains(&book.slug) {
-                let langs = book.renditions.iter();
-                let langs = langs.map(|r| (r.kind.as_str().to_owned(), r.default_lang.clone()));
+            let langs = book.renditions.iter();
+            let langs = langs.map(|r| (r.kind.as_str().to_owned(), r.default_lang.clone()));
+            let same_langs = langs.clone().all(|(kind, lang)| {
+                let named = (book.slug.clone(), kind, lang);
+                before.contains(&named)
+            });
+            if lost || !same_langs || changed.contains(&book.slug) {
+                packs.remove(&book.slug);
                 let pages = Pages {
                     default_langs: langs.collect(),
                     ..Default::default()
@@ -647,7 +661,7 @@ impl<'a> Run<'a> {
         let books = books
             .into_iter()
             .map(|(book, pages)| (book.to_owned(), pages));
-        let mut packs = self.store.put_packs(books.collect()).await?;
+        packs.extend(self.store.put_packs(books.collect()).await?);
         for book in &mut changes.books {
             book.pack_hash = packs.remove(&book.slug);
         }
@@ -657,12 +671,24 @@ impl<'a> Run<'a> {
     /// The voice of a rendition that names none is the audiobook's, then the
     /// server's: the same choice as the server makes on demand.
     fn voice(&self, book: &BookState, own: Option<&String>) -> Option<String> {
-        own.or_else(|| {
-            let audio = |r: &&crate::config::RenditionState| r.kind == RenditionKind::Audio;
-            book.renditions.iter().find(audio)?.voice.as_ref()
-        })
-        .or(self.cfg.tts_voice.as_ref())
-        .cloned()
+        declared_voice(book, own)
+            .or(self.cfg.tts_voice.as_ref())
+            .cloned()
+    }
+
+    /// What [`SqliteStore::voices`] answers after this publish.
+    fn declared_voices(&self) -> Voices {
+        let books = self.resolved.books.iter();
+        books
+            .flat_map(|book| {
+                book.renditions.iter().map(|rendition| {
+                    (
+                        (book.slug.clone(), rendition.kind.as_str().to_owned()),
+                        declared_voice(book, rendition.voice.as_ref()).cloned(),
+                    )
+                })
+            })
+            .collect()
     }
 
     /// A declared policy is author-owned. Without one, the policy that readers
@@ -1610,6 +1636,121 @@ mod tests {
         let baked = "SELECT count(*) FROM chapters WHERE audio_hash IS NOT NULL";
         assert_eq!(site.count(baked).await, 4);
         assert_eq!(site.sync().await.enqueued, 0);
+    }
+
+    #[tokio::test]
+    async fn a_publish_queues_its_changed_voices_itself() {
+        let site = Site::new(&[]).await;
+        site.manifest("[[shelf]]\npath = \"shelf\"\n");
+        let book = site.dir.path().join("shelf/it");
+        fs::create_dir_all(book.join("en")).unwrap();
+        fs::write(book.join("en/00.md"), "Words").unwrap();
+        let declare = |voice: &str| {
+            let toml = "title = \"IT\"\ndefault_lang = \"en\"\n[langs.en]\nlabel = \"English\"\n";
+            let toml = format!("{toml}[renditions.text]\nvoice = \"{voice}\"\n");
+            fs::write(book.join("book.toml"), toml).unwrap();
+        };
+        declare("en-US-AriaNeural");
+        site.sync().await;
+        let audio = site.store.put_blob(vec![1], "audio/x-caf").await.unwrap();
+        let job = site.store.claim_job(false).await.unwrap().unwrap();
+        assert!(site.store.finish_job(&job, &audio, &audio).await.unwrap());
+        declare("en-US-GuyNeural");
+
+        let store = &site.store;
+        let root = site.dir.path();
+        let config = Config::load(&root.join("liveview.toml")).unwrap();
+        let resolved = config.resolve(root).unwrap();
+        let lease = store.lease().await.unwrap();
+        let corpus = scan(store, &resolved).await.unwrap();
+        let mut seen = store.state().await.unwrap();
+        let before = (
+            store.policies().await.unwrap(),
+            store.voices().await.unwrap(),
+        );
+        let run = Run {
+            store,
+            resolved: &resolved,
+            cfg: &site.cfg,
+            corpus: &corpus,
+        };
+        let mut written = HashMap::new();
+        let decided = run.decide(&seen, (&before.0, &before.1), &mut written);
+        let (changes, target, _) = decided.await.unwrap();
+        let jobs = "SELECT count(*) FROM speech_jobs WHERE status = 'queued'";
+        let current = seen.root_hash.replace("other".into());
+        assert!(
+            !store
+                .publish(&lease, &seen, &changes, &target)
+                .await
+                .unwrap()
+        );
+        assert_eq!(site.count(jobs).await, 0, "nothing was published");
+        seen.root_hash = current;
+        // Whatever stops the sync after this, the job is there.
+        assert!(
+            store
+                .publish(&lease, &seen, &changes, &target)
+                .await
+                .unwrap()
+        );
+        assert_eq!(site.count(jobs).await, 1);
+        assert_eq!(store.voices().await.unwrap(), run.declared_voices());
+    }
+
+    #[tokio::test]
+    async fn a_pack_follows_the_default_language_and_goes_with_the_last_text() {
+        let site = Site::new(&[]).await;
+        site.manifest("[[shelf]]\npath = \"shelf\"\n");
+        let book = site.dir.path().join("shelf/it");
+        for lang in ["en", "de", "fr"] {
+            fs::create_dir_all(book.join(lang)).unwrap();
+            fs::write(book.join(lang).join("00.md"), format!("Text {lang}")).unwrap();
+            if lang != "fr" {
+                let script = format!("Script {lang}");
+                fs::write(book.join(lang).join("00.spoken.md"), script).unwrap();
+            }
+        }
+        let declare = |lang: &str| {
+            let langs = ["en", "de", "fr"].map(|l| format!("[langs.{l}]\nlabel = \"{l}\"\n"));
+            let toml = format!(
+                "title = \"IT\"\ndefault_lang = \"{lang}\"\n{}",
+                langs.concat()
+            );
+            fs::write(book.join("book.toml"), toml).unwrap();
+        };
+        // The transcript of the French text, which has no script of its own.
+        let borrowed = async || {
+            let hash = site.store.book_pack("it").await.unwrap().unwrap();
+            let packed = site.store.files().get(&hash).await.unwrap();
+            let lines = crate::store::bodies::gunzip(&packed).unwrap();
+            let name = format!("{}:spoken:", blake3::hash(b"Text fr").to_hex());
+            let lines = String::from_utf8(lines).unwrap();
+            let line = lines.lines().find(|line| line.contains(&name)).unwrap();
+            let line: serde_json::Value = serde_json::from_str(line).unwrap();
+            let part = |name: &str| line[name].as_str().unwrap().to_owned();
+            (part("hash"), part("body"))
+        };
+        declare("en");
+        site.sync().await;
+        let english = borrowed().await;
+        assert!(english.1.contains("Script en"), "{}", english.1);
+        declare("de");
+        assert_eq!(site.sync().await.put, 0);
+        let german = borrowed().await;
+        assert!(german.1.contains("Script de"), "{}", german.1);
+        assert_ne!(
+            german.0, english.0,
+            "another transcript has another address"
+        );
+
+        for lang in ["en", "de", "fr"] {
+            fs::write(book.join(lang).join("pic.png"), "picture").unwrap();
+            fs::remove_file(book.join(lang).join("00.md")).unwrap();
+            let _ = fs::remove_file(book.join(lang).join("00.spoken.md"));
+        }
+        site.sync().await;
+        assert_eq!(site.store.book_pack("it").await.unwrap(), None);
     }
 
     #[tokio::test]

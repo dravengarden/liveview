@@ -96,12 +96,14 @@ record, renew or fail anything. One worker slot takes only what a reader waits
 for, and a pause stops only the rest. A result is recorded in one batch, only for
 the script, the settings and the claim it was made for. A default job follows the
 voice settings as they are when it is claimed; if they change while it runs, it
-runs again without a failed attempt. A result whose objects were collected before
+runs again without a failed attempt. Nothing is claimed or recorded for a book
+that is off, and a worker that finds its claim gone stops at its next renewal,
+half a minute later at most. A result whose objects were collected before
 it was recorded changes nothing, and the job runs again when its lease has ended.
 
 An automatic job gets four attempts, and one more each hour for a week, because
 an outage of the provider uses all of them up within seconds. A job that a reader
-asked for gets one, and the reader may ask again. A finished job moves the epoch
+asked for gets one, and nothing but the reader asks again. A finished job moves the epoch
 of the manifest and is announced with ChapterReady. See `src/store/jobs.rs` and
 `src/server/speech_worker.rs`.
 
@@ -114,6 +116,8 @@ of the manifest and is announced with ChapterReady. See `src/store/jobs.rs` and
 - Verified-by: `test:src/store/jobs.rs::a_pause_stops_only_what_nobody_waits_for`
 - Verified-by: `test:src/store/jobs.rs::failed_jobs_get_one_more_attempt_after_resting`
 - Verified-by: `test:src/store/jobs.rs::a_request_brings_the_rest_of_its_book_forward`
+- Verified-by: `test:src/store/jobs.rs::a_job_of_a_book_that_is_off_is_not_done`
+- Verified-by: `test:src/server/speech_worker.rs::work_that_is_not_wanted_any_more_stops`
 
 ### req-sp0008: What is queued
 
@@ -121,11 +125,13 @@ Work MUST be found by one query and not by a scan of the library: the chapters o
 the books that are on, with a script, without audio for that script, and without
 a job. It runs after a publish, when a book is switched on, when the server
 starts and once a day, so it also repairs what an interruption left undone. For
-an unchanged library it writes nothing and reads no chapter. A failed job is
+an unchanged library it writes nothing and reads no chapter. The statement that
+queues proves again that the audio is missing. A failed job is
 still a job, so it is not queued again without end.
 
 Another default voice, by a setting on the server or a declaration of the book,
-MUST queue the chapters whose voice it changes and no other. The old recording
+MUST queue the chapters whose voice it changes and no other, in the batch that
+makes the change, because no later search would find them. The old recording
 plays until the new one is there. Another fallback voice of the server
 (`LIVEVIEW_TTS_VOICE`) only applies to audio that is made from then on.
 
@@ -135,6 +141,8 @@ plays until the new one is there. Another fallback voice of the server
 - Verified-by: `test:src/store/jobs.rs::an_encoding_setting_keeps_the_voice_of_the_rendition`
 - Verified-by: `test:src/sync/run.rs::a_declared_voice_makes_the_audio_of_its_book_again`
 - Verified-by: `test:src/sync/run.rs::audio_that_cannot_be_served_is_made_again`
+- Verified-by: `test:src/sync/run.rs::a_publish_queues_its_changed_voices_itself`
+- Verified-by: `test:src/store/jobs.rs::a_backfill_looks_again_before_it_queues`
 
 ### req-sp0009: Audio by request
 
@@ -142,10 +150,14 @@ plays until the new one is there. Another fallback voice of the server
 whatever its voice and whatever the switch says. Without one they make it only
 for a book that is on, with a single-flight lock for each chapter; for a book
 that is off, or a chapter that says nothing, they answer 404 and start nothing.
+The recording is kept only if the book is still on and the chapter still has none.
+A worker may be making the same chapter at that time. Then one of them works in
+vain, and neither replaces what the other has recorded.
 The voice of a request goes through the queue instead. See
 [ADR 0002](../decisions/adr-0002-durable-speech-workers.md).
 
 - Verified-by: `test:src/store/jobs.rs::audio_is_recorded_only_for_the_script_and_voice_it_was_made_from`
+- Verified-by: `test:src/store/jobs.rs::a_worker_does_not_replace_what_a_request_recorded`
 - Verified-by: `test:src/http/manifest_tests.rs::the_audio_of_a_book_is_switched`
 
 ### req-sp0010: The audio switch of a book
@@ -158,7 +170,8 @@ next, and gives what failed another try. `PUT /api/audio/<slug>` with
 `{"on": bool, "first": "<rendition>/<lang>/<path>", "ts": <ms>}` sets it, and
 `/api/speech/<slug>` tells it as `audio_on`. It moves the epoch, so that every
 device learns of it. `ts` is when the reader chose: a choice that waited on a
-device loses to a later one, and the answer is 204 either way.
+device loses to a later one, and the answer is 204 either way. A choice is one
+batch, so the later one decides in whatever order two of them arrive.
 
 A publish never changes the switch of a book it already knows. A new book is on,
 unless it declares `generation = "on_demand"`. An import takes the books that are
@@ -167,6 +180,7 @@ switch knows it as `generation` of the book: that is what the server answers, an
 what sets the switch when it is stored for the whole book.
 
 - Verified-by: `test:src/store/jobs.rs::a_book_that_is_off_gets_no_work_and_keeps_its_audio`
+- Verified-by: `test:src/store/jobs.rs::the_last_choice_decides_however_the_requests_arrive`
 - Verified-by: `test:src/http/manifest_tests.rs::the_audio_of_a_book_is_switched`
 - Verified-by: `test:src/sync/run.rs::a_declared_voice_makes_the_audio_of_its_book_again`
 - Verified-by: `test:src/store/transfer.rs::an_import_writes_scripts_voices_switches_and_packs`
@@ -177,7 +191,8 @@ The contents of a book and the playback sheet MUST tell whether audio is made fo
 the shown edition and offer the switch: "Make audio" with the number of chapters,
 the progress while it is made, "Stop making audio", and "Try again" for chapters
 that could not be made. Chapters in which nothing is spoken (`silent` in
-`/api/speech/<slug>`) do not count. The contents say nothing once all is made.
+`/api/speech/<slug>`) do not count. A book without voice settings names no voices;
+its chapters then have a `status` of their own. The contents say nothing once all is made.
 Neither offers anything for a server that has no switch, or that cannot make audio
 (`speech_engine: false`).
 
@@ -188,6 +203,7 @@ screen: every ten seconds while audio is made, and when a chapter is announced.
 The setting `generation` is offered only for a server without the switch.
 
 - Verified-by: `test:web/src/audio/book-audio.test.ts::the switch tells what is made of the shown edition, and what can be done`
+- Verified-by: `test:web/src/audio/book-audio.test.ts::a book that names no voices tells how far each chapter is`
 - Verified-by: `test:web/src/audio/book-audio.test.ts::a tap without a network shows at once, and reaches the server later`
 - Verified-by: `test:web/src/playback/speech-form.test.ts::a server with a switch for each book is not told the old setting`
 - Verified-by: `test:src/http/manifest_tests.rs::the_audio_of_a_book_is_switched`

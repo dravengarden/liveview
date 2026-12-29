@@ -28,6 +28,8 @@ export interface ChapterVoices {
   voices: VoiceChoice[];
   effective?: SpeechOptions & { sources: Record<string, string> };
   encoding?: { bitrate_kbps: number; speed_percent: number };
+  /** How far the audio is of a chapter that names no voices. */
+  status?: VoiceChoice["status"];
   /** Nothing in this chapter is spoken, so it never gets audio. */
   silent?: boolean;
 }

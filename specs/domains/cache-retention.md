@@ -117,9 +117,10 @@ A mark outside the database records that a library was stored. When the database
 
 ### req-cr0015: A whole book on mobile data
 
-On mobile data, audio beyond the current chapter and the next two MUST wait for Wi-Fi, unless the reader asked for that book. The contents then say so and offer the download; the answer is kept on this device for that book. Opening a chapter or pressing play always loads its audio, text and images are not held back, and the Wi-Fi-only setting still stops every audio download in advance. A browser that does not tell the kind of its network is taken for one without mobile data.
+On mobile data, audio beyond the current chapter and the next two MUST wait for Wi-Fi, unless the reader asked for that book. The next two are counted among all chapters of the book, also those without audio. The contents then say so and offer the download; the answer is kept on this device for that book. Opening a chapter or pressing play always loads its audio, text and images are not held back, and the Wi-Fi-only setting still stops every audio download in advance. A browser that does not tell the kind of its network is taken for one without mobile data.
 
 - Verified-by: `test:web/src/audio/preload.test.ts::on mobile data the rest of a book waits until the reader asks for it`
+- Verified-by: `test:web/src/audio/contents.test.ts::the chapters are counted in the whole book, not only among those with audio`
 - Verified-by: `test:web/src/audio/book-preload.test.ts::a book is downloaded whole on mobile data only once the reader asked for it`
 - Verified-by: `test:web/src/reader/reader.test.tsx::a book's audio is counted by what this device holds`
 
