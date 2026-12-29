@@ -36,6 +36,10 @@ export class Downloads extends Context.Service<Downloads, {
   /** Whether a browser may download the library; the shell always does. */
   readonly browserDownloads: Store<boolean>;
   readonly browserStorage: ReadableStore<BrowserStorage>;
+  /** Try what failed again now, without its waits. */
+  readonly retry: Effect.Effect<void>;
+  /** Delete the audio that only this device still has. */
+  readonly removeKeptAudio: Effect.Effect<void>;
   readonly inspectBrowserStorage: Effect.Effect<void>;
   readonly keepBrowserStorage: Effect.Effect<void, StorageDeclined>;
 }>()("liveview/Downloads") {}

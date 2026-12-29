@@ -79,6 +79,8 @@ const downloading: DownloadProgress = {
   library: { audioBytes: 9 * GIB, audioCount: 940, textBytes: 0.12 * GIB },
   rememberedAudioBytes: 9 * GIB,
   speed: 3_400_000,
+  trouble: null,
+  keptAudioBytes: 0,
 };
 const unknown: DownloadProgress = {
   content: null,
@@ -86,6 +88,8 @@ const unknown: DownloadProgress = {
   library: null,
   rememberedAudioBytes: 0,
   speed: null,
+  trouble: null,
+  keptAudioBytes: 0,
 };
 
 /** The preferences work, and start afresh in every Frame. */
@@ -98,16 +102,19 @@ const library = (progress: DownloadProgress, options: {
   effectFixture(
     Downloads,
     Effect.sync(() => {
+      const stored = memoryStore(progress);
       const browserStorage = memoryStore({ persistent: false, quotaBytes: 48 * GIB });
       return {
         capabilities: options.capabilities ?? SHELL,
-        progress: memoryStore(progress),
+        progress: stored,
         watch: Effect.void,
         capGb: memoryStore(options.capGb ?? 20),
         wifiOnly: memoryStore(options.wifiOnly ?? false),
         strategy: memoryStore<AudioPreloadStrategy>("book"),
         browserDownloads: memoryStore(true),
         browserStorage,
+        retry: Effect.sync(() => stored.set((prev) => ({ ...prev, trouble: null }))),
+        removeKeptAudio: Effect.sync(() => stored.set((prev) => ({ ...prev, keptAudioBytes: 0 }))),
         inspectBrowserStorage: Effect.void,
         keepBrowserStorage: options.keeps === false
           ? Effect.fail(new StorageDeclined())
@@ -144,6 +151,8 @@ export const HugeLibrary = mergeFixtures(
     library: { audioBytes: 980 * GIB, audioCount: 1_204_551, textBytes: 6.1 * GIB },
     rememberedAudioBytes: 980 * GIB,
     speed: 88_000_000,
+    trouble: null,
+    keptAudioBytes: 0,
   }, { capGb: 50 }),
   reaching("wifi"),
 );
@@ -162,7 +171,14 @@ export const StorageFull = mergeFixtures(
     ...downloading,
     audio: { usedBytes: 4.88 * GIB, cachedCount: 478, network: "wifi" },
     speed: 0,
+    trouble: "full",
+    keptAudioBytes: 0.3 * GIB,
   }, { capGb: 5 }),
+  reaching("wifi"),
+);
+/** Some downloads failed, and the device tries them again later. */
+export const DownloadsFailing = mergeFixtures(
+  library({ ...downloading, speed: 0, trouble: "failing" }),
   reaching("wifi"),
 );
 export const EverythingStored = mergeFixtures(

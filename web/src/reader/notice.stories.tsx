@@ -2,7 +2,7 @@ import { scene, scriptPlay, step } from "@construct/core";
 import type { StoryContext } from "@storybook/react";
 import preview from "../../.storybook/preview.tsx";
 import { NoticeConnector } from "./notice.connector.tsx";
-import { LongNotice, NoAudiobook, NoNotice, PositionSynced } from "./reader.fixtures.ts";
+import { DownloadsRemoved, LongNotice, NoAudiobook, NoNotice, PositionSynced } from "./reader.fixtures.ts";
 
 const meta = preview.meta({ title: "Reader/Notice", component: NoticeConnector });
 export default meta;
@@ -12,6 +12,9 @@ export const Synced = meta.story({
 });
 export const AudiobookMissing = meta.story({
   ...scene({ fixtureName: "no-audiobook", fixtures: NoAudiobook }),
+});
+export const Removed = meta.story({
+  ...scene({ fixtureName: "downloads-removed", fixtures: DownloadsRemoved }),
 });
 export const Empty = meta.story({
   ...scene({ fixtureName: "no-notice", fixtures: NoNotice }),

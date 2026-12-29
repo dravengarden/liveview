@@ -58,3 +58,7 @@ Connection loss/recovery feedback is distinct from the explicit reader update ac
 Keep offline content usable independently of reconnect and update status; a missing offline chapter must not redirect the reader to another chapter.
 
 - Verified-by: `test:web/src/reader/chapter.test.ts::offline or transient failures never redirect`
+
+### req-ds0009: Downloads that need the reader
+
+The downloads settings MUST say when downloads stopped because the device is full, and when some failed and wait, each with a way to try again now. They show how much audio only this device still has, with a way to delete it after a confirmation. A notice that stays until it is closed says that the system deleted the downloads.

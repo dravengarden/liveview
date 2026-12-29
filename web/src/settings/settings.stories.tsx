@@ -1,9 +1,11 @@
 import { mergeFixtures, scene, scriptPlay, step } from "@construct/core";
 import type { StoryContext } from "@storybook/react";
+import { within } from "storybook/test";
 import { Verbose } from "@/i18n/i18n.fixtures.ts";
 import {
   Build,
   Downloading,
+  DownloadsFailing,
   EverythingStored,
   HugeLibrary,
   InBrowser,
@@ -73,7 +75,11 @@ export const Downloads = meta.story({
       "huge-library": { layer: HugeLibrary },
       "in-browser": { layer: InBrowser },
     },
-    failures: { offline: OfflineLibrary, "storage-full": StorageFull },
+    failures: {
+      offline: OfflineLibrary,
+      "storage-full": StorageFull,
+      "downloads-failing": DownloadsFailing,
+    },
   }),
 });
 export const DownloadsOffline = meta.story({
@@ -83,6 +89,18 @@ export const DownloadsOffline = meta.story({
 export const DownloadsFull = meta.story({
   render: () => <OfflinePanelConnector />,
   ...scene({ fixtureName: "storage-full", fixtures: StorageFull }),
+});
+/** Deleting the kept audio takes its note away; the full device stays full. */
+export const KeptAudioRemoved = meta.story({
+  render: () => <OfflinePanelConnector />,
+  ...scene({ fixtureName: "storage-full", fixtures: StorageFull }),
+  play: scriptPlay<StoryContext>(
+    tap(/^Delete/),
+    step("confirm", async ({ canvasElement, userEvent }) => {
+      const dialog = await within(canvasElement.ownerDocument.body).findByRole("dialog");
+      await userEvent.click(within(dialog).getByRole("button", { name: /^Delete/ }));
+    }),
+  ),
 });
 /** The browser refuses to protect the downloads from eviction. */
 export const StorageDeclined = meta.story({

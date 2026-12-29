@@ -5,15 +5,17 @@ import type { ReactNode } from "react";
 export interface NoticeViewProps {
   /** Null hides it. */
   readonly text: string | null;
+  /** Stays until it is closed. */
+  readonly lasting: boolean;
   readonly onDismiss: () => void;
 }
 
 /** A short message over everything, which leaves on its own. */
-export function NoticeView({ text, onDismiss }: NoticeViewProps): ReactNode {
+export function NoticeView({ text, lasting, onDismiss }: NoticeViewProps): ReactNode {
   return (
     <Snackbar
       open={text !== null}
-      autoHideDuration={3000}
+      autoHideDuration={lasting ? null : 3000}
       // MUI close-button pattern: the explicit close action and the
       // auto-hide timeout dismiss; a click-away does NOT, so the toast
       // can't vanish on an unrelated tap mid-read.

@@ -3,6 +3,7 @@
 import { memoryStore, type ReadableStore } from "@/_store/store.domain.ts";
 import type {
   DownloadProgress,
+  DownloadTrouble,
   LibrarySize,
   NetworkClass,
   StoredContent,
@@ -19,6 +20,8 @@ const SPEED_MIN_WINDOW_MS = 2_000;
 export interface DownloadSources {
   readonly content: () => Promise<StoredContent>;
   readonly audio: () => Promise<{ readonly usedBytes: number; readonly cachedCount: number }>;
+  readonly trouble: () => DownloadTrouble | null;
+  readonly keptAudioBytes: () => Promise<number>;
   readonly librarySize: () => Promise<LibrarySize>;
   readonly network: () => NetworkClass;
   /** Calls back once at subscription and then on every change. */
@@ -39,6 +42,8 @@ export function createDownloadMonitor(sources: DownloadSources): {
     library: null,
     rememberedAudioBytes: sources.rememberedAudioBytes,
     speed: null,
+    trouble: null,
+    keptAudioBytes: 0,
   });
   let samples: { readonly at: number; readonly used: number }[] = [];
   let lastFillAt = 0;
@@ -70,6 +75,8 @@ export function createDownloadMonitor(sources: DownloadSources): {
         speed: measureSpeed(audio.usedBytes),
       });
     }
+    const keptAudioBytes = await sources.keptAudioBytes().catch(() => null);
+    publish({ trouble: sources.trouble(), ...keptAudioBytes === null ? {} : { keptAudioBytes } });
     const now = Date.now();
     if (content && content.cached < content.total && now - lastFillAt >= FILL_MS) {
       lastFillAt = now;

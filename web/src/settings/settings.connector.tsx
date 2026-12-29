@@ -25,11 +25,15 @@ import {
   browserStorage,
   downloadCapabilities,
   downloadCapGb,
+  downloadTrouble,
   downloadWifiOnly,
   gauge,
   inspectBrowserStorage,
   keepBrowserStorage,
+  keptAudioBytes,
   preloadStrategy,
+  removeKeptAudio,
+  retryDownloads,
   storesAudio,
   watchDownloads,
 } from "@/sync/downloads.model.ts";
@@ -37,10 +41,10 @@ import { networkClass, nothingToWatch, readerBuildId } from "@/sync/sync.model.t
 import { VARIANT_OPTIONS } from "@/types/settings.domain";
 import { AudioPreparationView } from "./audio-preparation.view.tsx";
 import { BrowserDownloadsView } from "./browser-downloads.view.tsx";
-import { DownloadCapView, LowerCapDialogView } from "./download-cap.view.tsx";
+import { DeleteAudioDialogView, DownloadCapView } from "./download-cap.view.tsx";
 import { FontPickerView } from "./font-picker.view.tsx";
 import { LanguagePickerView } from "./language-picker.view.tsx";
-import { DownloadGaugeView, OfflinePanelView } from "./offline-panel.view.tsx";
+import { DownloadGaugeView, DownloadNoteView, OfflinePanelView } from "./offline-panel.view.tsx";
 import { ReadingLayoutView } from "./reading-layout.view.tsx";
 import { SelectSettingView } from "./select-setting.view.tsx";
 import {
@@ -273,6 +277,7 @@ export function OfflinePanelConnector({ visible = true }: { readonly visible?: b
       }}
       cap={<DownloadCapConnector />}
       gauge={<DownloadGaugeConnector />}
+      notes={<DownloadNotesConnector />}
     />
   );
 }
@@ -313,6 +318,46 @@ function DownloadGaugeConnector(): ReactNode {
   );
 }
 
+/** What needs the reader: downloads that stopped, and audio only they can delete. */
+function DownloadNotesConnector(): ReactNode {
+  const { t } = useAtomValue(i18n);
+  const trouble = useAtomValue(downloadTrouble);
+  const kept = useAtomValue(keptAudioBytes);
+  const retry = useAtomSet(retryDownloads);
+  const removeKept = useAtomSet(removeKeptAudio);
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <>
+      {trouble && (
+        <DownloadNoteView
+          text={t(trouble === "full" ? "offline.storageFull" : "offline.failing")}
+          actionLabel={t("offline.tryAgain")}
+          onAction={() => retry()}
+        />
+      )}
+      {kept > 0 && (
+        <DownloadNoteView
+          text={t("offline.keptAudio", { size: formatBytes(kept) })}
+          actionLabel={t("offline.removeKept")}
+          onAction={() => setConfirming(true)}
+        />
+      )}
+      <DeleteAudioDialogView
+        open={confirming}
+        title={t("offline.removeKeptTitle")}
+        body={t("offline.removeKeptBody", { size: formatBytes(kept) })}
+        cancelLabel={t("audiobook.cancel")}
+        confirmLabel={t("offline.removeKept")}
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => {
+          removeKept();
+          setConfirming(false);
+        }}
+      />
+    </>
+  );
+}
+
 function DownloadCapConnector(): ReactNode {
   const { t } = useAtomValue(i18n);
   const [capGb, setCapGb] = useAtom(downloadCapGb);
@@ -328,7 +373,7 @@ function DownloadCapConnector(): ReactNode {
         onChange={(next) =>
           capDeletesDownloads(next, usedBytes) ? setUnconfirmedGb(next) : setCapGb(next)}
       />
-      <LowerCapDialogView
+      <DeleteAudioDialogView
         open={unconfirmedGb !== null}
         title={t("offline.lowerLimit")}
         body={t("offline.lowerLimitBody", {

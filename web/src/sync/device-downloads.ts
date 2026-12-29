@@ -2,6 +2,7 @@
 // the stored preferences behind one interface.
 
 import { type Context, Effect } from "effect";
+import { retryAudioDownloads } from "@/audio/cache.ts";
 import { audioPreloadStrategy, setAudioPreloadStrategy } from "@/audio/preload.ts";
 import { nativeNetworkClass, onNativeNetworkClass } from "@/connectivity.ts";
 import {
@@ -21,11 +22,15 @@ import {
 } from "@/pwa.ts";
 import {
   evictUnpinnedAudioToFit,
+  keptAudioBytes,
   loadPolicy,
   persistPolicy,
+  removeKeptAudio,
   replicaStats,
+  storageFull,
 } from "@/replica/mod.ts";
 import { CAP_GB_KEY, DEFAULT_CAP_GB } from "@/replica/schema.domain.ts";
+import { downloadLimits } from "@/retry-limits.ts";
 import { downloadPolicy } from "@/signals.ts";
 import { createBrowserStorage } from "./browser-storage.ts";
 import { createDownloadMonitor } from "./download-monitor.ts";
@@ -78,6 +83,11 @@ export function deviceDownloads(): Context.Service.Shape<typeof Downloads> {
       const { audioBytes, audioCached } = await replicaStats();
       return { usedBytes: audioBytes, cachedCount: audioCached };
     },
+    trouble: () => {
+      if (storageFull.get()) return "full";
+      return downloadLimits.waiting(Date.now()) ? "failing" : null;
+    },
+    keptAudioBytes,
     librarySize,
     network: nativeNetworkClass,
     onNetwork: onNativeNetworkClass,
@@ -111,6 +121,9 @@ export function deviceDownloads(): Context.Service.Shape<typeof Downloads> {
       void persistPolicy(loadPolicy());
     }),
     browserStorage: browserStorage.state,
+    retry: Effect.sync(retryAudioDownloads),
+    // On a failure the panel still shows the audio, and the button.
+    removeKeptAudio: Effect.promise(() => removeKeptAudio().catch(() => undefined)),
     inspectBrowserStorage: Effect.sync(browserStorage.inspect),
     keepBrowserStorage: Effect.tryPromise({
       try: browserStorage.keep,

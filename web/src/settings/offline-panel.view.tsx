@@ -1,5 +1,6 @@
 import {
   Box,
+  Button,
   CircularProgress,
   MenuItem,
   Select,
@@ -25,12 +26,14 @@ export interface OfflinePanelViewProps {
   };
   readonly cap: ReactNode;
   readonly gauge: ReactNode;
+  /** What the reader should know about the downloads. */
+  readonly notes: ReactNode;
 }
 
 /** Deliberately minimal: text downloads by itself and audio fills the storage
  *  budget, so there is nothing to manage per book. */
 export function OfflinePanelView(
-  { browser, description, strategy, wifiOnly, cap, gauge }: OfflinePanelViewProps,
+  { browser, description, strategy, wifiOnly, cap, gauge, notes }: OfflinePanelViewProps,
 ): ReactNode {
   return (
     <Stack spacing={1.75}>
@@ -54,6 +57,27 @@ export function OfflinePanelView(
         {cap}
       </Stack>
       {gauge}
+      {notes}
+    </Stack>
+  );
+}
+
+export interface DownloadNoteViewProps {
+  readonly text: string;
+  readonly actionLabel: string;
+  readonly onAction: () => void;
+}
+
+/** One thing to know, with the one thing to do about it. */
+export function DownloadNoteView(
+  { text, actionLabel, onAction }: DownloadNoteViewProps,
+): ReactNode {
+  return (
+    <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2}>
+      <Typography role="status" variant="body2" color="text.secondary" sx={{ minWidth: 0 }}>
+        {text}
+      </Typography>
+      <Button size="small" sx={{ flexShrink: 0 }} onClick={onAction}>{actionLabel}</Button>
     </Stack>
   );
 }

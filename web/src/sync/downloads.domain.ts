@@ -33,6 +33,9 @@ export interface LibrarySize {
   readonly textBytes: number;
 }
 
+/** Why downloads do not get on: the device is full, or some failed and wait. */
+export type DownloadTrouble = "full" | "failing";
+
 /** The last known measurements; a part is null until it was read once. */
 export interface DownloadProgress {
   readonly content: StoredContent | null;
@@ -43,6 +46,9 @@ export interface DownloadProgress {
   readonly rememberedAudioBytes: number;
   /** Audio bytes per second over the last seconds; null = not measured yet. */
   readonly speed: number | null;
+  readonly trouble: DownloadTrouble | null;
+  /** Audio of this device that the library no longer has. */
+  readonly keptAudioBytes: number;
 }
 
 /** What this installation can do. Fixed for the life of the page. */

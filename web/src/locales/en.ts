@@ -166,6 +166,16 @@ export const en: Dict = {
   "offline.lowerLimit": "Lower storage limit",
   "offline.lowerLimitBody":
     "{used} in use exceeds the new {limit} GB limit. Confirming evicts least-recently-used audio to fit.",
+  "offline.storageFull":
+    "This device is full, so downloads stopped. Everything already downloaded still opens.",
+  "offline.failing": "Some downloads failed. They are tried again later.",
+  "offline.tryAgain": "Try again",
+  "offline.keptAudio": "{size} of audio is no longer in the library and only on this device.",
+  "offline.removeKept": "Delete",
+  "offline.removeKeptTitle": "Delete this audio?",
+  "offline.removeKeptBody": "{size} is deleted. It cannot be downloaded again.",
+  "offline.removedBySystem":
+    "The system removed the downloads from this device. They download again on their own when you are online.",
   "offline.confirmDelete": "Confirm",
   "landing.filterBooks": "Books",
   "landing.filterDocs": "Docs",

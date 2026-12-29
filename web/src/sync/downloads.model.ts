@@ -51,6 +51,15 @@ export const watchDownloads = whileMounted(
   Effect.map(Downloads, (s) => s.watch),
 );
 
+export const downloadTrouble = Atom.make((get) => get(progress).trouble);
+export const keptAudioBytes = Atom.make((get) => get(progress).keptAudioBytes);
+export const retryDownloads = AppRuntime.fn((_: void) =>
+  tracked("retry downloads", Effect.flatMap(Downloads, (s) => s.retry))
+);
+export const removeKeptAudio = AppRuntime.fn((_: void) =>
+  tracked("remove kept audio", Effect.flatMap(Downloads, (s) => s.removeKeptAudio))
+);
+
 export const browserStorage = storeAtom(
   "browser storage",
   Effect.map(Downloads, (s) => s.browserStorage),

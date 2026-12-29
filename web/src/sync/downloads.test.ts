@@ -21,6 +21,8 @@ const progress = (change: Partial<DownloadProgress> = {}): DownloadProgress => (
   library: { audioBytes: 4 * GIB, audioCount: 40, textBytes: GIB },
   rememberedAudioBytes: 0,
   speed: null,
+  trouble: null,
+  keptAudioBytes: 0,
   ...change,
 });
 
@@ -79,6 +81,8 @@ function fakeSources() {
   const sources: DownloadSources = {
     content: async () => ({ cached: state.cached, total: 10, cachedBytes: 1, totalBytes: 2 }),
     audio: async () => ({ usedBytes: state.used, cachedCount: 1 }),
+    trouble: () => null,
+    keptAudioBytes: async () => 0,
     librarySize: async () => {
       if (state.offline) throw new Error("offline");
       return { audioBytes: 100, audioCount: 4, textBytes: 2 };

@@ -6,6 +6,7 @@ import {
   DownloadsFull,
   DownloadsOffline,
   Empty,
+  KeptAudioRemoved,
   LegacyValues,
   LongText,
   Screen,
@@ -45,6 +46,11 @@ export default canvas({
       frame("Downloading, desktop", Downloads, { device: "desktop-1280" }),
       frame("Offline, Wi-Fi only", DownloadsOffline, { device: "iphone18Pro" }),
       frame("Storage full", DownloadsFull, { device: "iphone18Pro" }),
+      frame("Kept audio deleted", KeptAudioRemoved, { device: "iphone18Pro" }),
+      frame("Some downloads failed", Downloads, {
+        device: "iphone18Pro",
+        fixture: "downloads-failing",
+      }),
       frame("Storage not protected", StorageDeclined, { device: "iphone18Pro" }),
     ]),
     section("Audio queue", [

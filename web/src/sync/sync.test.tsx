@@ -229,6 +229,8 @@ test("a burst of download progress commits only the gauge, once, and not the pan
       library: { audioBytes: GIB, audioCount: 1_000, textBytes: 0 },
       rememberedAudioBytes: 0,
       speed: null,
+      trouble: null,
+      keptAudioBytes: 0,
     });
     const progress = memoryStore(at(0));
     let watchers = 0;
@@ -250,6 +252,8 @@ test("a burst of download progress commits only the gauge, once, and not the pan
       strategy: memoryStore<"book" | "ahead" | "off">("book"),
       browserDownloads: memoryStore(true),
       browserStorage: memoryStore({ persistent: false, quotaBytes: null }),
+      retry: Effect.void,
+      removeKeptAudio: Effect.void,
       inspectBrowserStorage: Effect.void,
       keepBrowserStorage: Effect.void,
     });

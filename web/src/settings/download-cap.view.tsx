@@ -42,7 +42,7 @@ export function DownloadCapView(
   );
 }
 
-export interface LowerCapDialogViewProps {
+export interface DeleteAudioDialogViewProps {
   readonly open: boolean;
   readonly title: string;
   readonly body: string;
@@ -52,8 +52,8 @@ export interface LowerCapDialogViewProps {
   readonly onConfirm: () => void;
 }
 
-/** Lowering the limit below what is stored deletes audio, so it is confirmed. */
-export function LowerCapDialogView(props: LowerCapDialogViewProps): ReactNode {
+/** Confirms what deletes stored audio: a lower limit, or giving up kept files. */
+export function DeleteAudioDialogView(props: DeleteAudioDialogViewProps): ReactNode {
   return (
     <Dialog open={props.open} onClose={props.onCancel}>
       <DialogTitle>{props.title}</DialogTitle>

@@ -58,6 +58,7 @@ import {
 } from "./contents.stories.tsx";
 import {
   AudiobookMissing as NoticeAudiobookMissing,
+  Removed as NoticeDownloadsRemoved,
   Dismissed as NoticeDismissed,
   Empty as NoticeEmpty,
   Long as NoticeLong,
@@ -88,6 +89,7 @@ export default canvas({
     ]),
     section("Notices", [
       frame("Position synced", NoticeSynced, { device: "iphone18Pro" }),
+      frame("Downloads removed by the system", NoticeDownloadsRemoved, { device: "iphone18Pro" }),
       frame("No audiobook", NoticeAudiobookMissing, { device: "iphone18Pro" }),
       frame("No audiobook, 中文", NoticeAudiobookMissing, { device: "iphone18Pro", fixture: "chinese" }),
       frame("Nothing to tell", NoticeEmpty, { device: "iphone18Pro" }),

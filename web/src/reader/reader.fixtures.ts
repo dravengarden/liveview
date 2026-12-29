@@ -537,6 +537,7 @@ const telling = (current: Notice | null) =>
   valueFixture(Notices, { current: memoryStore(current) });
 export const NoNotice = telling(null);
 export const PositionSynced = telling({ kind: "synced", text: "Continued from 12:34 on another device" });
+export const DownloadsRemoved = telling({ kind: "downloadsRemoved" });
 export const NoAudiobook = telling({ kind: "noAudiobook" });
 export const LongNotice = telling({ kind: "synced", text: LONG_TITLE.repeat(4).trim() });
 

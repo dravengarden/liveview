@@ -1,6 +1,7 @@
 import { Effect, Layer } from "effect";
 import { memoryStore } from "@/_store/store.domain.ts";
 import { enginePort } from "@/playback/engine-port.ts";
+import { libraryEvicted } from "@/replica/mod.ts";
 import { haptic } from "@/shell/haptics.ts";
 import { createArticleHost } from "./article-host.ts";
 import { createBookPrefs } from "./book-prefs.ts";
@@ -49,6 +50,12 @@ const Renderers = Layer.succeed(DocumentRenderers, {
 /** One reader: its parts share a navigation epoch and a scroll store. */
 const Reader = Layer.unwrap(Effect.sync(() => {
   const notices = memoryStore<Notice | null>(null);
+  const tellEviction = (): void => {
+    if (libraryEvicted.get()) notices.set({ kind: "downloadsRemoved" });
+  };
+  tellEviction();
+  // The database may answer only after the first page is up.
+  libraryEvicted.subscribe(tellEviction);
   const progress = createReadingProgress();
   const catalog = createReaderCatalog(progress);
   const page = createReaderPage();
