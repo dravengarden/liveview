@@ -66,6 +66,16 @@ The overlay host accepts paths rather than caller-selected remote URLs for putFr
 - Verified-by: `test:web/src/native-host.test.ts::putFromUrl is path-only and never sends u=`
 - Verified-by: `test:web/src/native-host.test.ts::cacheFromUrl forwards optional integrity bytes additively`
 
+### req-nh0009: Taps on the status bar
+
+iOS keeps a tap on the status bar for itself and asks a scroll view that has `scrollsToTop` and is not at its top. The shell MUST have exactly one: an empty one behind the page, always one point away from its top. The web view's own scroll view never leaves its top and has the property off; WebKit turns it off for the scroll views of elements. The shell scrolls nothing. It passes each tap on as the window event `lv-status-bar-tap`, without data, and the page decides (req-rn0012).
+
+The event is additive: a page that does not know it ignores it, and a page in an older shell never gets it.
+
+- Verified-by: `test:web/src/reader/status-bar-scroll.test.ts::a tap on the status bar scrolls the page in front to its top, and no other`
+
+The native half is verified in the real app by `status_bar` of the [iOS Simulator gate](../../tools/ios-gate/README.md).
+
 ## Known Implementation Deviations
 
 - S02 — [NativeAudioController.swift](../../app/src-tauri/gen/apple/Sources/liveview-app/NativeAudioController.swift) checks nonempty cache files against expected byte size when available, both on publish and on reuse, rather than visibly recomputing the audio BLAKE3 identity. The [PWA worker](../../web/src/replica/pwa-audio-worker.ts) verifies newly cached bodies with BLAKE3. Equal length does not establish equal content. This integrity difference is a suspected defect, not a normative native validation rule.

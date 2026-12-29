@@ -141,6 +141,11 @@ which touches the page received.
   before, and first waits until every file equals the server's and none has come for
   5 seconds. `iphone-narration.json` also keeps the modification time. That is not
   compared: the shell sets it to now whenever it loads a file.
+- `status_bar` taps the status bar in a chapter, on the shelf and with a sheet open. The
+  tap is an event of the system, as a finger's: iOS keeps it and asks the native shell.
+  A page that stays fails, and the remark says whether iOS did not ask the shell or the
+  page did not follow. The app is built from the checkout for both bundles, so the
+  native half is always the new one.
 - `large_library` writes a made-up library of about 31,000 bodies, 150 MB and 32,000
   paths (`tools/large-library`) into the app's database, publishes an edition that
   changes half of the books, and opens twelve chapters from the moment the app has the

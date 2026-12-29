@@ -8,7 +8,7 @@ import { onConnectivityChange, readingOffline } from "@/connectivity";
 import { nativeWidgetPublish } from "@/native-audio";
 import { startForegroundRepaint } from "./foreground-repaint.ts";
 import { widgetItems } from "./progress.domain.ts";
-import { scrollReaderBottom, statusBarTap } from "./status-bar-scroll.ts";
+import { listenForStatusBarTap, scrollReaderBottom, statusBarTap } from "./status-bar-scroll.ts";
 import type { ReaderPage as ReaderPageTag } from "./reader.service.ts";
 
 export type ReaderPage = Context.Service.Shape<typeof ReaderPageTag> & {
@@ -92,7 +92,12 @@ export function createReaderPage(): ReaderPage {
     start: () => {
       const update = (): void => offline.set(readingOffline());
       update();
-      const stops = [startForegroundRepaint(), startResumes(), onConnectivityChange(update)];
+      const stops = [
+        startForegroundRepaint(),
+        startResumes(),
+        onConnectivityChange(update),
+        listenForStatusBarTap(),
+      ];
       return () => {
         for (const stop of stops) stop();
       };

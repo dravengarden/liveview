@@ -670,15 +670,84 @@ def keyboard(page, _):
     )
 
 
+# What the page learns of a tap on the status bar: from the native shell, or as a touch.
+STATUS_TAPS = """
+globalThis.__gateTaps?.stop.abort();
+const taps = globalThis.__gateTaps = { native: 0, touch: 0, stop: new AbortController() };
+const options = { capture: true, signal: taps.stop.signal };
+addEventListener('lv-status-bar-tap', () => { taps.native++; }, options);
+addEventListener('pointerdown', () => { taps.touch++; }, options);
+return true;
+"""
+
+
+def tap_status_bar(page):
+    """Tap beside what else is up there: the middle of an iPad has its window controls."""
+    page.js(STATUS_TAPS)
+    page.tap_at(page.width * (0.5 if page.width < 600 else 0.3), 10)
+
+
+def at_rest(where, seconds=8):
+    """The position after a flick has run out, which takes longer on a busy Mac."""
+    begun, last = time.monotonic(), where()
+    while time.monotonic() - begun < seconds:
+        time.sleep(0.5)
+        now = where()
+        if now == last:
+            return now
+        last = now
+    raise AssertionError(f"still moving after {seconds} s, at {last} px")
+
+
+def expect_top(page, place, where):
+    """`where` tells how far the page is from its top."""
+    before = where()
+    expect(before and before > 100, f"{place} did not scroll down: {before}")
+    tap_status_bar(page)
+    begun = time.monotonic()
+    while time.monotonic() - begun < 4:
+        if where() < 5:
+            break
+        time.sleep(0.1)
+    else:
+        heard = page.js("const { native, touch } = globalThis.__gateTaps; return { native, touch }")
+        reason = "the page heard of it and stayed" if heard["native"] else "iOS did not ask the shell"
+        raise AssertionError(
+            f"a tap on the status bar left {place} at {where()} of {before} px: {reason}; {heard}"
+        )
+    time.sleep(1.5)
+    expect(where() < 5, f"{place} went back to {where()} px")
+
+
 def status_bar(page, _):
+    """A tap on the status bar takes the page in front to its top. iOS never hands
+    the tap to the page, so this needs the native shell."""
     page.open(LONG)
     scroll_reader(page, 0.4)
-    page.tap_at(page.width / 2, 12)
-    try:
-        page.wait(f"document.querySelector('{READER}').scrollTop < 5", 4)
-    except Missing:
-        raise Unclear("a synthetic tap on the status bar did not scroll") from None
-    return "scrolls to the top"
+    expect_top(page, "the chapter", page.reader_top)
+    page.open(f"{library.LONG_BOOK}/02-chapter.md")
+    page.open(LONG)
+    time.sleep(1)
+    expect(page.reader_top() < 5, f"the chapter opened again at {page.reader_top()} px")
+
+    page.shelf()
+    page.flick()
+    time.sleep(1.5)
+    expect_top(page, "the shelf", page.shelf_top)
+
+    page.flick()
+    time.sleep(1.5)
+    before = at_rest(page.shelf_top)
+    page.tap("label:Settings")
+    time.sleep(1)
+    expect(page.dialog(), "the settings did not open")
+    tap_status_bar(page)
+    time.sleep(1.5)
+    after = page.shelf_top()
+    page.dismiss()
+    expect(before > 100, f"the shelf did not scroll down again: {before}")
+    expect(abs(after - before) < 5, f"behind the settings the shelf went from {before} to {after}")
+    return "chapter and shelf go to the top and stay; behind a sheet nothing moves"
 
 
 def playback_sheet(page, _):
