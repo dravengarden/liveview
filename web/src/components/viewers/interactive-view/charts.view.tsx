@@ -44,6 +44,7 @@ import { WidgetView } from "./widgets.view.tsx";
 
 /** What a plot needs besides its data. */
 export interface ChartEnvironment {
+  readonly Control?: typeof WidgetView;
   readonly onAction: (action: InteractiveAction) => void;
   /** Remounts a plot when its box settles at a new width, by plot id. */
   readonly plotVersions: Readonly<Record<string, number>>;
@@ -225,11 +226,12 @@ function autoGrid(min: string): object {
  *  adds noise). Resetting snaps every signal the card's controls drive back to
  *  its declared `init`; derived signals/datasets recompute, so one tap returns
  *  the whole interactive to its starting state. */
-function ControlsGrid({ dock, onAction }: {
+function ControlsGrid({ dock, env }: {
   dock: Dock;
-  onAction: ChartEnvironment["onAction"];
+  env: ChartEnvironment;
 }): ReactNode {
   if (dock.controls.length === 0) return null;
+  const { onAction, Control = WidgetView } = env;
   return (
     <Box sx={{ px: 2, py: 1.5, borderTop: 1, borderColor: "divider" }}>
       {dock.resets.length > 0
@@ -264,7 +266,7 @@ function ControlsGrid({ dock, onAction }: {
       <Box sx={{ ...autoGrid(CONTROL_MIN), columnGap: 2, rowGap: 1 }}>
         {dock.controls.map((widget, i) => (
           <Box key={i} sx={{ minWidth: 0 }}>
-            {widget ? <WidgetView widget={widget} onAction={onAction} /> : null}
+            {widget ? <Control widget={widget} onAction={onAction} /> : null}
           </Box>
         ))}
       </Box>
@@ -297,9 +299,9 @@ function ReadoutsGrid({ readouts }: { readouts: readonly MetricValue[] }): React
  *  — the plot on top, a self-arranging controls grid below it, then a readout
  *  chip grid — so the tunable and its visual effect read as one unit. A chart
  *  with neither renders frameless, exactly as before (no corpus-wide restyle). */
-function ChartCard({ dock, onAction, children }: {
+function ChartCard({ dock, env, children }: {
   dock: Dock;
-  onAction: ChartEnvironment["onAction"];
+  env: ChartEnvironment;
   children: ReactNode;
 }): ReactNode {
   if (dock.controls.length === 0 && dock.readouts.length === 0) return children;
@@ -315,7 +317,7 @@ function ChartCard({ dock, onAction, children }: {
       }}
     >
       <Box sx={{ px: 1, pt: 1 }}>{children}</Box>
-      <ControlsGrid dock={dock} onAction={onAction} />
+      <ControlsGrid dock={dock} env={env} />
       <ReadoutsGrid readouts={dock.readouts} />
     </Box>
   );
@@ -1105,7 +1107,7 @@ export default function ChartBlock({ plot, dock, env }: {
   env: ChartEnvironment;
 }): ReactNode {
   return (
-    <ChartCard dock={dock} onAction={env.onAction}>
+    <ChartCard dock={dock} env={env}>
       <ChartPlot plot={plot} env={env} />
     </ChartCard>
   );
@@ -1149,7 +1151,7 @@ export function ChartGroupBlock({ title, plots, dock, env }: {
           <ChartPlot key={i} plot={plot} env={env} />
         ))}
       </Box>
-      <ControlsGrid dock={dock} onAction={env.onAction} />
+      <ControlsGrid dock={dock} env={env} />
       <ReadoutsGrid readouts={dock.readouts} />
     </Box>
   );

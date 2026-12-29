@@ -351,6 +351,7 @@ function TableBlock(
 function BlockBody(
   { block, env }: { block: ResolvedBlock; env: ChartEnvironment },
 ): ReactNode {
+  const Control = env.Control ?? WidgetView;
   switch (block.block) {
     case "failed":
       return <FallbackTile msg={block.message} />;
@@ -395,7 +396,7 @@ function BlockBody(
     case "input":
       return (
         <Box sx={{ my: 1 }}>
-          <WidgetView widget={block.widget} onAction={env.onAction} />
+          <Control widget={block.widget} onAction={env.onAction} />
         </Box>
       );
     case "panel":

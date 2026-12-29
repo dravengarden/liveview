@@ -124,6 +124,9 @@ impl Task<'_> {
             if name != "body" && name != "blocks" {
                 let resource = match name.strip_prefix("image:") {
                     Some(path) => self.picture(path).map(|p| &p.file.content_hash),
+                    None if name == "client.js" && runtime[body::INTERACTIVE].hash == *hash => {
+                        Some(hash)
+                    }
                     None => runtime.get(name).map(|r| &r.hash),
                 };
                 if resource != Some(hash) {
@@ -209,11 +212,6 @@ pub(super) async fn prepare(
         }
     }
     let (runtime, bundle) = body::runtime()?;
-    for (name, resource) in &runtime {
-        store
-            .put_blob(bundle[name].as_bytes().to_vec(), &resource.mime)
-            .await?;
-    }
     let mut pending = Vec::new();
     for book in resolved
         .books
@@ -306,5 +304,132 @@ pub(super) async fn prepare(
     if let Some(e) = error {
         return Err(e);
     }
+    // Register only selected dependencies. Touching every variant on every
+    // sync would keep a removed viewer in backups beyond the collection grace.
+    for (name, resource) in &runtime {
+        let key = if name == body::INTERACTIVE {
+            "client.js"
+        } else {
+            name
+        };
+        if publication
+            .after
+            .values()
+            .any(|index| index.get(key) == Some(&resource.hash))
+        {
+            store
+                .put_blob(bundle[name].as_bytes().to_vec(), &resource.mime)
+                .await?;
+        }
+    }
     Ok(publication)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{config::Config, store::content::ContentStore};
+    use std::fs;
+
+    #[tokio::test]
+    async fn only_retained_views_pin_the_interactive_client() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = root.join("liveview.toml");
+        fs::write(
+            &manifest,
+            "[[book]]\nlabel = \"Lab\"\nslug = \"lab\"\nsource = \"content\"\n",
+        )
+        .unwrap();
+        fs::create_dir(root.join("content")).unwrap();
+        let plain = "# Notes\n\nThe literal data-component=\"interactive-view@1\" is text.";
+        let file = root.join("content/page.md");
+        fs::write(&file, plain).unwrap();
+        let cfg = SyncCfg {
+            body_v2: HashSet::from(["lab".into()]),
+            store: root.join("store"),
+            tts_voice: None,
+            text_audio: false,
+            render_version: 1,
+            repair: false,
+            no_audio: true,
+        };
+        let store = SqliteStore::open(&cfg.store).await.unwrap();
+        let resolved = Config::load(&manifest).unwrap().resolve(root).unwrap();
+        let sync = async || run(&resolved, &cfg).await.unwrap();
+        let index = async || {
+            store
+                .document_resources(Some("lab"))
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|r| (r.name, r.hash))
+                .collect::<Index>()
+        };
+        let backup = async || {
+            let refs: Vec<(String, String, String)> =
+                sqlx::query_as(include_str!("../../store/sql/export-references.sql"))
+                    .fetch_all(store.db().pool())
+                    .await
+                    .unwrap();
+            assert!(refs.iter().all(|(_, _, mime)| mime != "MISSING"));
+            refs.into_iter()
+                .map(|(_, hash, _)| hash)
+                .collect::<HashSet<_>>()
+        };
+        let (runtime, _) = body::runtime().unwrap();
+        let viewer = &runtime[body::INTERACTIVE].hash;
+        let first = sync().await;
+        let original = index().await;
+        assert_eq!(original["client.js"], runtime["client.js"].hash);
+        assert!(!backup().await.contains(viewer));
+
+        let table = r#"# Notes
+
+~~~interactive-view
+{"interactiveView":1,"data":{"items":{"columns":{"n":"number"},"values":[{"n":2}]}},"view":[{"block":"table","data":"items"}]}
+~~~"#;
+        fs::write(&file, table).unwrap();
+        let added = sync().await;
+        assert_eq!(added.rendered, 1);
+        assert_ne!(first.root, added.root);
+        let kept = index().await;
+        assert_eq!(kept["client.js"], *viewer);
+        assert_eq!(
+            kept.keys().collect::<Vec<_>>(),
+            original.keys().collect::<Vec<_>>()
+        );
+        assert_ne!(kept["body"], original["body"]);
+        assert!(backup().await.contains(viewer));
+        assert!(store.files().size(viewer).await.unwrap().is_some());
+        assert_eq!(sync().await.rendered, 0);
+
+        fs::write(&file, table.replace("\"n\":2", "\"n\":3")).unwrap();
+        assert_eq!(sync().await.rendered, 1);
+        let edited = index().await;
+        assert_ne!(kept["body"], edited["body"]);
+        assert_eq!(edited["client.js"], *viewer);
+
+        let converted = table.replace(
+            r#""block":"table""#,
+            r#""block":"chart","title":"Count","mark":{"chart":"bar","x":{"column":"n"},"y":[{"column":"n"}]}"#,
+        );
+        fs::write(&file, converted).unwrap();
+        assert_eq!(sync().await.rendered, 1);
+        let native = index().await;
+        assert_eq!(native["client.js"], original["client.js"]);
+        assert_ne!(native["body"], edited["body"]);
+        assert_ne!(native["body"], original["body"]);
+
+        fs::write(&file, plain).unwrap();
+        assert_eq!(sync().await.rendered, 1);
+        assert_eq!(index().await, original);
+        sqlx::raw_sql("UPDATE assets SET touched_at=0")
+            .execute(store.db().pool())
+            .await
+            .unwrap();
+        assert_eq!(sync().await.rendered, 0);
+        assert!(!backup().await.contains(viewer));
+        assert!(store.files().size(viewer).await.unwrap().is_none());
+    }
 }

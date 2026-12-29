@@ -1,3 +1,4 @@
 @import "liveview-renderer/base.css";
 @import "liveview-renderer/theme.css";
 @import "liveview-renderer/ink.css";
+@import "./legacy.css";
