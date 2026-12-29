@@ -1,0 +1,56 @@
+// One HTML file that shows a document in every theme, without a server or network.
+
+import { readFile } from "node:fs/promises";
+import type { RenderResult } from "../src/core/render.ts";
+
+const styles = new URL("../src/styles/", import.meta.url);
+
+/** Only for the page around the document. */
+const PAGE_CSS = `
+body { margin: 0; background: var(--doc-page); }
+main { max-width: 44rem; margin: 0 auto; padding: 2.5rem 1.25rem 5rem; }
+nav, aside { font: 0.8125rem/1.5 system-ui, sans-serif; color: var(--doc-muted); }
+nav { display: flex; gap: 0.5rem; padding: 0.5rem 1.25rem; border-bottom: 1px solid var(--doc-line); }
+nav button { min-height: 2.5rem; padding: 0 0.9rem; border: var(--doc-edge); border-radius: var(--doc-corner-xs); background: var(--doc-surface); color: var(--doc-text); font: inherit; }
+aside { max-width: 44rem; margin: 0 auto; padding: 0 1.25rem 3rem; }
+[data-bare] :is(nav, aside) { display: none; }
+`;
+
+/** `#theme=ink&scheme=dark&bare` opens it that way; `bare` hides the buttons. */
+const PAGE_SCRIPT = `
+const page = document.documentElement;
+const asked = new URLSearchParams(location.hash.slice(1));
+const show = (theme, scheme) => { page.dataset.theme = theme; page.dataset.colorScheme = scheme; page.style.colorScheme = scheme; };
+show(asked.get("theme") ?? "default", asked.get("scheme") ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+if (asked.has("bare")) page.dataset.bare = "";
+document.getElementById("theme").onclick = () => show(page.dataset.theme === "ink" ? "default" : "ink", page.dataset.colorScheme);
+document.getElementById("scheme").onclick = () => show(page.dataset.theme, page.dataset.colorScheme === "dark" ? "light" : "dark");
+`;
+
+export async function previewPage(result: RenderResult): Promise<string> {
+  const css = await Promise.all(
+    ["document.css", "themes/ink.css"].map((name) => readFile(new URL(name, styles), "utf8")),
+  );
+  const { html, title, blocks, problems } = result;
+  return `<!doctype html>
+<html lang="${escapeHtml(blocks.lang)}" data-theme="default" data-color-scheme="light">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(title ?? "Document")}</title>
+<style>${css.join("\n")}${PAGE_CSS}</style>
+<nav><button id="theme">Theme</button><button id="scheme">Light or dark</button></nav>
+<main><article class="doc">
+${html}
+</article></main>
+<aside>${blocks.blocks.length} blocks, ${problems.length} problems<ul>${
+    problems.map(({ level, code, message, line }) =>
+      `<li>${escapeHtml(`${level}, line ${line ?? "?"}: ${message} (${code})`)}</li>`
+    ).join("")
+  }</ul></aside>
+<script>${PAGE_SCRIPT}</script>
+</html>
+`;
+}
+
+const escapeHtml = (text: string): string =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");

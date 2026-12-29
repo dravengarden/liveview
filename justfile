@@ -80,6 +80,19 @@ check: shell website-check spec-check
   cd web && bun run lint
   cd web && bun run authoring
 
+# Check the shared renderer alone: types, lint, layers, imports and tests.
+renderer-check:
+  cd renderer && bun install --frozen-lockfile && bun run typecheck
+  cd renderer && bun run lint
+  cd renderer && bun run authoring
+  cd renderer && bun run test
+
+# Render a Markdown file to one HTML page outside the repository and print its path.
+[positional-arguments]
+renderer-page file *options:
+  cd renderer && bun install --frozen-lockfile >&2
+  cd {{quote(invocation_directory())}} && bun {{quote(justfile_directory() / "renderer/tools/page.ts")}} "$@"
+
 # Audit each independently locked Rust workspace that can be resolved on Linux.
 dependencies:
   cargo deny check
@@ -141,10 +154,10 @@ plugin-check:
   bash tools/check-ios-simulator-plugin.sh
 
 # Run the complete local quality gate.
-verify: toolchain-check check dependencies test stories build native-metadata plugin-check
+verify: toolchain-check check renderer-check dependencies test stories build native-metadata plugin-check
 
 # Remove generated Rust and web build output.
 clean:
   cargo clean
   cargo clean --manifest-path app/src-tauri/Cargo.toml
-  rm -rf web/dist web/stories-site web/node_modules
+  rm -rf web/dist web/stories-site node_modules web/node_modules renderer/node_modules
