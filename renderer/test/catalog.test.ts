@@ -41,7 +41,7 @@ test("report independent author errors together, including the likely spelling",
   assert.equal(page.problems[3]?.code, "outside-scope");
 });
 
-// Test entries exercise the cross-component rules without shipping a state owner.
+// Test entries exercise the cross-component rules independently of the built-in scope owner.
 const title = text("title", 120);
 const step = { label: "title", props: object({ title }), min: 2, max: 12, description: "One part" };
 const axis = object({ column: title, label: title });

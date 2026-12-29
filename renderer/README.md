@@ -90,9 +90,17 @@ The renderer replaces the closed component list of ADR 0003 with checked registr
 
 See [the author guide](AUTHORING.md) and [the machine-readable catalog](catalog.json). In a component folder add a `name.catalog.ts` registration with entry, description function and view. Give it examples in the entry. Put the view in `name.view.ts`, optional layout and appearance in `base.css` and `theme.css`, and a live installer named `enhance` in `name.client.ts`. Run `bun run catalog` inside the package. The generator updates the syntax, loaders, registry, reader imports, stylesheet imports and both guides. `bun run catalog --check` verifies them. Keep component selectors under `:where(.doc)`. Reuse `header(title, icon?)`, `icon(path)` and `disclosure(root, title, body, open?)` from `liveview-renderer/parts`. They return ordinary elements.
 
-The default renderer loads definitions used on this page. Explicitly importing the full catalog gives synchronous lookup for every definition. `createCatalog(syntax, registrations)` applies the shared checker to host entries too. It resolves names, supplies the initial `bound` values and puts numbered children in the `items` slot. A scope owner receives its checked `state`. Only such an owner can contain a state fence. No built-in opens a scope yet. YAML loads only for data props.
+The default renderer loads definitions used on this page. Explicitly importing the full catalog gives synchronous lookup for every definition. `createCatalog(syntax, registrations)` applies the shared checker to host entries too. It resolves names, supplies the initial `bound` values and puts numbered children in the `items` slot. A scope owner receives its checked `state`. Only such an owner can contain a state fence. The built-in scope owner is `explore`. YAML loads only for data props.
 
 GitHub alerts become callouts. NOTE and TIP use note, IMPORTANT uses key, and WARNING and CAUTION use warning. A details element becomes a native fold with the summary's plain title. Both remain readable offline.
+
+### Exploration and charts
+
+Put one `state` fence directly inside `:::explore Question`. Define named `controls` (slider, toggle or choice), `data` (rows, range or another dataset with optional filtering and calculated columns) and `values` (checked expressions). Inline `{{total | round(1)}}`, a `results` fence and a `chart` fence read the nearest scope. A standalone chart can take one Markdown table with a header, up to 500 rows and one to four series. Include units in the labels. A marker follows a numeric input or calculation along the horizontal axis. Bars run horizontally in series order. Lines have distinct dash patterns. A disclosure gives the exact values and opens on a `row:n` announcement.
+
+Contract 4 records the starting values. Publication, printing and the page without scripts all show that state. Undefined calculations and magnitudes above 10¹⁵ show an unavailable message. The reader coalesces changes into one animation frame, updates the SVG in place and waits 400 ms for results to settle before announcing them. While a scope has `data-changed`, lookup returns the whole block. Reset restores precise targets.
+
+For optional persistence pass `enhance(root, {}, store)`. The host scopes the store to this document and revision. Its synchronous `load(blockId)` returns a map of control names to primitive values or undefined. `save(blockId, values)` receives the current controls on each edit or reset. Keep these calls cheap and defer any disk writes. Invalid restored values are ignored. The renderer keeps no storage. Omit unused behaviours with `DOC_SKIP_explore`, `DOC_SKIP_results` and `DOC_SKIP_chart`.
 
 ### Figures and annotated listings
 
@@ -253,13 +261,15 @@ Speed is part of the contract. `just renderer-check` fails when one of these doe
 | Time for four times the length, for ordinary documents and about 40 hostile ones. In step it is 4, with the square of the length 16 | 8 | 1 to 7.1 |
 | Core `base.css` after gzip | 700 bytes | 652 |
 | Core `theme.css` after gzip | 3,000 bytes | 2,755 |
-| Diagram styles, font declaration and imports after gzip | 3,200 bytes | 2,764 |
-| Component styles after gzip | 2,000 bytes | 1,911 |
+| Diagram styles, font declaration and imports after gzip | 3,200 bytes | 2,785 |
+| Component styles after gzip | 2,500 bytes | 2,415 |
 | Inter WOFF2 | 50,000 bytes | 48,256 |
-| The package's own code, minified, after gzip | 48,000 bytes | 47,140 |
+| The package's own code, minified, after gzip | 52,000 bytes | 51,569 |
 | Language registry with grammars, minified and gzipped | 170,000 bytes | 159,807 |
-| Reader script, minified and gzipped | 4,700 bytes | 4,609 |
+| Reader script, minified and gzipped | 14,000 bytes | 13,808 |
 | Contract with DOM lookup, minified and gzipped | 2,200 bytes | 1,229 |
+
+The shared expression kernel, control bindings and live SVG updates add 9,300 bytes to the full reader limit. Publishing controls, readouts and chart geometry adds 4,000 bytes to the own-code limit and their styles add 500 bytes to the component limit.
 
 Image metadata, captions and line-note validation add 2,000 bytes to the publishing limit. The image viewer and listing layout add 400 bytes to the component style limit. The numbered buttons add 100 bytes to the reader allowance. The guide adds 500 bytes to the component style limit for the ordered rail and diagram surface, and 1,100 bytes to the reader limit for place lookup, buttons and resize handling. The publishing budget includes 15,000 additional bytes for the lazy checker, state and expression evaluation, and component definitions. Shared controls and callout styles have a separate budget. The diagram model, drawing checks and static SVG adapter add 10,000 bytes to the publishing budget. The viewer adds 2,500 bytes to the reader budget. The catalog, raw syntax, parallel preparation and validated slot views add 3,000 bytes to the own-code budget. The code listing, registry and Shiki adapter add 3,000 bytes to the own-code budget. The two palettes, line numbers, marks, frame and controls add 700 to the theme budget. Grammar data and reader behaviour have separate budgets. The time limits for prose are unchanged.
 

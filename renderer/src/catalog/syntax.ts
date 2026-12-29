@@ -3,6 +3,8 @@ export const syntax = {
   "containers": {
     "callout": [],
     "prereq": [],
+    "chart": [],
+    "explore": [],
     "figure": [],
     "fold": [],
     "listing": [
@@ -20,7 +22,9 @@ export const syntax = {
   },
   "fences": [
     "state",
-    "mermaid"
+    "chart",
+    "mermaid",
+    "results"
   ],
   "strict": true,
   "alerts": {

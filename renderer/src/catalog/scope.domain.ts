@@ -84,10 +84,13 @@ export function read(scope: Scope, state: ScopeState): Reading {
     dirty: kernel.dirty(Object.keys(scope.controls)),
     number: (name) => {
       const v = kernel.get(name);
-      return typeof v === "number" && !isUnavailable(v) ? v : undefined;
+      return typeof v === "number" && Math.abs(v) <= 1e15 && !isUnavailable(v) ? v : undefined;
     },
     rows: (name) => kernel.data(name)?.rows ?? null,
-    text: (template) => interpolate(template, kernel),
+    text: (template) => {
+      const text = interpolate(template, kernel);
+      return Math.abs(Number(text)) > 1e15 || text === "NaN" ? "—" : text;
+    },
   };
 }
 

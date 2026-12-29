@@ -2,6 +2,7 @@
 
 ## 0.1.0 (unreleased)
 
+- Add checked exploration scopes with host-managed controls, live results and SVG charts. Preserve published values in print.
 - Add captioned figures, host image dimensions and offline addresses, and line notes on existing listings.
 - Add numbered procedures and walkthroughs that follow diagram nodes or code lines.
 - Add printable tabs with keyboard navigation and reading-place selection.

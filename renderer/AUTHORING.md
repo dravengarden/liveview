@@ -22,6 +22,30 @@ The next step replaces the file.
 :::
 ~~~~
 
+## chart
+
+A line, area or grouped bar chart with a data table.
+
+Name a dataset and its x and y columns in a scope, or supply a Markdown table. Include units in labels.
+
+- `title` (string, required) what the chart shows
+- `type` (line, area, bar, required)
+- `data` (string) dataset
+- `x` (object)
+- `y` (array)
+- `marker` (string) name of a numeric value on the horizontal axis
+
+### Fixed values
+
+~~~~markdown
+:::chart Seeds per tray {type=bar}
+| Tray | Seeds |
+| --- | --- |
+| A | 12 |
+| B | 19 |
+:::
+~~~~
+
 ## diagram
 
 Show a diagram from a Mermaid fence.
@@ -37,6 +61,27 @@ Use to show connections or a sequence of messages.
 flowchart LR
   A[Spring] --> B[River]
 ```
+~~~~
+
+## explore
+
+Change named inputs and follow the results in the same passage.
+
+Ask one question. Put one state fence inside the group. Every control should change an answer.
+
+- `title` (string, required) question
+
+### A slider
+
+~~~~markdown
+:::explore How many seats?
+~~~state
+controls:
+  rows: { kind: slider, label: Rows, min: 1, max: 12, start: 4 }
+values: { seats: 'rows * 6' }
+~~~
+There are **{{seats}}** seats.
+:::
 ~~~~
 
 ## figure
@@ -101,6 +146,29 @@ n++
 Start at zero.
 :::at {lines=2}
 Add one.
+:::
+~~~~
+
+## results
+
+Show one to four numbers that follow the controls.
+
+Name a slider or calculated value for each item. Put the most important result first.
+
+- `items` (array, required)
+
+### Capacity
+
+~~~~markdown
+:::explore Seats
+~~~state
+controls:
+  rows: { kind: slider, label: Rows, min: 1, max: 8, start: 3 }
+values: { seats: 'rows * 4' }
+~~~
+~~~results
+items: [{ label: Capacity, value: seats, unit: seats }]
+~~~
 :::
 ~~~~
 
