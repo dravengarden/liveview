@@ -55,6 +55,7 @@ pub(crate) async fn run_sync(args: cli::SyncArgs) -> Result<(), String> {
         text_audio: args.pregen_text_audio,
         render_version: args.render_version,
         repair: args.repair,
+        new_book_audio: matches!(args.new_book_audio, cli::NewBookAudio::On),
         no_audio: args.no_audio,
     };
     let report = sync::run::run(&resolved, &cfg).await?;

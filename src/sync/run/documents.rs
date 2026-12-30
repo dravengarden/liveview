@@ -380,6 +380,7 @@ mod tests {
             text_audio: false,
             render_version: 1,
             repair: false,
+            new_book_audio: true,
             no_audio: true,
         };
         let store = SqliteStore::open(&cfg.store).await.unwrap();

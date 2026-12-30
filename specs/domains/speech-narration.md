@@ -173,8 +173,12 @@ device learns of it. `ts` is when the reader chose: a choice that waited on a
 device loses to a later one, and the answer is 204 either way. A choice is one
 batch, so the later one decides in whatever order two of them arrive.
 
-A publish never changes the switch of a book it already knows. A new book is on,
-unless it declares `generation = "on_demand"`. An import takes the books that are
+A publish never changes the switch of a book it already knows. For new
+books, `sync --new-book-audio on|off` MUST default to `on`. The book's own
+`[speech]` declaration takes precedence: `generation = "all"` starts it on and
+`generation = "on_demand"` starts it off. A book added as off MUST stay out of
+the startup and daily queues. `--no-audio` only suppresses queueing during sync.
+An import takes the books that are
 on from its command line, and all others are off. An installed reader without the
 switch knows it as `generation` of the book: that is what the server answers, and
 what sets the switch when it is stored for the whole book.
@@ -183,6 +187,8 @@ what sets the switch when it is stored for the whole book.
 - Verified-by: `test:src/store/jobs.rs::the_last_choice_decides_however_the_requests_arrive`
 - Verified-by: `test:src/http/manifest_tests.rs::the_audio_of_a_book_is_switched`
 - Verified-by: `test:src/sync/run.rs::a_declared_voice_makes_the_audio_of_its_book_again`
+- Verified-by: `test:src/sync/run.rs::new_book_audio_defaults_to_on`
+- Verified-by: `test:src/sync/run.rs::new_book_audio_only_sets_the_initial_switch`
 - Verified-by: `test:src/store/transfer.rs::an_import_writes_scripts_voices_switches_and_packs`
 
 ### req-sp0012: The switch in the reader

@@ -59,9 +59,15 @@ defaults use `GET/PUT /api/speech-defaults` with the policy itself as the body.
 The server makes audio only for books whose audio is on. The switch is in the
 contents of a book and on the playback sheet, and `PUT /api/audio/<slug>` with `{"on": true}` sets it. On makes
 what is missing, beginning with the chapter that is open. Off stops the work and
-keeps every recording: it still plays, online and offline. A new book is on
-unless its manifest says `generation = "on_demand"` under `[speech]`; later
-publishes leave the switch as the reader set it. Work survives a restart. A
+keeps every recording: it still plays, online and offline. Later publishes leave the switch as the reader set it.
+
+New books start with audio on by default. Use `liveview sync --new-book-audio off`
+to keep them out of the server's startup and daily queues. A book's own
+`[speech]` setting wins over either default: `generation = "all"` starts it on,
+and `generation = "on_demand"` starts it off. To skip queueing during the
+publish itself, also pass `--no-audio`. That flag alone leaves the switch unchanged.
+
+Work survives a restart. A
 chapter whose text changes is made again only if it says something else, and an
 edited `.narration` sidecar makes its chapters again. A failed voice waits for
 "try again" from playback; failed background work is tried again each hour for a

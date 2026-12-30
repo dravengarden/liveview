@@ -62,6 +62,8 @@ pub struct SyncCfg {
     /// Also check that the objects of every chapter exist, and that baked marks
     /// fit the current text. Rows are compared on every sync. See `SyncArgs`.
     pub repair: bool,
+    /// Fallback switch on insert when the book declares no generation policy.
+    pub new_book_audio: bool,
     /// Queue no audio in this run. The server looks for missing audio when it
     /// starts and once a day.
     pub no_audio: bool,
@@ -1010,7 +1012,11 @@ impl<'a> Run<'a> {
                 default_rendition: book.default_rendition.as_str().to_owned(),
                 subtree_hash: subtrees[&book.slug].clone(),
                 pack_hash: None,
-                audio_on: book.speech.options.generation != Some(Generation::OnDemand),
+                audio_on: match book.speech.options.generation {
+                    Some(Generation::All) => true,
+                    Some(Generation::OnDemand) => false,
+                    None => cfg.new_book_audio,
+                },
             });
         }
         (leaves, dag)
@@ -1435,6 +1441,7 @@ mod tests {
                 text_audio: false,
                 render_version: 1,
                 repair: false,
+                new_book_audio: true,
                 no_audio: false,
             };
             let store = SqliteStore::open(&cfg.store).await.unwrap();
@@ -2335,9 +2342,55 @@ source = "more"
         assert_eq!(site.count(baked).await, 0);
     }
 
+    #[test]
+    fn new_book_audio_defaults_to_on() {
+        use crate::cli::{Cli, Command, NewBookAudio};
+        use clap::Parser;
+        for (flags, on) in [
+            (vec![], true),
+            (vec!["--new-book-audio", "on"], true),
+            (vec!["--new-book-audio", "off"], false),
+        ] {
+            let cli = Cli::try_parse_from(
+                ["liveview", "sync", "--store", "store"]
+                    .into_iter()
+                    .chain(flags),
+            )
+            .unwrap();
+            let Some(Command::Sync(args)) = cli.command else {
+                panic!("expected sync")
+            };
+            assert_eq!(matches!(args.new_book_audio, NewBookAudio::On), on);
+        }
+    }
+
+    #[tokio::test]
+    async fn new_book_audio_only_sets_the_initial_switch() {
+        for on in [false, true] {
+            let mut site = Site::new(&[("one.md", "A chapter.")]).await;
+            site.cfg.new_book_audio = on;
+            site.cfg.no_audio = true;
+            assert_eq!(site.sync().await.enqueued, 0);
+            assert_eq!(site.store.audio_on("it").await.unwrap(), on);
+            // The server reopens the store and runs this pass at startup and daily.
+            let restarted = SqliteStore::open(&site.cfg.store).await.unwrap();
+            assert_eq!(restarted.queue_missing(None).await.unwrap(), u64::from(on));
+            assert_eq!(restarted.queue_missing(None).await.unwrap(), 0);
+            site.cfg.new_book_audio = !on;
+            site.cfg.no_audio = false;
+            site.sync().await;
+            assert_eq!(site.store.audio_on("it").await.unwrap(), on);
+            assert_eq!(
+                site.count("SELECT count(*) FROM speech_jobs").await,
+                if on { 1 } else { 0 }
+            );
+        }
+    }
+
     #[tokio::test]
     async fn a_declared_voice_makes_the_audio_of_its_book_again() {
-        let site = Site::new(&[]).await;
+        let mut site = Site::new(&[]).await;
+        site.cfg.new_book_audio = false;
         site.manifest("[[shelf]]\npath = \"shelf\"\n");
         for slug in ["ebb", "it"] {
             let text = site.dir.path().join("shelf").join(slug).join("en");
@@ -2359,6 +2412,7 @@ source = "more"
         declare("it", "generation = \"all\"");
         declare("ebb", "generation = \"on_demand\"");
         assert_eq!(site.sync().await.enqueued, 2);
+        assert!(site.store.audio_on("it").await.unwrap());
         assert!(!site.store.audio_on("ebb").await.unwrap());
         declare("ebb", "generation = \"all\"");
         assert_eq!(site.sync().await.enqueued, 0, "readers own it afterwards");

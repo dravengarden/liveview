@@ -330,6 +330,12 @@ pub struct ExportReaderArgs {
     pub store: StoreArgs,
 }
 
+#[derive(ValueEnum, Debug, Clone, Copy)]
+pub enum NewBookAudio {
+    On,
+    Off,
+}
+
 /// Args for `liveview sync`. Most fields read their env var when the flag is
 /// omitted.
 #[derive(Args, Debug, Clone)]
@@ -380,6 +386,11 @@ pub struct SyncArgs {
     /// old recording plays until then.
     #[arg(long, default_value_t = false)]
     pub repair: bool,
+
+    /// Initial audio switch for newly added books without a generation declaration.
+    /// Existing books keep their switch.
+    #[arg(long, value_enum, default_value_t = NewBookAudio::On)]
+    pub new_book_audio: NewBookAudio,
 
     /// Do not queue audio in this run. A server queues what is missing in the
     /// books whose audio is on when it starts and once a day. A voice that a book
