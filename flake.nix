@@ -122,18 +122,10 @@
       # Vendor only npm dependencies in the fixed-output derivation. Application
       # source is compiled later in a normal derivation, so source changes can
       # never reuse a stale bundle.
-      # Until the public archive is available, seed the fixed-output input
-      # with nix-store --add-fixed sha256 web/.local/narrakit-web-0.1.0.tgz.
-      narrakit = pkgs.requireFile {
-        name = "narrakit-web-0.1.0.tgz";
-        sha256 = "7021c0614bcab28175c127b064298a6f221a4c493d326c103fce1c70fad2d81e";
-        message = "Add the pinned Narrakit development archive to the store.";
-      };
       webDeps = pkgs.stdenvNoCC.mkDerivation {
         pname = "liveview-web-deps";
         inherit version;
         src = pkgs.runCommandLocal "liveview-web-deps-src" { } ''
-          install -D "${narrakit}" "$out/web/.local/narrakit-web-0.1.0.tgz"
           for f in package.json bun.lock bunfig.toml web/package.json renderer/package.json; do
             install -D "${webBuildSrc}/$f" "$out/$f"
           done

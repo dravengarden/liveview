@@ -42,7 +42,7 @@
     "@fontsource/noto-serif-sc": "^5.2.9",
     "@mui/icons-material": "^7.3.8",
     "@mui/material": "^7.3.8",
-    "@narrakit/web": "file:./.local/narrakit-web-0.1.0.tgz",
+    "@narrakit/web": "https://github.com/dravengarden/narrakit/releases/download/web-v0.1.0/narrakit-web-0.1.0.tgz",
     "@noble/hashes": "2.0.1",
     "@vitejs/plugin-react": "^5.1.4",
     "effect": "4.2.1",
