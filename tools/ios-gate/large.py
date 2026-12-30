@@ -80,12 +80,18 @@ def open_chapters(page, count, name):
     return times
 
 
+def requested_manifest(side):
+    """The pinned control predates the versioned body format."""
+    expected = "/api/dag" if side == "old" else "/api/dag?body=2"
+    return expected in json.loads(ask("/gate/requests"))
+
+
 def update(page, backend, edition, name, cut):
     """Publish an edition, start the app and open chapters as soon as it has the manifest."""
     ask(f"/gate/publish/{edition}")
     page.launch()
     begun = time.monotonic()
-    while '"/api/dag"' not in ask("/gate/requests"):
+    while not requested_manifest(page.side):
         if time.monotonic() - begun > 60:
             raise Missing(f"{name}: the app never asked for the manifest")
         time.sleep(0.05)

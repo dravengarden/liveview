@@ -151,6 +151,13 @@ class StatusBar(unittest.TestCase):
 class LargeLibrary(unittest.TestCase):
     """What counts as a chapter that waits for an update."""
 
+    def test_each_bundle_must_request_its_own_manifest(self):
+        for path, side in [("/api/dag", "old"), ("/api/dag?body=2", "new"),
+                           ("/api/root?body=2", None), ("/api/dag?body=20", None)]:
+            with self.subTest(path=path), mock.patch.object(large, "ask", return_value=json.dumps([path])):
+                for bundle in ("old", "new"):
+                    self.assertEqual(large.requested_manifest(bundle), bundle == side)
+
     def test_a_single_slow_chapter_is_the_macs_and_two_are_the_updates(self):
         usual = [130, 140, 150, 400]
         self.assertIsNone(large.added(usual, [140, 150, 160, 1500]))

@@ -130,8 +130,11 @@ ${seeding("")}.then(() => { document.title = "seeded"; }, (error) => { document.
     requests.push(address);
     if (address.startsWith("/api/")) {
       if (server.held) return new Response("later", { status: 503, headers: open });
-      if (address === "/api/root?body=2") return json(JSON.stringify({ protocol_version: 1, root: published.root }));
-      if (address === "/api/dag?body=2") return json(dag);
+      // The iOS gate also runs a pinned reader that predates the body query.
+      if (address === "/api/root?body=2" || address === "/api/root") {
+        return json(JSON.stringify({ protocol_version: 1, root: published.root }));
+      }
+      if (address === "/api/dag?body=2" || address === "/api/dag") return json(dag);
       if (address === "/api/pack" || address.startsWith("/api/pack/")) {
         const lines = packLines(published, address);
         if (lines === undefined) return new Response("no pack", { status: 404, headers: open });
