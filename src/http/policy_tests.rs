@@ -132,6 +132,45 @@ async fn cors_allows_lvsync_localhost_and_if_none_match() {
     }
 }
 
+#[tokio::test]
+async fn cors_allows_only_exact_edge_header_names_alongside_known_headers() {
+    let policy = HttpPolicy::parse(None, None).unwrap();
+    let app = build_app_with_policy(state_with(None).await, policy);
+    let requested = "authorization, x-lv-abcdef01234567-_, if-none-match, x-unknown, \
+        x-lv-abcdef01234567-, x-lv-abcdef01234567-_0, x-lv-Abcdef01234567-_, x-lv-abcdef01234567-.";
+    for origin in ["lvsync://localhost", "https://other.example.org"] {
+        let response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method(Method::OPTIONS)
+                    .uri("/api/books")
+                    .header(header::ORIGIN, origin)
+                    .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                    .header(header::ACCESS_CONTROL_REQUEST_HEADERS, requested)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let headers = response.headers();
+        if origin != "lvsync://localhost" {
+            assert!(!headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+            continue;
+        }
+        assert_eq!(headers[header::ACCESS_CONTROL_MAX_AGE], "7200");
+        let allowed = headers[header::ACCESS_CONTROL_ALLOW_HEADERS]
+            .to_str()
+            .unwrap();
+        for (index, name) in requested.split(',').map(str::trim).enumerate() {
+            assert_eq!(
+                allowed.split(',').map(str::trim).any(|h| h == name),
+                index < 3
+            );
+        }
+    }
+}
+
 #[test]
 fn virtual_audio_path_maps_back_to_text_chapter() {
     assert_eq!(

@@ -26,9 +26,14 @@ export function setSessionToken(next: string | null, nextOrigin: string | null =
 }
 
 /** The credential for a request, or nothing: other origins never see it. */
-export function sessionHeaders(url: string): { Authorization: string } | undefined {
+export function sessionHeaders(url: string): Record<string, string> & { Authorization: string } | undefined {
   if (token === null || origin === null || !isPrivateRoute(url)) return undefined;
-  return new URL(url).origin === origin ? { Authorization: `Bearer ${token}` } : undefined;
+  if (new URL(url).origin !== origin) return undefined;
+  // A browser preflight carries header names but omits their values.
+  return {
+    Authorization: `Bearer ${token}`,
+    [`x-lv-${token.slice(0, 16).toLowerCase()}`]: "1",
+  };
 }
 
 /** What `new WebSocket` takes as protocols. It cannot send headers. */

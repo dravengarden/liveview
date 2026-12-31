@@ -170,6 +170,8 @@ A browser sends its cookie with everything. The app's page and server have diffe
 | Audio downloads, lock-screen artwork, widget snapshot | `Authorization` (`NativeSession`) |
 | Widget process | `Authorization` from the shared Keychain group; without that entitlement, the snapshot it has |
 
+The app page and replica worker MUST send `x-lv-<key>: 1` alongside the session bearer on the same private routes to the selected origin. The key is the first 16 characters of the token in lowercase. This lets the edge recognize the header name in a preflight that has no credentials. The server MUST never log the name or use it to authorize a request. Cookie-only browsers and native HTTP clients need no such header.
+
 The Keychain entry holds the token together with the servers that the reader's page named. The widget MUST ask that entry whether its server may have the token; the address in the shared defaults decides nothing.
 
 Every script message handler of the app MUST ignore messages that do not come from the main frame at `lvsync://localhost`, because a chapter can embed a page of its own.

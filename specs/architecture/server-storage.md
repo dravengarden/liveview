@@ -67,9 +67,13 @@ components and traversal are rejected.
 CORS MUST allow `lvsync://localhost` and the compatibility origin
 `tauri://localhost`. Additional origins come from an explicit allowlist;
 wildcards are refused. Apply the policy to both API and static/OTA routes;
-conditional requests may use If-None-Match. Preflights are cacheable for up to
-one hour.
+conditional requests may use If-None-Match. Preflights MUST advertise a maximum
+age of 7200 seconds and allow requested names matching `^x-lv-[a-z0-9_-]{16}$`
+alongside Authorization, Content-Type, If-None-Match and X-LiveView-APM-Token,
+whether or not an edge key is configured.
 
+- Verified-by: `test:src/http/policy_tests.rs::cors_allows_only_exact_edge_header_names_alongside_known_headers`
+- Verified-by: `test:src/http/access_tests.rs::an_app_signs_in_with_a_verifier_only_it_knows`
 - Verified-by: `test:src/http/policy_tests.rs::http_policy_defaults_to_native_shell_origins_without_authentication`
 - Verified-by: `test:src/http/policy_tests.rs::http_policy_accepts_exact_origins_and_rejects_wildcards`
 - Verified-by: `test:src/http/policy_tests.rs::cors_returns_only_an_explicit_allowed_origin`

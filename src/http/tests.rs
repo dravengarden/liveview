@@ -522,7 +522,7 @@ async fn cors_preflight_allows_apm_header_and_is_cacheable() {
         .unwrap_or("")
         .to_ascii_lowercase();
     assert!(allowed.contains(APM_TOKEN_HEADER), "{allowed}");
-    assert_eq!(response.headers()[header::ACCESS_CONTROL_MAX_AGE], "3600");
+    assert_eq!(response.headers()[header::ACCESS_CONTROL_MAX_AGE], "7200");
 }
 
 // ── Artwork blobs ────────────────────────────────────────────────────────────

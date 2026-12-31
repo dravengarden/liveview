@@ -196,7 +196,9 @@ export function sessionFetch(
       const headers = new Headers(
         init?.headers ?? (input instanceof Request ? input.headers : undefined),
       );
-      if (!headers.has("Authorization")) headers.set("Authorization", credential.Authorization);
+      if (!headers.has("Authorization") || headers.get("Authorization") === credential.Authorization) {
+        for (const [name, value] of Object.entries(credential)) headers.set(name, value);
+      }
       sent = { ...init, headers };
     }
     const response = await inner(input, sent);

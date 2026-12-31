@@ -23,7 +23,8 @@ import {
 import { withDocument } from "./testing/dom.ts";
 
 const SERVER = "https://reader.example";
-const TOKEN = "t".repeat(43);
+const TOKEN = "ABCdef01234567-_" + "t".repeat(26) + "A";
+const EDGE_HEADER = "x-lv-abcdef01234567-_";
 const real = globalThis.fetch;
 
 afterEach(() => {
@@ -49,7 +50,10 @@ const session = (signedIn: boolean, endsAt: number | null = null): Response =>
 
 test("only the chosen server, over a private route, sees the app's token", () => {
   setSessionToken(TOKEN, SERVER);
-  assert.deepEqual(sessionHeaders(`${SERVER}/api/books`), { Authorization: `Bearer ${TOKEN}` });
+  assert.deepEqual(sessionHeaders(`${SERVER}/api/books`), {
+    Authorization: `Bearer ${TOKEN}`,
+    [EDGE_HEADER]: "1",
+  });
   for (
     const url of [
       "https://other.example/api/books",
@@ -75,12 +79,21 @@ test("requests carry the token beside their own headers", async () => {
     seen.push(new Headers(init?.headers));
     return Promise.resolve(new Response());
   });
+  await send(`${SERVER}/api/books`);
   setSessionToken(TOKEN, SERVER);
-  await send(`${SERVER}/api/dag`, { headers: { "If-None-Match": "root" } });
+  await send(`${SERVER}/api/books`);
+  await send(`${SERVER}/app-dist/manifest.json`, { headers: { "If-None-Match": "root" } });
   await send("https://other.example/x", { headers: { "If-None-Match": "root" } });
+  await send(`${SERVER}/api/books`, { headers: { Authorization: "Bearer other" } });
   assert.deepEqual(
-    seen.map((h) => [h.get("If-None-Match"), h.get("Authorization")]),
-    [["root", `Bearer ${TOKEN}`], ["root", null]],
+    seen.map((h) => [h.get("If-None-Match"), h.get("Authorization"), h.get(EDGE_HEADER)]),
+    [
+      [null, null, null],
+      [null, `Bearer ${TOKEN}`, "1"],
+      ["root", `Bearer ${TOKEN}`, "1"],
+      ["root", null, null],
+      [null, "Bearer other", null],
+    ],
   );
 });
 

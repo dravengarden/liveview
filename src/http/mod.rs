@@ -648,11 +648,56 @@ pub(crate) fn build_app_with_policy(state: SharedState, policy: HttpPolicy) -> R
         // Cache preflights: every conditional DAG/manifest fetch from the
         // native shell is otherwise preceded by an OPTIONS round trip.
         // Browsers clamp this to their own maximum.
-        .max_age(std::time::Duration::from_secs(3600));
+        .max_age(std::time::Duration::from_secs(7200));
     if policy.gate.is_some() {
         cors = cors.expose_headers([HeaderName::from_static(access::SIGN_IN_HEADER)]);
     }
     app.layer(cors)
+        .layer(axum::middleware::from_fn(allow_edge_headers))
+}
+
+/// Tower's allow-list is static. Extend only a permitted preflight response,
+/// leaving origin checks and the actual authenticated request to their owners.
+async fn allow_edge_headers(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if request.method() != Method::OPTIONS {
+        return next.run(request).await;
+    }
+    let mut extra = String::new();
+    for value in request
+        .headers()
+        .get_all(header::ACCESS_CONTROL_REQUEST_HEADERS)
+    {
+        let Ok(names) = value.to_str() else { continue };
+        for name in names.split(',').map(str::trim) {
+            if let Some(key) = name.strip_prefix("x-lv-")
+                && key.len() == 16
+                && key.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-')
+                })
+            {
+                extra.push(',');
+                extra.push_str(name);
+            }
+        }
+    }
+    let mut response = next.run(request).await;
+    if !extra.is_empty()
+        && response
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        && let Some(allowed) = response
+            .headers_mut()
+            .get_mut(header::ACCESS_CONTROL_ALLOW_HEADERS)
+        && let Ok(base) = allowed.to_str()
+        && let Ok(mut extended) = HeaderValue::from_str(&format!("{base}{extra}"))
+    {
+        extended.set_sensitive(true);
+        *allowed = extended;
+    }
+    response
 }
 
 /// Bind (auto-picking a free port from 4159 upward when unspecified) and serve.

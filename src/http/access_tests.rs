@@ -380,6 +380,58 @@ async fn edge_key_changes_issuance_but_only_the_whole_token_opens_a_session() {
     );
 }
 
+/// Exercise the cross-origin exchange with a token issued by the app handoff.
+/// The OTA manifest route exists only in an embedded build.
+async fn native_fetch(server: &Server, token: &str, path: &str) {
+    let origin = "lvsync://localhost";
+    let marker = format!("x-lv-{}", token[..16].to_ascii_lowercase());
+    let names = format!("authorization,if-none-match,{marker}");
+    let preflight = server
+        .send(
+            Request::builder()
+                .method(Method::OPTIONS)
+                .uri(path)
+                .header(header::ORIGIN, origin)
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                .header(header::ACCESS_CONTROL_REQUEST_HEADERS, &names),
+            "",
+        )
+        .await;
+    assert_eq!(preflight.status(), StatusCode::OK);
+    let headers = preflight.headers();
+    assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], origin);
+    assert_eq!(headers[header::ACCESS_CONTROL_MAX_AGE], "7200");
+    let allowed = headers[header::ACCESS_CONTROL_ALLOW_HEADERS]
+        .to_str()
+        .unwrap();
+    for name in names.split(',') {
+        assert!(allowed.split(',').map(str::trim).any(|h| h == name));
+    }
+
+    let mut request = vec![
+        ("origin", origin),
+        (marker.as_str(), "1"),
+        ("if-none-match", "old"),
+    ];
+    assert_eq!(
+        server.get(path, &request).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let bearer = format!("Bearer {token}");
+    request.push(("authorization", &bearer));
+    let answer = server.get(path, &request).await;
+    assert_eq!(answer.status(), StatusCode::OK);
+    assert_eq!(
+        answer.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        origin
+    );
+    let body = json(answer).await;
+    if path == "/app-dist/manifest.json" {
+        assert!(body["files"].is_array());
+        assert!(body["version"].is_string());
+    }
+}
+
 #[tokio::test]
 async fn an_app_signs_in_with_a_verifier_only_it_knows() {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -428,6 +480,10 @@ async fn an_app_signs_in_with_a_verifier_only_it_knows() {
     assert_eq!(token.len(), 43);
     assert!(token.starts_with(EDGE_KEY) && crate::auth::is_token(&token));
     assert_eq!(exchange(&verifier).await.status(), StatusCode::BAD_REQUEST);
+
+    native_fetch(&server, &token, "/api/books").await;
+    #[cfg(feature = "embedded")]
+    native_fetch(&server, &token, "/app-dist/manifest.json").await;
 
     let bearer = format!("Bearer {token}");
     let own = [

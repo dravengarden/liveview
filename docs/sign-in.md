@@ -118,6 +118,8 @@ If Cardea is down, nobody can sign in, but existing sessions go on.
 
 ## Roll back
 
+**While native readers are signed in, keep the server at a version that supports the `x-lv-` preflight header.** Older servers refuse a newer reader's CORS preflights for the API and the update manifest, even when `edge_key_file` is unset. Deploy the server change before distributing the reader update. Keep header names and preflight header lists out of logs because they contain the lowercased token prefix.
+
 Remove `LIVEVIEW_AUTH_CONFIG_FILE` and restart. **The library is then open to everyone who can reach the server**, so take it off the public address first. Readers notice by themselves and hide the account section. The session file can stay; sessions work again when sign-in returns.
 
 To withdraw the registration, the owner revokes the application in Cardea. LiveView sessions go on until they end, so also run `liveview sessions revoke --all`.
