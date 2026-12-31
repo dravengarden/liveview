@@ -1,6 +1,8 @@
 import { gunzipSync, gzipSync } from "fflate";
 import { bytes, cached, gzip, names, text, type Chapter } from "./content.ts";
-import { allSources, bookSpeech, choices, policies, type Source } from "./speech.ts";
+import { chaptersSql, metadataSql } from "./projection.ts";
+import type { Selection, Revision } from "./snapshot.ts";
+import { bookSpeech, choices, policies, type Source } from "./speech.ts";
 import { digest, empty, fail, record, utf8, type Row, type Store } from "./store.ts";
 
 const lines = "application/x-ndjson";
@@ -36,12 +38,13 @@ function sorted(v: unknown): unknown {
   return v;
 }
 const canonical = (v: unknown) => JSON.stringify(sorted(v));
-async function shelf(s: Store) {
-  const [books, renditions, editions] = await s.batch([
-    ["books"],
-    ["SELECT * FROM renditions ORDER BY book_slug,ord"],
-    ["SELECT book_slug,rendition,lang,label FROM editions ORDER BY book_slug,rendition,ord"],
-  ]);
+const shelfQueries: [string][] = [
+  ["books"],
+  ["SELECT * FROM renditions ORDER BY book_slug,ord"],
+  ["SELECT book_slug,rendition,lang,label FROM editions ORDER BY book_slug,rendition,ord"],
+];
+async function shelf(s: Store, rows?: D1Result<Row>[]) {
+  const [books, renditions, editions] = rows ?? (await s.batch(shelfQueries));
   return books!.results.map((b) => {
     const rs = renditions!.results
       .filter((r) => r.book_slug === b.slug)
@@ -169,15 +172,12 @@ async function book(s: Store, slug: string, v2: boolean) {
   }));
   return Response.json({ slug, chapters });
 }
-async function rootOf(s: Store, v2: boolean) {
-  const rows = await s.batch(v2 ? [["state"], ["has_documents"]] : [["state"]]);
-  const r = rows[0]!.results[0]!;
-  const enabled = v2 && !!rows[1]!.results.length;
+async function revision(s: Store): Promise<Revision> {
+  const r = (await s.query("state"))[0]!;
   return {
-    root:
-      (r.root_hash ? r.root_hash + (r.content_epoch ? "." + r.content_epoch : "") : "") +
-      (enabled ? ".v2" : ""),
-    enabled,
+    family: JSON.stringify([r.root_hash, r.deployed_at, r.policy_revision]),
+    root: r.root_hash ? String(r.root_hash) + (r.content_epoch ? "." + r.content_epoch : "") : "",
+    docs: null,
   };
 }
 function sizes(chapters: Entry[], docs: DocumentRow[], assets: Source[]) {
@@ -223,7 +223,13 @@ function sizes(chapters: Entry[], docs: DocumentRow[], assets: Source[]) {
     }
   return { ...total, books: [...books.keys()].sort().map((slug) => ({ slug, ...entry(slug) })) };
 }
-async function lists(s: Store, slugs: string[], assets: Source[], pack: boolean) {
+async function lists(
+  s: Store,
+  slugs: string[],
+  assets: Source[],
+  sources: Source[],
+  catalog: D1Result<Row>[],
+) {
   const result: unknown[] = [],
     bodies: string[] = [];
   const [configs, voices, books, treesRow] = await s.batch([
@@ -233,7 +239,7 @@ async function lists(s: Store, slugs: string[], assets: Source[], pack: boolean)
     ["SELECT tree_text_hash,tree_audio_hash FROM server_state WHERE id=1"],
   ]);
   const p = policies(s.env, configs!.results, voices!.results);
-  const sources = await s.query<Source>(allSources());
+
   // A cold build has only 20 subrequests including authentication and cache puts.
   const readTree = async (key: unknown) => {
     if (!key) return "[]";
@@ -248,10 +254,9 @@ async function lists(s: Store, slugs: string[], assets: Source[], pack: boolean)
   function add(url: string, value: unknown, body?: string) {
     const hash = "list-" + digest(canonical([1, url, value]));
     result.push({ path: url, hash, kind: "list", bytes: 0, url });
-    if (pack && body != null)
-      bodies.push(JSON.stringify({ hash, kind: "list", digest: digest(body), body }) + "\n");
+    if (body != null) bodies.push(JSON.stringify({ hash, kind: "list", digest: digest(body), body }) + "\n");
   }
-  const durations = pack ? await marksIndex(s) : {};
+  const durations = await marksIndex(s);
   for (const slug of slugs) {
     const speech = choices(
       s.env,
@@ -266,12 +271,12 @@ async function lists(s: Store, slugs: string[], assets: Source[], pack: boolean)
       add(
         "/api/contents/" + encode(slug) + "?rendition=" + kind,
         [outlineOf.branch, outlineOf.chapters],
-        pack ? canonical(attach(outlineOf, slug, durations)) : undefined,
+        canonical(attach(outlineOf, slug, durations)),
       );
     }
-    add("/api/speech/" + encode(slug), speech, pack ? canonical(speech) : undefined);
+    add("/api/speech/" + encode(slug), speech, canonical(speech));
   }
-  const booksList = await shelf(s);
+  const booksList = await shelf(s, catalog);
   add("/api/books", booksList, JSON.stringify(booksList));
   add("/api/tree", trees.text, textRaw);
   add("/api/tree?rendition=text", trees.text, textRaw);
@@ -283,17 +288,80 @@ async function marksIndex(s: Store): Promise<Record<string, number>> {
   const obj = await s.get("derived/marks");
   return obj ? obj.json() : {};
 }
-async function generate(s: Store, root: string, enabled: boolean, kind: string) {
-  const chapters = await s.query<Entry>("dag_chapters");
-  const assets = await s.query<Source>("speech_assets", null);
-  const ready = assets.filter((a) => a.status === "ready");
-  const base = { root, protocol_version: 1 };
-  const docs = enabled ? await s.query<DocumentRow>("document_resources", null) : [];
-  if (kind === "sizes") return utf8(JSON.stringify({ ...base, ...sizes(chapters, docs, ready) }));
-  const pages = documents(docs);
+type Item = Entry & Source;
+async function project(s: Store) {
+  const [raw, variants, art, ...catalog] = await s.batch([
+    [chaptersSql],
+    ["speech_assets", null],
+    ["dag_artwork"],
+    ...shelfQueries,
+  ]);
+  const chapters = raw!.results as unknown as Item[];
+  const assets = variants!.results as unknown as Source[];
+  const defaults = new Map(
+    catalog[1]!.results.map((r) => [r.book_slug + "/" + r.kind, String(r.default_lang)]),
+  );
+  const hashes = new Set<string>();
+  const docs: DocumentRow[] = [];
+  for (const c of chapters) {
+    c.default_lang = defaults.get(c.book_slug + "/" + c.rendition)!;
+    for (const h of [c.audio_hash, c.marks_hash, c.asset_hash]) if (h) hashes.add(h);
+    if (!c.resources) continue;
+    const obj: Record<string, string> = JSON.parse(c.resources);
+    for (const name of Object.keys(obj).sort()) {
+      const hash = obj[name]!;
+      hashes.add(hash);
+      docs.push({
+        book_slug: c.book_slug,
+        rendition: c.rendition,
+        lang: c.lang,
+        rel_path: c.rel_path,
+        name,
+        hash,
+      } as DocumentRow);
+    }
+  }
+  const keys = [...hashes],
+    metadata = new Map<string, { size: number; mime: string; condemned_at: number | null }>();
+  const lookups: [string, string][] = [];
+  for (let i = 0; i < keys.length; i += 20000)
+    lookups.push([metadataSql, JSON.stringify(keys.slice(i, i + 20000))]);
+  if (lookups.length)
+    for (const group of await s.batch<{
+      content_hash: string;
+      size: number;
+      mime: string;
+      condemned_at: number | null;
+    }>(lookups))
+      for (const row of group.results) metadata.set(row.content_hash, row);
+  for (const c of chapters) {
+    c.audio_size = metadata.get(c.audio_hash!)?.size ?? 0;
+    c.marks_size = metadata.get(c.marks_hash!)?.size ?? 0;
+    c.asset_size = metadata.get(c.asset_hash!)?.size ?? 0;
+  }
+  for (const d of docs) {
+    const a = metadata.get(d.hash);
+    if (!a || a.condemned_at !== null) throw Error("missing resource");
+    d.bytes = a.size;
+    d.mime = a.mime;
+  }
   const slugs = [...new Set(chapters.map((c) => c.book_slug))];
-  const listsOf = await lists(s, slugs, assets, kind === "pack");
-  if (kind === "pack") return utf8(listsOf.bodies.join(""));
+  const listsOf = await lists(
+    s,
+    slugs,
+    assets,
+    chapters.filter((c) => c.file_type === "markdown"),
+    catalog,
+  );
+  return { chapters, docs, ready: assets.filter((a) => a.status === "ready"), art: art!.results, listsOf };
+}
+function dag(
+  root: string,
+  { chapters, ready, listsOf, art }: Awaited<ReturnType<typeof project>>,
+  docs: DocumentRow[],
+) {
+  const base = { root, protocol_version: 1 };
+  const pages = documents(docs);
   const resources: unknown[] = [];
   for (const a of ready)
     for (const k of ["audio", "marks"] as const) {
@@ -313,7 +381,7 @@ async function generate(s: Store, root: string, enabled: boolean, kind: string) 
         });
     }
   resources.push(...listsOf.result);
-  for (const r of await s.query<Row>("dag_artwork"))
+  for (const r of art)
     for (const k of ["cover", "backdrop", "card_backdrop"]) {
       const hash = r[k + "_hash"],
         name = k.replace("_", "-");
@@ -385,25 +453,70 @@ export async function manifest(s: Store, req: Request, url: URL, slug: string) {
     if (!h) return fail(404, "no pack");
     return conditional(req, h) ?? gzip(await bytes(s, h), lines, h);
   }
-  const { root, enabled } = await rootOf(s, v2);
+  const current = await revision(s);
+  const build = kind !== "root" && !!current.root;
+  const pick = await s.hub("select", {
+    method: "POST",
+    body: JSON.stringify(current),
+    headers: build ? { build: "1" } : {},
+  });
+  if (!pick.ok) throw empty(503, { "retry-after": "1" });
+  const selection = await pick.json<Selection>();
+  if (selection.docs === null && (selection.ticket || v2)) {
+    const [state, docs] = await s.batch([["state"], ["has_documents"]]);
+    const row = state!.results[0]!;
+    if (
+      (row.root_hash ? String(row.root_hash) + (row.content_epoch ? "." + row.content_epoch : "") : "") !==
+      selection.root
+    )
+      throw empty(503, { "retry-after": "1" });
+    selection.docs = !!docs!.results.length;
+  }
+  const root = selection.root + (v2 && selection.docs ? ".v2" : "");
+  const key = "derived/dag/" + root + (kind === "pack" ? ".lists" : kind === "sizes" ? ".sizes" : "");
+  const fresh = selection.ticket ? await rebuild(s, selection, key) : undefined;
   const hit = conditional(req, root);
   if (hit) return hit;
   if (kind === "root") return Response.json({ protocol_version: 1, root }, { headers: headers(root) });
   if (kind === "pack" && !root) return fail(404, "no pack");
-  const key = "derived/dag/" + root + (kind === "pack" ? ".lists" : kind === "sizes" ? ".sizes" : "");
   if (!root)
     return Response.json(
       { protocol_version: 1, root, ...(kind === "sizes" ? sizes([], [], []) : { resources: [] }) },
       { headers: headers(root) },
     );
-  const packed = await cached(s, key, async () => {
-    const prior = await s.get(key);
-    if (prior) return new Uint8Array(await prior.arrayBuffer());
-    const raw = await generate(s, root, enabled, kind);
-    const data = gzipSync(raw, { level: 3, mtime: 0 });
-    if ((await rootOf(s, v2)).root !== root) throw empty(503, { "retry-after": "1" });
-    await s.put(key, data, "application/gzip");
-    return data;
-  });
+  const packed =
+    fresh ??
+    (await cached(s, key, async () => {
+      const obj = await s.get(key);
+      if (!obj) throw Error("missing snapshot");
+      return new Uint8Array(await obj.arrayBuffer());
+    }));
   return gzip(packed, kind === "pack" ? lines : "application/json", root);
+}
+
+async function rebuild(s: Store, selection: Selection, key: string) {
+  const data = await project(s);
+  const check = await revision(s);
+  if (check.family !== selection.family || check.root !== selection.root)
+    throw empty(503, { "retry-after": "60" });
+  let fresh: Uint8Array | undefined;
+  const save = (suffix: string, raw: Uint8Array) => {
+    const path = "derived/dag/" + suffix;
+    const compressed = gzipSync(raw, { level: 3, mtime: 0 });
+    if (path === key) fresh = compressed;
+    return s.put(path, compressed, "application/gzip");
+  };
+  await save(selection.root + ".lists", utf8(data.listsOf.bodies.join("")));
+  for (const v2 of selection.docs ? [false, true] : [false]) {
+    const root = selection.root + (v2 ? ".v2" : ""),
+      docs = v2 ? data.docs : [];
+    await save(
+      root + ".sizes",
+      utf8(JSON.stringify({ root, protocol_version: 1, ...sizes(data.chapters, docs, data.ready) })),
+    );
+    await save(root, dag(root, data, docs));
+  }
+  if (!(await s.hub("commit", { method: "POST", body: JSON.stringify(selection) })).ok)
+    throw empty(503, { "retry-after": "1" });
+  return fresh;
 }

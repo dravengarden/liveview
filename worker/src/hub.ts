@@ -1,9 +1,18 @@
+import { coordinate, type Selection } from "./snapshot.ts";
 import { DurableObject } from "cloudflare:workers";
 import { empty, now, type Env } from "./store.ts";
 type Watch = { id: string; until: number };
 export class LiveHub extends DurableObject<Env> {
   async fetch(req: Request) {
     const path = new URL(req.url).pathname;
+    if (["/select", "/commit", "/invalidate"].includes(path))
+      return coordinate(
+        this.ctx.storage.kv,
+        path,
+        await req.json<Selection>(),
+        req.headers.has("build"),
+        TEST && req.headers.has("test-clock") ? Number(req.headers.get("test-clock")) : now(),
+      );
     if (path === "/socket") {
       const pair = new WebSocketPair();
       const watch: Watch = { id: req.headers.get("session")!, until: Number(req.headers.get("until")) };

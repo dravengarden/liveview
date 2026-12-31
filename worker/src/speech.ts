@@ -202,11 +202,6 @@ export function policies(env: Env, rows: Row[], voices: Row[]) {
   }
   return { layers, options, configs };
 }
-export const allSources = () =>
-  QUERIES.speech_sources!.replace("c.rendition,", "c.book_slug, c.rendition,").replace(
-    "c.book_slug = ?1 AND ",
-    "",
-  );
 export function choices(
   env: Env,
   slug: string,
@@ -352,6 +347,7 @@ async function toggle(s: Store, slug: string, on: boolean, ts: number, first?: s
     ["audio_switch", slug, +on, ts],
     on ? ["audio_retry", slug, ts] : ["audio_drop_unfinished", slug],
   ]);
+  if (done[0]!.meta.changes) await s.hub("invalidate", { method: "POST", body: "{}" });
   if (!on || !done[1]!.meta.changes) return;
   const { revision, p } = await readPolicies(s);
   const wanted = await s.query<Source>("audio_missing", slug);
