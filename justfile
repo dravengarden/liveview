@@ -188,6 +188,8 @@ clean:
 cloudflare-test: build
   cd worker && bun install --frozen-lockfile && bun run check
   cd worker && bun build.ts --test && bun test/run.ts
+  cd worker && bun ../tests/remote.ts
+  cd worker && bun ../tests/journey.ts
   cd worker && bun build.ts
 
 # Load a read-only copy into persistent local D1 and R2.

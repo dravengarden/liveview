@@ -12,6 +12,11 @@ The tests build the Rust release and reader, type-check the Worker and its tools
 workerd through Bun and Miniflare. The issuer is a second local test script. It checks
 the Cardea vectors, signed assertions and PKCE. Production has one Worker and one
 LiveHub instance. Verification uses local services only, including an HTTP stand-in for import.
+The gate also runs `tests/remote.ts` and `tests/journey.ts` against the release
+binary. The latter imports an initial book and reader session, publishes new text
+from the home server, requests audio, observes the Rust consumer claim the job,
+and checks the resulting CAF bytes against both the DAG and a verified backup.
+It requires a completed home comparison with no differences.
 
 ## Local import
 
@@ -125,6 +130,13 @@ object bytes. A lost fence or lease returns 409.
 | GET or PUT `/internal/usage` | GET returns the day and mode. PUT accepts `{"lift":true}` for the current UTC day only or `{"mode":"normal"}` / `{"mode":"saver"}`. The control remains reachable in saver mode. |
 | POST `/internal/revoke` | Send the session `id` to revoke and close its sockets. |
 
+The Rust backup command brackets a single read of the volatile counters with
+two ordered collections of the other shared tables. It compares each table
+before inserting its rows into the temporary copy. A changed table causes a
+fresh attempt after 100 ms, then 300 ms, with at most three attempts total.
+Persistent churn leaves the destination untouched. Network, authentication,
+schema and verification failures propagate without retries.
+
 A read takes `statement: [name, ...parameters]` from the read allowlist.
 A commit takes `token`, `expected` (old root or null), `revision` (policy revision),
 `hashes` (all references), `root`, `text` and `audio` (tree keys), `policies_changed`
@@ -201,27 +213,42 @@ reads chapters once, expands resources in memory, and creates both DAGs,
 both size summaries and the list pack together. On the original fixture the
 DAG request fell from **90,319 to 7,641** rows and the following list request
 from **45,638 to 1**. Requesting lists first pays the shared build cost instead.
-The five derived objects cost five R2 writes, three for legacy-only libraries.
 A separate run with 25,440 distinct hashes measured **58,519** rows with
 lists first. This difference matters when sizing a real library.
 
 LiveHub keeps the last complete revision and a 60-second build lease in durable
-storage. For epoch changes within a publication it serves that complete root,
-DAG, sizes and lists for eight minutes after each successful build. The next
-probe can refresh them. Concurrent readers keep the old set while the replacement
-is built. Without a complete set contenders retry. The builder checks the revision
-after the reads, writes every object, then commits the pointer with its lease.
-A failed or superseded builder cannot publish a partial set. A new publication,
-policy revision or explicit audio switch bypasses the delay. Chapter-ready pushes
-and direct audio reads continue immediately. Unchanged roots refresh after 29 days,
-before the derived-object expiry.
+storage. Ordinary automatic completions share one rebuild per minute within a
+publication. During that minute the root, DAG, sizes and lists stay together.
+A requested recording or the end of the queue publishes the new root immediately.
+The Worker checks the job's current automatic flag before removing it and probes
+the partial queue index after completion in the same transaction. This includes
+reader promotions that happen after claim. Invalidation precedes the chapter-ready
+notification. Publication changes, policy revisions and explicit audio switches
+also bypass the delay.
 
-For 500 successful automatic recordings in a UTC day, with one DAG and one
-list request per completion and no other changes, the old pair cost **67,978,500**
-D1 rows. At most 180 successful builds fit in a day. Charging the full cold
-cost each time plus 820 one-row requests gives **1,376,200** rows on the
-original fixture or **10,534,240** on the distinct-hash fixture. Up to 900
-derived R2 writes plus 1,000 audio and marks writes fit the 2,000-write budget.
-These are rebuild scenarios. Other traffic, authentication, job writes, retries,
-publishes and failed builds also consume budget. The ordinary saver limits remain
-in force. The local figures are not production billing measurements.
+The builder rechecks the revision after the reads. It writes all gzip responses
+as independent members of one R2 object under `derived/dag/`, then commits
+the member offsets and complete revision together in LiveHub. Each cold response
+needs one range read. Each lease writes a distinct object so a late builder cannot
+overwrite bytes under another generation’s offsets. A failed or superseded
+builder cannot publish a partial set. During a
+refresh other readers can use the previous complete revision. Without one they
+retry. Unchanged roots refresh after 29 days, before the derived-object expiry.
+
+### Worst day for 500 automatic completions
+
+Assume one DAG and one list request for each completion, with every completion
+far enough apart or at a queue boundary to cause its own rebuild. The original
+pair cost 67,978,500 D1 rows in this scenario.
+
+| Fixture | D1 reads per rebuild plus second request | D1 reads for 500 pairs | R2 snapshot writes |
+| --- | ---: | ---: | ---: |
+| Original shared hash | 7,641 + 1 | 3,821,000 | 500 |
+| 25,440 distinct hashes | 58,519 + 1 | 29,260,000 | 500 |
+
+In either case, 500 new audio objects, 500 new marks objects, 500 duration
+index updates and 500 snapshots use **2,000 R2 writes**. This reaches the
+normal daily saver threshold. More frequent completions can share snapshots.
+Additional publishes, interactive jobs, retries and other traffic consume
+the same budgets. The table covers manifest reads only. Authentication, queue
+work and counter maintenance are separate. These are local fixture measurements.
