@@ -1,0 +1,103 @@
+{
+  "name": "liveview-production",
+  "main": ".local/worker.js",
+  "no_bundle": true,
+  "build": {
+    "command": "bun build.ts"
+  },
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["webcrypto_modern_algorithms"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": false
+  },
+  "limits": {
+    "cpu_ms": 5000,
+    "subrequests": 20
+  },
+  "assets": {
+    "directory": ".local/assets",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "run_worker_first": [
+      "/*",
+      "!/",
+      "!/assets/*",
+      "!/katex/*",
+      "!/app-icon.svg",
+      "!/apple-touch-icon.png",
+      "!/brand-mark.svg",
+      "!/favicon.svg",
+      "!/highlight.min.js",
+      "!/icon-192.png",
+      "!/icon-512.png",
+      "!/index.html",
+      "!/manifest.webmanifest",
+      "!/maskable-512.png",
+      "!/mermaid.min.js",
+      "!/sw.js"
+    ]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "liveview-production",
+      "database_id": "00000000-0000-0000-0000-000000000001"
+    },
+    {
+      "binding": "AUTH",
+      "database_name": "liveview-auth",
+      "database_id": "00000000-0000-0000-0000-000000000002"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "OBJECTS",
+      "bucket_name": "liveview-content"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "HUB",
+        "class_name": "LiveHub"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["LiveHub"]
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "CONTENT",
+      "namespace_id": "1001",
+      "simple": {
+        "limit": 3000,
+        "period": 60
+      }
+    },
+    {
+      "name": "WRITES",
+      "namespace_id": "1002",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    },
+    {
+      "name": "STARTS",
+      "namespace_id": "1003",
+      "simple": {
+        "limit": 3,
+        "period": 60
+      }
+    }
+  ],
+  "triggers": {
+    "crons": ["17 0 * * *"]
+  }
+}

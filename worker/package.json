@@ -1,0 +1,19 @@
+{
+  "name": "liveview-production",
+  "private": true,
+  "scripts": {
+    "check": "tsc -p . && tsc -p tsconfig.local.json"
+  },
+  "type": "module",
+  "dependencies": {
+    "@noble/hashes": "2.0.1",
+    "fflate": "0.8.2"
+  },
+  "devDependencies": {
+    "miniflare": "5.20261217.1",
+    "@cloudflare/workers-types": "5.20261229.1",
+    "typescript": "5.9.3",
+    "prettier": "3.6.2",
+    "@types/bun": "1.5.0"
+  }
+}
