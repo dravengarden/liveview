@@ -777,9 +777,23 @@ def playback_sheet(page, _):
 
 
 def background_audio(page, _):
-    """Narration continues behind Home and enters the next chapter."""
+    """Exercise both named audiobook voices and unnamed read-aloud audio."""
     page.open(SPOKEN, "audio")
     page.play()
+    audiobook = background_transitions(page)
+    page.open(f"{library.AUDIO_BOOKS[1]}/01-chapter.md")
+    page.tap("label:Read this page aloud")
+    deadline = time.monotonic() + 20
+    while not page.playing():
+        if time.monotonic() > deadline:
+            raise Missing("read-aloud did not start")
+        time.sleep(0.15)
+    aloud = background_transitions(page)
+    return f"audiobook {audiobook}, read-aloud {aloud}"
+
+
+def background_transitions(page):
+    """Narration crosses two chapter ends behind Home on one native queue."""
     time.sleep(1.5)
     page.device.home()
     time.sleep(3)
@@ -789,22 +803,34 @@ def background_audio(page, _):
     expect(second.get("backgrounded"), "the app did not go to the background")
     moved = second["position"] - first["position"]
     expect(second["playing"] and 2.5 < moved < 6, f"moved {moved:.1f} s in 4 s")
-    end = second["duration"]
-    page.device.audio({"kind": "seek", "data": {"position": max(0.0, end - 3)}})
-    begun, last = time.monotonic(), {}
-    while time.monotonic() - begun < 20:
-        last = page.device.audio()
-        if last.get("index", 0) != second.get("index", 0) and last.get("playing"):
-            break
-        time.sleep(0.5)
-    else:
-        raise AssertionError(f"no next chapter in the background: {json.dumps(last)[:200]}")
+    # Only the native debug bridge runs here. No page commands or queue
+    # refills between ends. A foreground fallback would replace the queue.
+    last = second
+    expect(second.get("queueId"), "no native playback queue")
+    for offset in (1, 2):
+        previous = last["context"]
+        end = last["duration"]
+        expect(end > 3, "missing chapter duration")
+        page.device.audio({"kind": "seek", "data": {"position": end - 3}})
+        begun = time.monotonic()
+        while time.monotonic() - begun < 20:
+            last = page.device.audio()
+            expect(last.get("backgrounded"), "app came to the foreground")
+            expect(last.get("queueId") == second["queueId"], "native queue replaced")
+            if (last["index"] == second["index"] + offset and last["playing"]
+                    and last["duration"] > 3 and last["position"] > 0):
+                break
+            time.sleep(0.5)
+        else:
+            raise AssertionError(f"background transition {offset} failed: {json.dumps(last)[:200]}")
+        expect(last["completed"][-1]["context"] == previous,
+               "missing completion for the previous chapter")
     page.device.resume()
     time.sleep(2)
     playing = page.playing()
     page.stop_playback()
     expect(playing, "playback stopped when the app came back")
-    return f"moved {moved:.1f} s in 4 s, then the next chapter started"
+    return f"moved {moved:.1f} s in 4 s, then two chapters started"
 
 
 def wait_synced(page, backend, seconds=150):

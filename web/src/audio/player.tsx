@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReadableStore } from "@/_store/store.domain.ts";
 import type { Mark, SpokenContent } from "@/types/content.domain";
 import { RECORDED, recordedCatalog } from "./recordings.ts";
+import { getMedia } from "@/audioMediaIndex";
+import type { KeptBook } from "./kept-audio.domain";
 import { chapterMedia } from "@/audioHash";
 import { contentFetch } from "@/native-sync";
 import { REMOTE } from "@/apiBase";
@@ -63,7 +65,7 @@ import {
 } from "./voice-model.domain";
 import { keptBookAudio } from "./device-audio";
 import { keptFor } from "./kept-audio.domain";
-import { keptIdentity, NATIVE_QUEUE_BATCH, nativeNowPlaying, nativeSessionQueue, nativeTrack, queuedNativeTrack, withoutTiming } from "./native-queue.domain";
+import { keptIdentity, nativeQueueBatches, nativeNowPlaying, nativeSessionQueue, nativeTrack, queuedNativeTrack, withoutTiming } from "./native-queue.domain";
 import { loadContentsTree } from "./contents";
 import { sleepDefault } from "./sleep-default";
 import { ListeningSleepTimer, SLEEP_MINUTES } from "./sleep-timer.domain";
@@ -358,34 +360,34 @@ export function AudioPlayerProvider(
     void loadMarks();
   }, []);
 
-  const stageNativeQueue = useCallback(async (id: string, np: NowPlaying, q: Track[], qi: number, snapshot?: SpeechCatalog | null) => {
+  const stageNativeQueue = useCallback(async (id: string, np: NowPlaying, q: Track[], qi: number, snapshot?: SpeechCatalog | null, initialKept?: KeptBook) => {
     const build = ++queueBuildRef.current;
     const current = (): boolean => nativeQueueIdRef.current === id && queueBuildRef.current === build;
-    const catalog = snapshot ?? await recordedCatalog(np.bookSlug, await speechCatalog(np).catch(() => null));
-    if (!catalog || !current()) return;
-    const chapters = new Map(catalog.chapters.map(chapter => [chapter.id, chapter]));
-    const kept = await keptBookAudio(np.bookSlug);
+    const catalog = snapshot === undefined
+      ? await recordedCatalog(np.bookSlug, await speechCatalog(np).catch(() => null))
+      : snapshot;
+    // A failed refresh must not erase tracks already handed to the host.
+    if (!current() || (!catalog && snapshot === undefined)) return;
+    const chapters = catalog ? new Map(catalog.chapters.map(chapter => [chapter.id, chapter])) : null;
+    const kept = initialKept ?? await keptBookAudio(np.bookSlug);
     if (!current()) return;
+    const indexedMedia = (rel: string) => getMedia(np.bookSlug, np.lang, rel);
     const preference = localStorage.getItem(voicePreferenceKey(np));
     const resume = (track: NowPlaying): number => {
       const saved = Number(localStorage.getItem(posKey(track.chapterPath, track.lang, track.voice, track.marksHash)));
       return Number.isFinite(saved) && saved > 0 ? saved : 0;
     };
-    // Next first, then the rest of the book, then previous tracks. No chapter
-    // marks, synthesis polling, or download is needed to hand off playable URLs.
-    for (const [from, to] of [[qi + 1, q.length], [0, qi]] as const) {
-      for (let start = from; start < to; start += NATIVE_QUEUE_BATCH) {
-        if (!current()) return;
-        const tracks = q.slice(start, Math.min(start + NATIVE_QUEUE_BATCH, to)).map((track, offset) =>
-          queuedNativeTrack(np, track, chapters, preference, rateRef.current, REMOTE, start + offset === q.length - 1, resume, kept));
-        if (!nativeAudioQueueTracks(id, start, tracks)) return;
-        tracks.forEach((track, offset) => {
-          if (track) nativeQueueReadyRef.current.add(start + offset);
-          else nativeQueueReadyRef.current.delete(start + offset);
-        });
-        // Fixed-size IPC and a yield keep long books off the interaction frame.
-        await new Promise<void>(resolve => setTimeout(resolve, 0));
-      }
+    for (const { start, end, yieldAfter } of nativeQueueBatches(q.length, qi)) {
+      if (!current()) return;
+      const tracks = q.slice(start, end).map((track, offset) =>
+        queuedNativeTrack(np, track, chapters, preference, rateRef.current, REMOTE,
+          start + offset === q.length - 1, resume, kept, indexedMedia));
+      if (!nativeAudioQueueTracks(id, start, tracks)) return;
+      tracks.forEach((track, offset) => {
+        if (track) nativeQueueReadyRef.current.add(start + offset);
+        else nativeQueueReadyRef.current.delete(start + offset);
+      });
+      if (yieldAfter) await new Promise<void>(resolve => setTimeout(resolve, 0));
     }
   }, []);
 
@@ -686,7 +688,7 @@ export function AudioPlayerProvider(
               ...nativeTrack(identity, media, position, rateRef.current, REMOTE, isBookEnd),
               ...(id ? { queue: { id, index: qi, count: q.length } } : {}),
             });
-            if (id) void stageNativeQueue(id, identity, q, qi, catalog);
+            if (id) void stageNativeQueue(id, identity, q, qi, catalog, kept);
             sourcePendingRef.current = false;
             if (pendingPlayIntent.current) {
               expectNativePlayback(!nativeAudioQueueAvailable());

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nativeEventMatches, nativeNowPlaying, nativeSessionQueue, nativeTrack, queuedNativeTrack } from "./native-queue.domain.ts";
+import { nativeEventMatches, nativeNowPlaying, nativeQueueBatches, nativeSessionQueue, nativeTrack, queuedNativeTrack } from "./native-queue.domain.ts";
 import type { NowPlaying } from "./playback.domain.ts";
 import type { ChapterVoices, VoiceChoice } from "./voice-model.domain.ts";
 import type { NativePlaybackSnapshot } from "../native-audio.domain.ts";
@@ -67,4 +67,58 @@ test("page reload uses the native current chapter with this device's matching sp
   assert.deepEqual(nativeSessionQueue(snapshot, { nowPlaying: base, queue: q }), q);
   assert.deepEqual(nativeSessionQueue(snapshot, { nowPlaying: { ...base, lang: "zh" }, queue: q }), []);
   assert.deepEqual(nativeSessionQueue({ ...snapshot, index: 3 }, { nowPlaying: base, queue: q }), []);
+});
+
+test("ready chapters without voice choices queue their default audio in both renditions", () => {
+  for (const rendition of ["text", "audio"]) {
+    const rel = rendition === "audio" ? "2.spoken.md" : "2.md";
+    const id = rendition + "/en/" + rel;
+    const unnamed: ChapterVoices = { id, default_voice: "heart", voices: [], status: "ready" };
+    const queue = (entry: ChapterVoices, indexed: boolean) => queuedNativeTrack(
+      { ...base, rendition }, { ...track, path: "book/" + rel }, new Map([[id, entry]]),
+      "bella", 1, "https://example.test", false, np => np.voice ? 0 : 17, undefined,
+      path => indexed && path === rel ? { audioHash: "default", audioBytes: 42, marksHash: "timing" } : undefined,
+    );
+    const cached = queue(unnamed, true);
+    assert.equal(cached?.url, "https://example.test/api/blob/default");
+    assert.equal(cached?.bytes, 42);
+    assert.equal(cached?.position, 17);
+    assert.equal(nativeNowPlaying(cached?.context)?.voice, undefined);
+    assert.equal(nativeNowPlaying(cached?.context)?.marksHash, undefined);
+    assert.equal(queue(unnamed, false)?.url, "https://example.test/api/audio?path=book%2F" + rel + "&lang=en&rendition=" + rendition);
+    assert.equal(queue({ ...unnamed, silent: true }, true), null);
+    assert.equal(queue({ ...unnamed, status: "running" }, true), null);
+    assert.equal(queue({ ...unnamed, voices: [{ ...voice("bella"), status: "queued" }] }, true), null);
+  }
+});
+
+test("published recording bundles and ready untimed voices keep their own audio", () => {
+  const recording = { ...voice("@recording"), marks_hash: "bundle" };
+  const published = make({ ...chapter, recording });
+  assert.equal(published?.hash, recording.audio_hash);
+  assert.equal(nativeNowPlaying(published?.context)?.marksHash, "bundle");
+  const untimed = make({ ...chapter, voices: [{ ...voice("bella"), marks_hash: null }] });
+  assert.equal(untimed?.hash, "bella-audio");
+  assert.equal(nativeNowPlaying(untimed?.context)?.untimed, true);
+});
+
+test("an offline catalog miss only continues indexed default playback", () => {
+  const indexed = (np: NowPlaying, preference: string | null) => queuedNativeTrack(
+    np, track, null, preference, 1, "https://example.test", false, undefined, undefined,
+    () => ({ audioHash: "downloaded", audioBytes: 81 }),
+  );
+  const unnamed = { ...base, voice: undefined, marksHash: undefined };
+  assert.equal(indexed(unnamed, null)?.hash, "downloaded");
+  assert.equal(indexed(unnamed, "bella"), null);
+  assert.equal(indexed(base, null), null);
+});
+
+test("the first handoff crosses a batch boundary before yielding", () => {
+  assert.deepEqual([...nativeQueueBatches(42, 5)], [
+    { start: 6, end: 22, yieldAfter: false },
+    { start: 22, end: 38, yieldAfter: true },
+    { start: 38, end: 42, yieldAfter: true },
+    { start: 0, end: 5, yieldAfter: true },
+  ]);
+  assert.deepEqual([...nativeQueueBatches(1, 0)], []);
 });

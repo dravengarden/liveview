@@ -30,9 +30,13 @@ struct NativePlaybackTests {
     for start in stride(from: 0, to: 40, by: NativePlaybackQueue.batchLimit) {
       assert(queue.append(id: "one", start: start, items: (start..<min(start + 16, 40)).map(track)))
     }
+    // Simulate suspension: no append, acknowledgement or web navigation
+    // between ends, including across two batch boundaries.
+    assert(queue.select(0) != nil)
     for i in 0..<40 {
-      assert(queue.select(i) != nil)
+      assert(queue.current?["context"] as? String == "track-\(i)")
       queue.finishCurrent()
+      if i < 39 { assert(queue.select(queue.index + 1) != nil) }
     }
     assert(queue.select(40) == nil && queue.index == 39)
     assert(queue.completions.count == 16)
