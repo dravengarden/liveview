@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 const dir = mkdtempSync(resolve(tmpdir(), "lv-home-"));
 const secret = randomBytes(36).toString("base64url");
 const mf = local({ HAWK: secret });
-const bin = resolve(process.env.CARGO_TARGET_DIR ?? "../target", "debug/liveview");
+const bin = resolve(process.env.CARGO_TARGET_DIR ?? "../target", "release/liveview");
 const config = dir + "/liveview.toml";
 const credential = dir + "/service";
 const env = { PATH: process.env.PATH, LIVEVIEW_STORE_DIR: dir };
@@ -105,13 +105,20 @@ try {
     INSERT INTO progress(path,scroll,updated_at) SELECT 'p'||i,0.125,i FROM n`,
     )
     .run();
+  let changes = 0,
+    shift = false;
   const changing = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(req) {
       const url = new URL(req.url);
+      if (shift && url.pathname === "/internal/backup/progress" && url.searchParams.get("offset") === "250") {
+        shift = false;
+        await db.prepare("INSERT INTO progress(path,scroll,updated_at) VALUES ('a',0.25,123)").run();
+      }
       if (url.pathname === "/internal/backup/usage_day") {
-        await db.prepare("UPDATE settings SET value='changed'").run();
+        if (++changes <= 3) await db.prepare("UPDATE settings SET value=?").bind(String(changes)).run();
+        else if (changes === 4) await db.prepare("UPDATE settings SET value='changed'").run();
       }
       return fetch(address + url.pathname + url.search, {
         headers: { authorization: req.headers.get("authorization")! },
@@ -123,6 +130,15 @@ try {
     const incomplete = dir + "/incomplete.db";
     assert.match((await run("backup", incomplete)).err, /settings changed/);
     assert(!existsSync(incomplete));
+    assert.equal(changes, 3);
+    const retry = dir + "/retry.db";
+    await ok("backup", retry);
+    assert.equal(changes, 5);
+    await ok("verify", retry);
+    shift = true;
+    await ok("backup", dir + "/shift.db");
+    assert.equal(changes, 7);
+    await ok("verify", dir + "/shift.db");
   } finally {
     changing.stop(true);
     configure(address);
@@ -158,7 +174,7 @@ try {
   renameSync(config + ".hold", config);
   const clean = JSON.parse(await ok("compare", "--home", home, dir + "/baseline.json"));
   assert.deepEqual(clean.differences, []);
-  await db.prepare("UPDATE server_state SET content_epoch=content_epoch+1").run();
+  await db.prepare("UPDATE server_state SET content_epoch=content_epoch+1,deployed_at=deployed_at+1").run();
   await db.prepare("UPDATE books SET label='planted' WHERE slug='one'").run();
   const compare = ["compare", "--home", home, dir + "/compare.json"];
   assert.equal(JSON.parse(await ok(...compare, "--limit", "1")).next, 1);
@@ -255,7 +271,7 @@ try {
     assert.match(status.error, /503 .*saver/);
     assert(status.retry_seconds >= 30);
     const local = await fetch(home + "/api/books");
-    assert.equal((await local.json())[0].slug, "test");
+    assert.equal(((await local.json()) as { slug: string }[])[0]?.slug, "test");
     assert.equal((await other.prepare("SELECT root_hash FROM server_state").first())?.root_hash, null);
     server.kill();
     await server.exited;

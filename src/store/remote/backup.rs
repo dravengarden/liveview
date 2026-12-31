@@ -80,30 +80,56 @@ async fn restore(db: &Db, table: &'static str, rows: Vec<Value>) -> Result<(), S
 }
 
 pub(super) async fn copy(r: &Remote, file: &Path) -> Result<(), String> {
+    for delay in [100, 300] {
+        if attempt(r, file).await?.is_none() {
+            return Ok(());
+        }
+        sleep(Duration::from_millis(delay)).await;
+    }
+    match attempt(r, file).await? {
+        Some(table) => Err(format!(
+            "{table} changed during backup after three attempts"
+        )),
+        None => Ok(()),
+    }
+}
+
+// Retry only a collection that changed. Propagate network, permission,
+// verification and local file errors without repeating the download.
+async fn attempt(r: &Remote, file: &Path) -> Result<Option<&'static str>, String> {
     let temp =
         tempfile::NamedTempFile::new_in(file.parent().unwrap_or(Path::new("."))).map_err(error)?;
     let db = Db::open(temp.path()).await?;
     // There is no snapshot handle. Bracket one read of the volatile counters
     // with two identical ordered collections, including jobs and reader state
     // whose changes need not advance content_epoch. Fail closed on churn.
+    // A page shift can repeat a primary key. Compare before inserting so
+    // that this is retried as churn, not reported as a local constraint error.
     let mut digests = vec![];
-    for table in TABLES {
+    for table in TABLES.into_iter().filter(|t| *t != "usage_day") {
         let rows = r.table(table).await?;
-        if table == "usage_day" && rows.len() >= 250 {
-            return Err("usage counters exceed a single page".into());
+        digests.push((
+            table,
+            blake3::hash(&serde_json::to_vec(&rows).map_err(error)?),
+        ));
+    }
+    let usage = r.table("usage_day").await?;
+    if usage.len() >= 250 {
+        return Err("usage counters exceed a single page".into());
+    }
+    for (table, hash) in digests {
+        let rows = r.table(table).await?;
+        if blake3::hash(&serde_json::to_vec(&rows).map_err(error)?) != hash {
+            db.close().await?;
+            return Ok(Some(table));
         }
-        digests.push(blake3::hash(&serde_json::to_vec(&rows).map_err(error)?));
         restore(&db, table, rows).await?;
     }
-    for (table, hash) in TABLES.into_iter().zip(digests).rev().skip(1) {
-        if blake3::hash(&serde_json::to_vec(&r.table(table).await?).map_err(error)?) != hash {
-            return Err(format!("{table} changed during backup; retry"));
-        }
-    }
+    restore(&db, "usage_day", usage).await?;
     db.close().await?;
     verify(temp.path()).await?;
     temp.persist_noclobber(file).map_err(error)?;
-    Ok(())
+    Ok(None)
 }
 
 pub(super) async fn verify(file: &Path) -> Result<(), String> {
