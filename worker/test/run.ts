@@ -1,3 +1,4 @@
+import { remoteImport } from "./import.ts";
 import { scale } from "./scale.ts";
 import { edge } from "./edge.ts";
 import assert from "node:assert/strict";
@@ -86,6 +87,7 @@ async function setup() {
   a.run("INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?,?)", await authRow(session, "reader", now() + 3600));
   a.close();
   chmodSync(authFile, 0o600);
+  await remoteImport(dir, authFile, f.omitted);
   const first = local(bindings, dir + "/resume");
   try {
     await assert.rejects(load(first, dir, { stopAfter: 3 }), /interrupted/);
@@ -98,7 +100,8 @@ async function setup() {
   } finally {
     await restarted.dispose();
   }
-  await assert.rejects(load(mf, dir, { stopAfter: 3 }), /interrupted/);
+  await assert.rejects(load(mf, dir, { auth: authFile, stopAfter: 3 }), /interrupted/);
+  await assert.rejects(load(mf, dir), /different snapshot/);
   const result = await load(mf, dir, { auth: authFile });
   assert.equal(result.skipped, 3);
   assert.equal((await load(mf, dir, { auth: authFile })).uploads, 0);

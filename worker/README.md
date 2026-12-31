@@ -11,7 +11,7 @@ nix develop -c just verify
 The tests build the Rust release and reader, type-check the Worker and its tools, then run
 workerd through Bun and Miniflare. The issuer is a second local test script. It checks
 the Cardea vectors, signed assertions and PKCE. Production has one Worker and one
-LiveHub instance. No account, Wrangler login, remote database or bucket is used.
+LiveHub instance. Verification uses local services only, including an HTTP stand-in for import.
 
 ## Local import
 
@@ -29,6 +29,34 @@ An ordered count and digest comparison detects extra or missing rows in each tab
 Use a separate local state directory for a different snapshot. This command does
 not synchronize subsequent changes between two running servers.
 
+## HTTP import
+
+The same command accepts `--dry-run` after the directory and optional sign-in copy.
+It verifies the filtered local input without credentials or network access and prints
+counts, object bytes and expected API calls for an empty destination. The put and
+verification counts include a snapshot marker. Retries and resume checks are extra.
+
+Only `--remote` without `--dry-run` writes through the account APIs. Supply
+`CLOUDFLARE_ACCOUNT_ID`, `LIVEVIEW_D1_ID`, `LIVEVIEW_AUTH_D1_ID`,
+`LIVEVIEW_R2_BUCKET` and `CLOUDFLARE_API_TOKEN` through the environment.
+Use two distinct D1 databases and a dedicated bucket. Keep the destination offline
+and use a single importer until verification completes. There is no cross-service
+transaction. The importer uses [D1 query](https://developers.cloudflare.com/api/d1/methods/query/)
+and R2 [list](https://developers.cloudflare.com/api/r2/objects/methods/list/),
+[get](https://developers.cloudflare.com/api/r2/objects/methods/get/) and
+[put](https://developers.cloudflare.com/api/r2/objects/methods/put/).
+
+Both destinations bind the ordered table and file digests to `import/snapshot`.
+An unmarked nonempty bucket, an unexpected table, conflicting rows or a different
+snapshot stops the import before writes. Repeat with identical inputs after an
+interruption. The HTTP importer verifies every existing object by reading it back
+before resuming, checks each new upload the same way and compares table counts
+and BLAKE3 digests in primary-key order. It skips completed tables and safely
+replays incomplete ones. The root row comes last. Up to four object transfers run
+at once. D1 calls run serially. Rate limiting and temporary server errors pause
+new work across all transfers for Retry-After (seconds or HTTP date) or exponential
+backoff, with six attempts per call.
+
 ## Build and boundaries
 
 `build.ts` reads the Rust SQL files and C1's conditional queries at build time.
@@ -36,9 +64,30 @@ The shared schemas stay in `src/store/sql/schema.sql` and `src/auth/schema.sql`.
 The Worker-specific counters, archive and script conditions supplement the named
 queries. D1 executes each multi-statement mutation in one batch.
 The same build stages the reader, hashes inline recovery scripts for CSP, and
-expands `edge.txt` into `.local/edge.txt` with exact static paths. The private
-app bundle is served through authenticated `/app-dist/` routes. Worker logs and
-preview addresses are disabled. The checked-in resource identifiers are placeholders.
+expands `edge.txt` into `.local/edge.txt`. Only the named root files and the
+`/assets/` and `/katex/` prefixes bypass the edge credential check for static
+delivery. The private app bundle is served through authenticated `/app-dist/`
+routes. The build checks that every exemption matches the static router.
+The first expression is 1,402 bytes with a 40-character host and two keys.
+The build fails above 3,000 bytes. To render private expressions after building,
+supply `EDGE_HOST` and `EDGE_KEYS` (one or two comma-separated 16-character
+base64url prefixes) to `nix develop -c bash -c 'cd worker && bun rules.ts'`.
+Keep the resulting ignored `.local/private-edge.txt` private. Both keys apply to
+the preflight and actual credential checks during rotation.
+
+Cloudflare's [Worker routing](https://developers.cloudflare.com/workers/static-assets/routing/worker-script/)
+normally sends asset misses to the Worker. [Negative patterns take precedence](https://developers.cloudflare.com/workers/static-assets/binding/).
+The [404-page routing diagram](https://developers.cloudflare.com/workers/static-assets/routing/static-site-generation/)
+sends explicit exclusions directly to asset serving, where a miss uses the nearest
+`404.html`. Relying on a default asset lookup alone would leave a fallback to
+the Worker. In local workerd, invented names under both prefixes returned 404
+for GET, HEAD and navigation, and 405 for POST. None advanced the Worker
+invocation counter.
+
+[Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)
+are enabled with invocation logs and traces off. Unexpected request errors emit
+one JSON line containing only the declared route pattern, response status and
+a fixed error class. Preview addresses are disabled. Resource IDs are placeholders.
 
 Deployment supplies two secrets. `HAWK` is the full service bearer with a 16-character
 base64url edge prefix and at least 20 more random bytes. `CARDEA_SEED` is the exported
@@ -119,10 +168,60 @@ session lookups. Counter maintenance and test fixture setup are separate.
 | Unchanged app | 9 | 7,000 / 0 | 0 | 9 + 9 | 23 / 0 | 0 / 0 |
 | Downloaded chapter | 1 | 36 / 0 | 0 | 1 + 1 | 3 / 0 | 0 / 0 |
 | Cold chapter | 3 | 40 / 0 | 2 | 3 + 3 | 23 / 0 | 2 / 0 |
-| New device without audio | 700 | 8,000 / 0 | 690 | 12 + 12 | 21 / 0 | 7 / 0 |
+| New device without audio | 700 | 8,000 / 0 | 690 | 12 + 12 | 19 / 0 | 7 / 0 |
 
-A separate stress fixture has 159 books and 6,360 chapters, each with audio,
-marks, a document and blocks. Its cold version 2 DAG read 90,319 D1 rows and
-its cold list pack read 45,638. Each wrote one derived R2 object. The design
-estimated 20,700 rows each. The fixture has denser joins and includes legacy
-and version 2 data. These local counts do not predict the actual library's bill.
+### Cold rebuilds during speech
+
+`test/plans.ts` runs each statement and its SQLite `EXPLAIN QUERY PLAN` in
+local D1 on the same 159-book, 6,360-chapter fixture. The original measurement
+used one shared asset hash for all audio, marks, bodies and blocks. The design
+estimated 20,700 reads each for the DAG and list pack.
+
+| Statement | D1 reads | Plan and use |
+| --- | ---: | --- |
+| state | 1 per call | Integer primary key, also checked before saving |
+| has_documents | 1 here | Chapter scan, stops at first v2 row. LiveHub remembers the result for this publication |
+| dag_chapters | 25,440 | Old ordered chapter scan with rendition, audio, marks and asset primary-key probes |
+| document_resources | 44,520 | Old chapter and json_each scans, asset lookup per reference, temporary sort of names |
+| speech_sources across books | 19,080 | Old third chapter scan, asset and job probes, temporary sort |
+| projection | 6,360 | New ordered chapter scan with default job primary-key probe |
+| metadata | 2 | New json_each scan of distinct hashes driving asset primary-key lookups |
+| speech_assets | 1 | Variant job scan with audio and marks primary-key probes |
+| policies | 1 | Policy scan |
+| rendition_voices | 159 | Rendition scan with audio rendition primary-key probe |
+| audio flags | 159 | Book scan |
+| tree keys | 1 | Integer primary key |
+| books | 159 | Book scan in primary-key order |
+| renditions | 318 | Scan and sort within book, reused for default languages |
+| editions | 318 | Scan and sort within rendition |
+| dag_artwork | 159 | Book scan and three asset primary-key probes |
+
+The old list build also ran the full chapter and speech queries. The new build
+reads chapters once, expands resources in memory, and creates both DAGs,
+both size summaries and the list pack together. On the original fixture the
+DAG request fell from **90,319 to 7,641** rows and the following list request
+from **45,638 to 1**. Requesting lists first pays the shared build cost instead.
+The five derived objects cost five R2 writes, three for legacy-only libraries.
+A separate run with 25,440 distinct hashes measured **58,519** rows with
+lists first. This difference matters when sizing a real library.
+
+LiveHub keeps the last complete revision and a 60-second build lease in durable
+storage. For epoch changes within a publication it serves that complete root,
+DAG, sizes and lists for eight minutes after each successful build. The next
+probe can refresh them. Concurrent readers keep the old set while the replacement
+is built. Without a complete set contenders retry. The builder checks the revision
+after the reads, writes every object, then commits the pointer with its lease.
+A failed or superseded builder cannot publish a partial set. A new publication,
+policy revision or explicit audio switch bypasses the delay. Chapter-ready pushes
+and direct audio reads continue immediately. Unchanged roots refresh after 29 days,
+before the derived-object expiry.
+
+For 500 successful automatic recordings in a UTC day, with one DAG and one
+list request per completion and no other changes, the old pair cost **67,978,500**
+D1 rows. At most 180 successful builds fit in a day. Charging the full cold
+cost each time plus 820 one-row requests gives **1,376,200** rows on the
+original fixture or **10,534,240** on the distinct-hash fixture. Up to 900
+derived R2 writes plus 1,000 audio and marks writes fit the 2,000-write budget.
+These are rebuild scenarios. Other traffic, authentication, job writes, retries,
+publishes and failed builds also consume budget. The ordinary saver limits remain
+in force. The local figures are not production billing measurements.
