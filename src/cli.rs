@@ -50,6 +50,11 @@ pub struct Cli {
 // the size difference has no runtime cost worth boxing for.
 #[allow(clippy::large_enum_variant)]
 pub enum Command {
+    /// Operate the optional server.remote copy.
+    Remote {
+        #[command(subcommand)]
+        action: crate::store::remote::Action,
+    },
     /// Render local Markdown to JSON lines, one page and block list per file.
     Render {
         /// Print the publishable version 2 envelope. Images must be beneath the file's directory.

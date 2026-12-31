@@ -50,6 +50,7 @@ pub struct Config {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServerCfg {
+    pub remote: Option<crate::store::remote::Target>,
     #[serde(default = "default_host")]
     pub host: String,
     pub port: Option<u16>,
@@ -66,6 +67,7 @@ impl Default for ServerCfg {
     fn default() -> Self {
         Self {
             host: default_host(),
+            remote: None,
             port: None,
             debounce_ms: default_debounce(),
             open: false,

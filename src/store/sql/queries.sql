@@ -21,6 +21,10 @@ FROM renditions WHERE book_slug = ?1 ORDER BY ord;
 SELECT lang, label, ord FROM editions
 WHERE book_slug = ?1 AND rendition = ?2 ORDER BY ord;
 
+-- name: remote_recording  (?1 book, ?2 rendition, ?3 lang, ?4 path)
+SELECT content_hash, speech_hash, audio_hash, audio_voice, marks_hash, audio_speech_hash
+FROM chapters WHERE book_slug = ?1 AND rendition = ?2 AND lang = ?3 AND rel_path = ?4;
+
 -- name: chapter  (?1 book, ?2 rendition, ?3 lang, ?4 path)
 SELECT book_slug, rendition, lang, rel_path, file_type, body_hash, asset_hash, audio_hash,
     marks_hash, content_hash, render_version, audio_voice, speech_hash
@@ -257,7 +261,8 @@ INSERT INTO books (slug, label, description, tags, collection, author, cover_has
 SELECT value ->> 'slug', value ->> 'label', value ->> 'description', value -> 'tags',
        value ->> 'collection', value ->> 'author', value ->> 'cover_hash',
        value ->> 'backdrop_hash', value ->> 'card_backdrop_hash', value ->> 'default_rendition',
-       value ->> 'subtree_hash', value ->> 'pack_hash', value ->> 'audio_on', ?2, ?2
+       value ->> 'subtree_hash', value ->> 'pack_hash', value ->> 'audio_on',
+       coalesce(value ->> 'created_at', ?2), coalesce(value ->> 'updated_at', ?2)
 FROM json_each(?1) WHERE (SELECT batch_ok FROM server_state WHERE id = 1) = 1
 ON CONFLICT (slug) DO UPDATE SET
     label = excluded.label, description = excluded.description, tags = excluded.tags,
@@ -462,7 +467,7 @@ UPDATE server_state SET content_epoch = content_epoch + 1 WHERE id = 1;
 -- The chapters that have no audio, or audio of another script, and no job. The
 -- chapters of a book that is off are not read at all.
 -- name: audio_missing  (?1 book or null)
-SELECT c.book_slug, c.rendition, c.lang, c.rel_path, c.speech_hash
+SELECT c.book_slug, c.rendition, c.lang, c.rel_path, c.speech_hash, c.audio_hash
 FROM books b CROSS JOIN chapters c ON c.book_slug = b.slug
 WHERE b.audio_on = 1 AND (?1 IS NULL OR b.slug = ?1)
   AND c.file_type = 'markdown' AND c.speech_hash IS NOT NULL

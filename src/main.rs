@@ -103,6 +103,12 @@ fn main() {
         .unwrap_or_else(|| tokio::runtime::Runtime::new().expect("Failed to create tokio runtime"));
 
     match cli.command.clone() {
+        Some(Command::Remote { action }) => {
+            if let Err(error) = rt.block_on(store::remote::run(cli.config.as_deref(), action)) {
+                eprintln!("remote: {error}");
+                std::process::exit(1);
+            }
+        }
         Some(Command::Render {
             files,
             lang,
