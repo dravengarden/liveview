@@ -81,6 +81,8 @@ typst-syntax = "0.14.2"
 roxmltree = "0.21.1"
 imagesize = { version = "0.14", default-features = false, features = ["bmp", "gif", "heif", "ico", "jpeg", "png", "tiff", "webp"] }
 
+tokio-tungstenite = "0.29"
+
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 

@@ -14,6 +14,7 @@ pub mod model;
 pub mod packs;
 pub mod publish;
 pub mod range;
+pub mod remote;
 pub mod scripts;
 pub mod speech;
 pub mod sqlite;

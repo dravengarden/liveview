@@ -199,6 +199,9 @@ pub(crate) async fn run(
         tracing::info!("speech synthesis disabled (no adapter is configured)");
     }
 
+    if let Some(target) = server.remote {
+        store::remote::spawn(content.clone(), target, state.tts_cmd.clone());
+    }
     spawn_reload_watcher(state.clone(), content, deployment);
 
     let app = match build_app(state).await {
