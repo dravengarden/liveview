@@ -81,6 +81,7 @@ export function add(to: Usage, from: Usage) {
 }
 export class Store {
   counts = usage();
+  failure?: { error: unknown };
   constructor(
     readonly env: Env,
     readonly ctx: ExecutionContext,

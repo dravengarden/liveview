@@ -37,7 +37,10 @@ export function local(
           directory: resolve(".local/assets"),
           binding: "ASSETS",
           run_worker_first: config.assets.run_worker_first,
-          assetConfig: { html_handling: "none" },
+          assetConfig: {
+            html_handling: config.assets.html_handling as "none",
+            not_found_handling: config.assets.not_found_handling as "404-page",
+          },
         },
         ...(issuer
           ? { outboundService: "issuer" }

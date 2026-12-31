@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { rules } from "../rules.ts";
 import { routes } from "../src/routes.ts";
 
 export async function edge(base: string, reader: string, token: string) {
@@ -15,23 +16,42 @@ export async function edge(base: string, reader: string, token: string) {
     .sort();
   const shell = [
     "/",
+    "/404.html",
     ...Array.from(new Bun.Glob("**/*").scanSync("../web/dist"))
       .filter((path) => !path.startsWith("app-bundle/"))
       .map((path) => "/" + path),
   ].sort();
-  const all = [...open, ...shell].sort();
+  const roots = shell.filter((p) => !p.startsWith("/assets/") && !p.startsWith("/katex/"));
+  const all = [...open, ...roots].sort();
+  const rotated = await rules(shell, "h".repeat(40), [key, "Z".repeat(16)]);
+  for (const line of rotated.split("\n").filter((l) => l.startsWith("("))) {
+    assert.ok(line.length <= 3000);
+    for (const prefix of [key, "Z".repeat(16)]) {
+      assert.ok(line.includes("Bearer " + prefix));
+      assert.ok(line.includes("x-lv-" + prefix.toLowerCase()));
+    }
+  }
+  await assert.rejects(rules([...shell, "/" + "a".repeat(3001)], "host", [key]), /budget/);
+  await assert.rejects(rules(shell, "host", []));
+  await assert.rejects(rules(shell, "host", [key, key, key]));
+  const probe = Bun.spawn([process.execPath, "test/misses.ts"], { stdout: "pipe", stderr: "pipe" });
+  const log = (await Promise.all([probe.stdout.text(), probe.stderr.text()])).join("").trim();
+  assert.equal(await probe.exited, 0);
+  assert.equal(log, JSON.stringify({ route: "/api/manifest/{slug}", status: 503, errorClass: "Error" }));
+
   for (const [i, line] of expressions.entries()) {
     const rule = line
       .replaceAll("LOWER_KEY", key.toLowerCase())
       .replaceAll("KEY", key)
       .replaceAll("HOST", "reader.example.org");
-    assert.ok(rule.length <= 4096);
+    assert.ok(rule.length <= 3000);
     const found: string[] = [];
-    for (const [, prefix, tail, set] of rule.matchAll(
-      /(?:starts_with\(http.request.uri.path,"([^"]+)"\) and )?(?:ends_with\(http.request.uri.path,"([^"]+)"\) and )?(?:substring\(http.request.uri.path,\d+(?:,-\d+)?\)|http.request.uri.path) in \{([^}]+)\}/g,
-    )) {
-      for (const part of set!.split(" ")) found.push((prefix ?? "") + JSON.parse(part) + (tail ?? ""));
-    }
+    for (const [, set] of rule.matchAll(/http.request.uri.path in \{([^}]+)\}/g))
+      for (const part of set!.split(" ")) found.push(JSON.parse(part));
+    assert.deepEqual(
+      Array.from(rule.matchAll(/starts_with\(http.request.uri.path,"([^"]+)"\)/g), (m) => m[1]),
+      i === 0 ? ["/assets/", "/katex/"] : [],
+    );
     assert.deepEqual(found.sort(), i === 0 ? all : open);
     if (i !== 2) {
       assert.ok(
@@ -70,6 +90,8 @@ export async function edge(base: string, reader: string, token: string) {
       const headers = req.headers;
       const pass =
         all.includes(url.pathname) ||
+        url.pathname.startsWith("/assets/") ||
+        url.pathname.startsWith("/katex/") ||
         (pre
           ? headers.get("access-control-request-headers")?.includes(name)
           : headers.get("authorization")?.startsWith("Bearer " + key) ||

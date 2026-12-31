@@ -210,6 +210,7 @@ export async function auth(s: Store, req: Request, session?: Session) {
       if (!(await s.auth("bind_request", key, pushed.id)).meta.changes) throw new Failure("expired");
       return leave(pushed.url, set(signin, (app ? "app." : "") + id, 660));
     } catch (error) {
+      if (!(error instanceof Failure)) s.failure = { error };
       return failed(app, error);
     }
   }
@@ -243,10 +244,16 @@ export async function auth(s: Store, req: Request, session?: Session) {
     }
     const marker = random(),
       age = 400 * 86400;
-    if (await s.auth("remember", await hash(marker), t + age).catch(() => null))
+    if (
+      await s.auth("remember", await hash(marker), t + age).catch((error) => {
+        s.failure = { error };
+        return null;
+      })
+    )
       cookies.push(set(known, marker, age));
     return leave(to, ...cookies);
   } catch (error) {
+    if (!(error instanceof Failure)) s.failure = { error };
     return failed(app, error, ...cookies);
   }
 }

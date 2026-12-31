@@ -6,11 +6,20 @@
     "command": "bun build.ts"
   },
   "compatibility_date": "2026-12-01",
-  "compatibility_flags": ["webcrypto_modern_algorithms"],
+  "compatibility_flags": [
+    "webcrypto_modern_algorithms"
+  ],
   "workers_dev": false,
   "preview_urls": false,
   "observability": {
-    "enabled": false
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": false
+    },
+    "traces": {
+      "enabled": false
+    }
   },
   "limits": {
     "cpu_ms": 5000,
@@ -36,8 +45,10 @@
       "!/manifest.webmanifest",
       "!/maskable-512.png",
       "!/mermaid.min.js",
-      "!/sw.js"
-    ]
+      "!/sw.js",
+      "!/404.html"
+    ],
+    "not_found_handling": "404-page"
   },
   "d1_databases": [
     {
@@ -68,7 +79,9 @@
   "migrations": [
     {
       "tag": "v1",
-      "new_sqlite_classes": ["LiveHub"]
+      "new_sqlite_classes": [
+        "LiveHub"
+      ]
     }
   ],
   "ratelimits": [
@@ -98,6 +111,8 @@
     }
   ],
   "triggers": {
-    "crons": ["17 0 * * *"]
+    "crons": [
+      "17 0 * * *"
+    ]
   }
 }

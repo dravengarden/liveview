@@ -62,7 +62,12 @@ export function match(path: string) {
     if (!pattern.includes("{")) continue;
     const prefix = pattern.slice(0, pattern.indexOf("{"));
     if (!path.startsWith(prefix)) continue;
-    const param = decodeURIComponent(path.slice(prefix.length));
+    let param: string;
+    try {
+      param = decodeURIComponent(path.slice(prefix.length));
+    } catch {
+      return undefined;
+    }
     if (!param || param.includes("\0")) continue;
     if (prefix === "/app-dist/" ? OTA.includes(param) : !param.includes("/")) return { route, param };
   }

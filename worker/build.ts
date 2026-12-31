@@ -1,8 +1,9 @@
 import { cp, rm } from "node:fs/promises";
+import config from "./wrangler.json";
 import { rules } from "./rules.ts";
 const dist = "../web/dist";
 const files = Array.from(new Bun.Glob("**/*").scanSync({ cwd: dist, onlyFiles: true })).sort();
-const shell = ["/", ...files.filter((f) => !f.startsWith("app-bundle/")).map((f) => "/" + f)];
+const shell = ["/", "/404.html", ...files.filter((f) => !f.startsWith("app-bundle/")).map((f) => "/" + f)];
 const bundle = files.filter((f) => f.startsWith("app-bundle/")).map((f) => f.slice(11));
 const ota = await Bun.file(dist + "/app-bundle/manifest-files.json").json();
 const version = async (path: string) =>
@@ -56,6 +57,12 @@ const constants = {
 await rm(".local/assets", { recursive: true, force: true });
 await cp(dist, ".local/assets", { recursive: true });
 const rootFiles = shell.filter((file) => !file.startsWith("/assets/") && !file.startsWith("/katex/"));
+const exclusions = ["!/assets/*", "!/katex/*", ...rootFiles.map((p) => "!" + p)].sort();
+if (
+  JSON.stringify(exclusions) !==
+  JSON.stringify(config.assets.run_worker_first.filter((p) => p.startsWith("!")).sort())
+)
+  throw Error("asset exclusions differ from public files");
 await Bun.write(
   ".local/assets/_headers",
   [
@@ -70,6 +77,8 @@ await Bun.write(
   ].join("\n") + "\n",
 );
 await Bun.write(".local/assets/_redirects", "/ /index.html 200\n");
+await Bun.write(".local/assets/404.html", "<!doctype html><title>Not found</title>Not found");
+await rules(shell, "h".repeat(40), ["A".repeat(16), "B".repeat(16)]);
 await Bun.write(".local/edge.txt", await rules(shell));
 const built = await Bun.build({
   entrypoints: ["src/worker.ts"],

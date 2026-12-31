@@ -38,8 +38,7 @@ function cors(req: Request, env: Env, res: Response) {
     res.headers.append("vary", "Access-Control-Request-Headers, Access-Control-Request-Method");
   }
 }
-async function dispatch(s: Store, req: Request, url: URL) {
-  const found = match(url.pathname);
+async function dispatch(s: Store, req: Request, url: URL, found: ReturnType<typeof match>) {
   if (!found) return empty(404);
   const {
     route: [path, access, methods],
@@ -69,7 +68,8 @@ async function dispatch(s: Store, req: Request, url: URL) {
   const session =
     machine || apm
       ? undefined
-      : await check(s, req, access).catch(() => {
+      : await check(s, req, access).catch((err) => {
+          s.failure = { error: err };
           throw empty(503, { "x-liveview-auth": "unavailable", "cache-control": "no-store" });
         });
   if (!session && !machine && !apm) {
@@ -133,17 +133,37 @@ async function asset(e: Env, file: string, path: string) {
   );
   return new Response(result.body, { status: result.status, headers });
 }
+let requests = 0;
+function logFailure(route: string, status: number, error: unknown) {
+  // Never use err.name, constructor.name, message or stack. All can include caller data.
+  const errorClass =
+    error instanceof TypeError
+      ? "TypeError"
+      : error instanceof SyntaxError
+        ? "SyntaxError"
+        : error instanceof RangeError
+          ? "RangeError"
+          : error instanceof DOMException
+            ? "DOMException"
+            : error instanceof Error
+              ? "Error"
+              : "Unknown";
+  console.error(JSON.stringify({ route, status, errorClass }));
+}
 export default {
   async fetch(req, env, ctx) {
     const s = new Store(env, ctx);
     const url = new URL(req.url);
+    const found = match(url.pathname);
+    const count = TEST ? ++requests : 0;
     let res: Response;
     try {
-      res = await dispatch(s, req, url);
+      res = await dispatch(s, req, url, found);
     } catch (err) {
-      if (TEST && !(err instanceof Response)) console.error("Worker request failed");
+      if (!(err instanceof Response)) s.failure = { error: err };
       res = err instanceof Response ? err : empty(503, { "retry-after": "60", "cache-control": "no-store" });
     }
+    if (found && s.failure) logFailure(found.route[0], res.status, s.failure.error);
     if (res.status === 101) return res;
     if (req.method === "HEAD") res = new Response(null, res);
     if (
@@ -155,6 +175,7 @@ export default {
       res.headers.set("cache-control", "private");
     res.headers.set("content-security-policy", CSP);
     res.headers.set("x-content-type-options", "nosniff");
+    if (TEST) res.headers.set("x-worker-count", String(count));
     if (TEST) res.headers.set("x-measured", JSON.stringify(s.counts));
     cors(req, env, res);
     return res;
