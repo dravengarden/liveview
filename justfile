@@ -176,10 +176,21 @@ plugin-check:
   bash tools/check-ios-simulator-plugin.sh
 
 # Run the complete local quality gate.
-verify: toolchain-check check renderer-check dependencies test stories build native-metadata plugin-check
+verify: toolchain-check check renderer-check dependencies test stories build native-metadata plugin-check cloudflare-test
 
 # Remove generated Rust and web build output.
 clean:
   cargo clean
   cargo clean --manifest-path app/src-tauri/Cargo.toml
   rm -rf web/dist web/stories-site node_modules web/node_modules renderer/node_modules
+
+# Exercise the Cloudflare service entirely in local workerd.
+cloudflare-test: build
+  cd worker && bun install --frozen-lockfile && bun run check
+  cd worker && bun build.ts --test && bun test/run.ts
+  cd worker && bun build.ts
+
+# Load a read-only copy into persistent local D1 and R2.
+cloudflare-import directory *args: build-web
+  cd worker && bun install --frozen-lockfile && bun build.ts
+  cd worker && bun import.ts "{{absolute_path(directory)}}" {{args}}

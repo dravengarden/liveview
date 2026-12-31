@@ -323,6 +323,8 @@
           ];
           # `just stories` renders every component story in this browser.
           CHROMIUM = "${chromium}/chrome-headless-shell-linux64/chrome-headless-shell";
+          PLAYWRIGHT_CORE = "${pkgs.playwright-driver}";
+          WEBKIT = "${pkgs.playwright-driver.components.webkit}/pw_run.sh";
           # Tauri's Linux host build compiles the desktop webview backend even
           # though the primary native target is iOS/macOS. Keeping these here lets
           # `just verify` type-check and test the plugin on a clean Linux checkout.
