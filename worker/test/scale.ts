@@ -32,7 +32,7 @@ export async function scale() {
       headers = { authorization: "Bearer " + HAWK };
     const get = (path: string) => fetch(base + path, { headers });
     const pair = await Promise.all([get("/api/dag?body=2"), get("/api/dag?body=2")]);
-    assert.equal(pair.filter((r) => JSON.parse(r.headers.get("x-measured")!).r2_writes === 5).length, 1);
+    assert.equal(pair.filter((r) => JSON.parse(r.headers.get("x-measured")!).r2_writes === 1).length, 1);
     const cold = pair.find((r) => r.status === 200)!;
     const other = pair.find((r) => r !== cold)!;
     assert.ok([503, 200].includes(other.status));
@@ -42,7 +42,7 @@ export async function scale() {
       assert.equal(res.status, 200);
       const stats = JSON.parse(res.headers.get("x-measured")!);
       assert.ok(stats.rows_read <= (path.includes("dag") ? 8000 : 2));
-      assert.equal(stats.r2_writes, path.includes("dag") ? 5 : 0);
+      assert.equal(stats.r2_writes, path.includes("dag") ? 1 : 0);
       assert.ok((await res.bytes()).length > 1000000);
       console.log(path.includes("dag") ? "Cold DAG" : "Cold lists", stats.rows_read, "D1 rows read");
     }
@@ -75,9 +75,9 @@ export async function scale() {
         })
       ).json() as Promise<{ at: number; root: string }>;
     const last = await select(0);
-    assert.equal((await select(last.at + 479)).root, last.root);
-    assert.equal((await select(last.at + 480)).root, last.root + ".4");
-    assert.equal((await select(last.at + 481)).root, last.root);
+    assert.equal((await select(last.at + 59)).root, last.root);
+    assert.equal((await select(last.at + 60)).root, last.root + ".4");
+    assert.equal((await select(last.at + 61)).root, last.root);
     await db.prepare("UPDATE server_state SET root_hash=?1").bind("e".repeat(64)).run();
     assert.notEqual((await get("/api/root?body=2")).headers.get("etag"), old);
     // The historical fixture reuses one hash. Also bound a dense library with
@@ -93,8 +93,8 @@ export async function scale() {
     const distinct = await get("/api/pack");
     assert.equal(distinct.status, 200);
     const counts = JSON.parse(distinct.headers.get("x-measured")!);
-    assert.equal(counts.r2_writes, 5);
-    assert.ok(counts.rows_read * 180 < 50000000);
+    assert.equal(counts.r2_writes, 1);
+    assert.ok((counts.rows_read + 1) * 500 < 50000000);
     console.log("Distinct assets, lists first", counts.rows_read, "D1 rows read");
     await distinct.arrayBuffer();
   } finally {

@@ -1,3 +1,4 @@
+import { publication } from "./publication.ts";
 import { remoteImport } from "./import.ts";
 import { scale } from "./scale.ts";
 import { edge } from "./edge.ts";
@@ -319,6 +320,7 @@ try {
   assert.equal(await db.prepare("SELECT 1 FROM usage_day WHERE day=1").first(), null);
   await limits();
   await dailyLoops();
+  await publication();
   await scale();
 } finally {
   server.stop(true);

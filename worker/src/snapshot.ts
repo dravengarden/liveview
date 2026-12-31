@@ -1,8 +1,9 @@
 import { empty, now } from "./store.ts";
 export type Revision = { family: string; root: string; docs: boolean | null };
-type Snapshot = Revision & { at: number };
-export type Selection = Revision & { ticket?: string };
-const interval = 480;
+type Parts = Record<string, { offset: number; length: number }>;
+type Snapshot = Revision & { at: number; generation?: string; parts?: Parts };
+export type Selection = Revision & { ticket?: string; generation?: string; parts?: Parts };
+const interval = 60;
 
 // LiveHub serializes selection and commit across isolates. No reads of partially
 // written sets, even after eviction or a failed R2 put.
@@ -16,7 +17,14 @@ export function coordinate(kv: SyncKvStorage, op: string, incoming: Selection, b
   const lease = kv.get<Selection & { at: number }>("lease");
   if (op === "/commit") {
     if (!lease || lease.ticket !== incoming.ticket) return empty(409);
-    kv.put("complete", { family: lease.family, root: lease.root, docs: incoming.docs, at: t });
+    kv.put("complete", {
+      family: lease.family,
+      root: lease.root,
+      docs: incoming.docs,
+      generation: lease.ticket,
+      parts: incoming.parts,
+      at: t,
+    });
     kv.delete("lease");
     return empty();
   }

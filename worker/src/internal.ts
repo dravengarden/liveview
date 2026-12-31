@@ -9,6 +9,7 @@ import {
   str,
   type Store,
   type Statement,
+  type Row,
   type Value,
 } from "./store.ts";
 import { random } from "./cardea.ts";
@@ -180,6 +181,23 @@ async function publishBatch(s: Store, v: Record<string, unknown>) {
   await s.push({ type: "SpeechQueued" });
   return empty();
 }
+// Inspect the latest promotion before the job disappears, and the remaining
+// queue after the write, in the same D1 transaction as the recording.
+const pending: Statement = [
+  "SELECT 1 FROM speech_jobs INDEXED BY speech_jobs_claim WHERE status IN ('queued','running') LIMIT 1",
+];
+function requested(key: Value[]): Statement {
+  return [
+    "SELECT automatic FROM speech_jobs WHERE book_slug=?1 AND rendition=?2 AND lang=?3 AND rel_path=?4 AND profile=?5",
+    ...key.slice(0, 4),
+    key[4] ?? "",
+  ];
+}
+async function publishRecording(s: Store, result: D1Result<Row>[]) {
+  const job = result[0]!.results[0];
+  if (job && (job.automatic === 0 || !result.at(-1)!.results.length))
+    await s.hub("invalidate", { method: "POST", body: "{}" });
+}
 async function jobs(s: Store, v: Record<string, unknown>) {
   const t = Date.now();
   if (v.op === "online") return Response.json(await (await s.hub("online")).json());
@@ -209,7 +227,10 @@ async function jobs(s: Store, v: Record<string, unknown>) {
         token,
       ],
       ["state"],
+      pending,
     ]);
+    if (result[0]!.meta.changes && !result[4]!.results.length)
+      await s.hub("invalidate", { method: "POST", body: "{}" });
     const job = result[1]!.results[0];
     if (job && job.profile === "") {
       const policy = await resolveJob(
@@ -244,6 +265,7 @@ async function jobs(s: Store, v: Record<string, unknown>) {
     const guard =
       "book_slug=?1 AND rendition=?2 AND lang=?3 AND rel_path=?4 AND content_hash=?5 AND audio_hash IS NULL AND (SELECT audio_on FROM books WHERE slug=?1)=1 AND (SELECT batch_ok FROM server_state WHERE id=1)=1";
     const result = await s.batch([
+      requested(key),
       ["objects_fence", JSON.stringify([audio])],
       [
         "UPDATE server_state SET content_epoch=content_epoch+1 WHERE id=1 AND EXISTS(SELECT 1 FROM chapters WHERE " +
@@ -268,8 +290,10 @@ async function jobs(s: Store, v: Record<string, unknown>) {
         str(v.voice),
       ],
       ["objects_fence_end"],
+      pending,
     ]);
-    if (!result[3]!.meta.changes) return empty(409);
+    if (!result[4]!.meta.changes) return empty(409);
+    await publishRecording(s, result);
     await s.push({ type: "chapter-ready", book: key[0], rendition: key[1], lang: key[2], path: key[3] });
     return empty();
   }
@@ -297,13 +321,16 @@ async function jobs(s: Store, v: Record<string, unknown>) {
       m = v.marks == null ? null : str(v.marks);
     const args = [...key, str(v.script), str(v.voice), Number(v.revision)];
     const result = await s.batch([
+      requested(key),
       ["objects_fence", JSON.stringify(m ? [a, m] : [a])],
       ["audio_bake_epoch", ...args],
       ["audio_bake", ...args, a, m],
       ["audio_bake_job", ...args],
       ["objects_fence_end"],
+      pending,
     ]);
-    if (!result[2]!.meta.changes) return empty(409);
+    if (!result[3]!.meta.changes) return empty(409);
+    if (result[4]!.meta.changes) await publishRecording(s, result);
   } else {
     if (key.length !== 5) return fail(400);
     const lease = [...key, str(v.token)];
@@ -316,7 +343,11 @@ async function jobs(s: Store, v: Record<string, unknown>) {
             : v.op === "fail"
               ? ["job_fail", ...lease, "speech failed", 3, t]
               : fail(400);
-      return empty((await s.batch([step]))[0]!.meta.changes ? 204 : 409);
+      const outcome = await s.batch(v.op === "fail" ? [step, pending] : [step]);
+      if (!outcome[0]!.meta.changes) return empty(409);
+      if (v.op === "fail" && !outcome[1]!.results.length)
+        await s.hub("invalidate", { method: "POST", body: "{}" });
+      return empty();
     }
     let revision = Number(v.revision);
     if (!key[4]) {
@@ -330,14 +361,17 @@ async function jobs(s: Store, v: Record<string, unknown>) {
     const args = [...lease, revision],
       a = str(v.audio),
       m = str(v.marks);
-    const steps: Statement[] = [["objects_fence", JSON.stringify([a, m])]];
+    const steps: Statement[] = [requested(key), ["objects_fence", JSON.stringify([a, m])]];
     if (!key[4]) steps.push(["job_finish_chapter", ...args, a, m, str(v.voice)]);
     steps.push(
       ["job_finish_epoch", ...args],
       key[4] ? ["job_finish_variant", ...args, a, m, t] : ["job_finish_default", ...args],
       ["objects_fence_end"],
+      pending,
     );
-    if (!(await s.batch(steps)).at(-2)!.meta.changes) return empty(409);
+    const result = await s.batch(steps);
+    if (!result.at(-3)!.meta.changes) return empty(409);
+    await publishRecording(s, result);
   }
   await s.push({ type: "chapter-ready", book: key[0], rendition: key[1], lang: key[2], path: key[3] });
   return empty();

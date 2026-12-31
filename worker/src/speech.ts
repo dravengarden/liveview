@@ -337,9 +337,19 @@ export async function enqueue(s: Store, c: Chapter, requested?: string) {
   const job = [...key(c), profile, recipe, c.speech_hash, 100, 0];
   const result = await s.batch([
     ["job_enqueue", JSON.stringify([job]), Date.now(), revision, 0],
+    // A switch can already have put the first automatic job at priority
+    // 100. The shared upsert only promotes jobs with lower priority.
+    [
+      `UPDATE speech_jobs SET automatic=0 WHERE book_slug=?1 AND rendition=?2 AND lang=?3 AND rel_path=?4 AND profile=?5
+      AND priority>=100 AND automatic=1 AND status IN ('queued','running') AND speech_hash=?6 AND recipe=?7`,
+      ...key(c),
+      profile,
+      c.speech_hash,
+      recipe,
+    ],
     ["job_promote_book", c.book_slug, 50],
   ]);
-  if (result[0]!.meta.changes) await s.push({ type: "SpeechQueued" });
+  if (result[0]!.meta.changes || result[1]!.meta.changes) await s.push({ type: "SpeechQueued" });
 }
 async function toggle(s: Store, slug: string, on: boolean, ts: number, first?: string) {
   const done = await s.batch([

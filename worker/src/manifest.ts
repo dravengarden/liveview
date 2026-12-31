@@ -486,8 +486,13 @@ export async function manifest(s: Store, req: Request, url: URL, slug: string) {
     );
   const packed =
     fresh ??
-    (await cached(s, key, async () => {
-      const obj = await s.get(key);
+    (await cached(s, selection.generation ? key + "." + selection.generation : key, async () => {
+      // Previously published snapshots have separate R2 keys.
+      const range = selection.parts?.[key];
+      if (selection.parts && !range) throw Error("missing snapshot part");
+      const obj = range
+        ? await s.get("derived/dag/" + selection.root + "." + selection.generation + ".snapshot", range)
+        : await s.get(key);
       if (!obj) throw Error("missing snapshot");
       return new Uint8Array(await obj.arrayBuffer());
     }));
@@ -499,23 +504,44 @@ async function rebuild(s: Store, selection: Selection, key: string) {
   const check = await revision(s);
   if (check.family !== selection.family || check.root !== selection.root)
     throw empty(503, { "retry-after": "60" });
+  // One R2 write per publication. Each member is a complete gzip stream,
+  // so a cold reader fetches only the requested bytes with one range read.
+  const members: Uint8Array[] = [];
+  const parts: NonNullable<Selection["parts"]> = {};
+  let size = 0;
   let fresh: Uint8Array | undefined;
   const save = (suffix: string, raw: Uint8Array) => {
     const path = "derived/dag/" + suffix;
     const compressed = gzipSync(raw, { level: 3, mtime: 0 });
     if (path === key) fresh = compressed;
-    return s.put(path, compressed, "application/gzip");
+    parts[path] = { offset: size, length: compressed.length };
+    size += compressed.length;
+    members.push(compressed);
   };
-  await save(selection.root + ".lists", utf8(data.listsOf.bodies.join("")));
+  save(selection.root + ".lists", utf8(data.listsOf.bodies.join("")));
   for (const v2 of selection.docs ? [false, true] : [false]) {
     const root = selection.root + (v2 ? ".v2" : ""),
       docs = v2 ? data.docs : [];
-    await save(
+    save(
       root + ".sizes",
       utf8(JSON.stringify({ root, protocol_version: 1, ...sizes(data.chapters, docs, data.ready) })),
     );
-    await save(root, dag(root, data, docs));
+    save(root, dag(root, data, docs));
   }
+  const blob = new Uint8Array(size);
+  let offset = 0;
+  for (const bytes of members) {
+    blob.set(bytes, offset);
+    offset += bytes.length;
+  }
+  // A builder that lost its lease must never overwrite another builder's
+  // bytes underneath the offsets already published for that same root.
+  await s.put(
+    "derived/dag/" + selection.root + "." + selection.ticket + ".snapshot",
+    blob,
+    "application/octet-stream",
+  );
+  selection.parts = parts;
   if (!(await s.hub("commit", { method: "POST", body: JSON.stringify(selection) })).ok)
     throw empty(503, { "retry-after": "1" });
   return fresh;
