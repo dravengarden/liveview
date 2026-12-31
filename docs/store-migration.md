@@ -213,3 +213,57 @@ being rolled back. To revert the binary, omit all such flags, confirm
 install the preceding SQLite release. No schema migration or audio rebuild
 is required. The next collection after the grace period removes the extra
 objects. A restore to PostgreSQL still follows the earlier migration procedure.
+
+## Comparing a second server
+
+Add a `[server.remote]` section to the existing corpus configuration with
+`address` set to the Worker HTTPS origin and `credential_file` set to an
+absolute path. The file holds only the full service bearer, without the
+Bearer prefix. Give it mode 0600. HTTP is accepted only on loopback for
+local workerd. See the [machine contract](../worker/README.md).
+
+Run the home server with this configuration and the same store directory as
+`sync`. The deployment in SQLite is the durable signal. The server reconciles
+on startup and after a deployment. The CLI returns as soon as local work
+finishes. When the server is stopped, the latest deployment waits for startup.
+Removing the section stops replication on the next start.
+
+- `liveview remote status --store DIRECTORY` reads the last background result
+  including the attempted root, error and retry time. Retry starts at 30
+  seconds and doubles up to 15 minutes. A longer Retry-After takes precedence.
+- `liveview --config FILE remote publish --store DIRECTORY` runs a foreground
+  reconciliation. A concurrent publisher can get a lease conflict. Run again
+  after the other publisher finishes or the two-minute lease expires.
+- A configured speech adapter enables one remote queue consumer in the
+  server. It uses the Worker’s switches, claims and UTC allowance. Keep
+  `scripts/`, `objects/` and `remote-objects/` in the home object backup.
+  The last directory preserves filtered packs and recordings independently
+  of local content cleanup. Restore its shards alongside the ordinary object
+  shards. Keep each server's reading state separate throughout comparison.
+- Schedule `liveview --config FILE remote backup NEW_FILE` nightly with a fresh
+  destination. The command copies shared tables, skips generated columns and
+  checks two ordered reads around a single read of the changing usage counters.
+  A detected change aborts the copy. Retry during a quiet period. The paged
+  API offers no database snapshot token. Use `liveview remote verify FILE`
+  offline to check schema version, tables, state, integrity and foreign keys.
+  This file contains private reader data. It excludes sign-in data and blobs.
+- Run `liveview --config FILE remote compare --home ORIGIN --session-file PATH CHECKPOINT`
+  repeatedly with the same private checkpoint. Omit the home session file
+  for an open local fixture. It follows the same file rules as the service
+  credential. Each slice defaults to 250 entries. The command reserves up
+  to 2,200 entries including overhead per UTC day per checkpoint, allowing
+  two object reads per entry. Actual D1 costs depend on the data and cache.
+  Continue on the next day when the allowance runs out. Unchanged addresses
+  retain their results across epochs. Start another pass with a fresh file
+  on another day. Read the summary on stderr and JSON on stdout. A
+  completed pass has `complete` true. Inspect `differences` even on exit zero.
+  JSON bodies are compared after decoding. Disabled recordings are omitted
+  from lists before comparison.
+
+Exercise the bridge with generated data and local workerd from the repository root.
+
+```sh
+nix develop -c cargo build --locked
+nix develop -c just cloudflare-test
+nix develop -c bash -c 'cd worker && bun ../tests/remote.ts'
+```
