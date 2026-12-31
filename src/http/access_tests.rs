@@ -19,12 +19,17 @@ struct Server {
 }
 
 async fn server_with(access_token: Option<&str>, apm: Option<&str>) -> Server {
-    server_at(ORIGIN, access_token, apm).await
+    server_at(ORIGIN, access_token, apm, None).await
 }
 
-async fn server_at(origin: &str, access_token: Option<&str>, apm: Option<&str>) -> Server {
+async fn server_at(
+    origin: &str,
+    access_token: Option<&str>,
+    apm: Option<&str>,
+    edge_key: Option<&str>,
+) -> Server {
     let dir = tempfile::tempdir().unwrap();
-    let (auth, issuer) = sign_in(dir.path(), origin).await;
+    let (auth, issuer) = sign_in(dir.path(), origin, edge_key).await;
     let policy = HttpPolicy::parse(None, access_token.map(Into::into))
         .unwrap()
         .with_sign_in(auth, true)
@@ -326,11 +331,60 @@ async fn a_browser_signs_in_uses_the_library_and_signs_out() {
     assert_eq!(after.status(), StatusCode::UNAUTHORIZED);
 }
 
+const EDGE_KEY: &str = "0123456789abcd-_";
+
+#[tokio::test]
+async fn edge_key_changes_issuance_but_only_the_whole_token_opens_a_session() {
+    let original = server().await;
+    let cookie = original.browser().await;
+    let old = cookie.split_once('=').unwrap().1;
+    assert_eq!(old.len(), 43);
+    assert!(crate::auth::is_token(old));
+    let (restarted, _) = sign_in(original.dir.path(), ORIGIN, Some(EDGE_KEY)).await;
+    assert!(
+        restarted
+            .check(old, crate::auth::now())
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    let server = server_at(ORIGIN, None, None, Some(EDGE_KEY)).await;
+    let cookie = server.browser().await;
+    let token = cookie.split_once('=').unwrap().1;
+    assert_eq!(token.len(), 43);
+    assert!(token.starts_with(EDGE_KEY) && crate::auth::is_token(token));
+    assert_ne!(cookie, server.browser().await);
+    let wrong = format!(
+        "{EDGE_KEY}{}{}",
+        if token.as_bytes()[16] == b'A' {
+            "B"
+        } else {
+            "A"
+        },
+        &token[17..]
+    );
+    assert!(crate::auth::is_token(&wrong));
+    let auth = &server.gate.auth;
+    assert!(
+        auth.check(token, crate::auth::now())
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        auth.check(&wrong, crate::auth::now())
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
 #[tokio::test]
 async fn an_app_signs_in_with_a_verifier_only_it_knows() {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use sha2::Digest as _;
-    let server = server().await;
+    let server = server_at(ORIGIN, None, None, Some(EDGE_KEY)).await;
     let verifier = URL_SAFE_NO_PAD.encode([5; 32]);
     let challenge = URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(&verifier));
     let state = URL_SAFE_NO_PAD.encode([6; 32]);
@@ -371,6 +425,8 @@ async fn an_app_signs_in_with_a_verifier_only_it_knows() {
     );
     assert_eq!(answer.headers()[header::CACHE_CONTROL], "no-store");
     let token = json(answer).await["token"].as_str().unwrap().to_string();
+    assert_eq!(token.len(), 43);
+    assert!(token.starts_with(EDGE_KEY) && crate::auth::is_token(&token));
     assert_eq!(exchange(&verifier).await.status(), StatusCode::BAD_REQUEST);
 
     let bearer = format!("Bearer {token}");
@@ -591,7 +647,7 @@ async fn a_machine_credential_still_works_and_only_when_accepted() {
     );
 
     let dir = tempfile::tempdir().unwrap();
-    let (auth, _) = sign_in(dir.path(), ORIGIN).await;
+    let (auth, _) = sign_in(dir.path(), ORIGIN, None).await;
     let policy = HttpPolicy::parse(None, Some(ACCESS_TOKEN.into())).unwrap();
     assert!(policy.with_sign_in(auth, false).is_err());
 }
@@ -754,7 +810,7 @@ async fn serve_local_sign_in() {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 4170))
         .await
         .unwrap();
-    let server = server_at("http://localhost:4170", None, None).await;
+    let server = server_at("http://localhost:4170", None, None, None).await;
     println!("http://localhost:4170, issuer {}", server.issuer.url);
     let service = server
         .app

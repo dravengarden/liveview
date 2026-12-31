@@ -17,6 +17,7 @@ struct File {
     issuer: String,
     public_origin: String,
     key_file: PathBuf,
+    edge_key_file: Option<PathBuf>,
     key_generation: u64,
     capability_generation: u64,
     account_epoch: u64,
@@ -58,6 +59,7 @@ pub struct Config {
     pub public_origin: String,
     pub allowed_subjects: Vec<String>,
     pub database: PathBuf,
+    pub edge_key: Option<String>,
     pub session_idle: i64,
     pub session_max: i64,
     /// Whether LIVEVIEW_ACCESS_TOKEN still opens the server on its own.
@@ -206,12 +208,32 @@ impl Config {
             public_origin: file.public_origin,
             allowed_subjects: file.allowed_subjects,
             database: file.database,
+            edge_key: file
+                .edge_key_file
+                .as_deref()
+                .map(read_edge_key)
+                .transpose()
+                .map_err(|error| format!("edge_key_file: {error}"))?,
             session_idle: file.session_idle_days * DAY,
             session_max: file.session_max_days * DAY,
             accept_access_token: file.accept_access_token,
             proxies: Proxies::parse(&file.trusted_proxies)?,
         })
     }
+}
+
+fn read_edge_key(path: &Path) -> Result<String, String> {
+    if !path.is_absolute() {
+        return Err("must be an absolute path".into());
+    }
+    check_private(path)?;
+    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let key = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(&text);
+    decode_exact(key, 12).map_err(|_| "expected 16 unpadded base64url characters")?;
+    Ok(key.to_owned())
 }
 
 fn read_key(path: &Path, issuer: &str) -> Result<(String, SigningKey), String> {
@@ -376,6 +398,36 @@ pub mod tests {
         assert!(Config::load(&dir.path().join("absent.toml")).is_err());
         private(&dir.path().join("key.json"), 0o640);
         assert!(refused(good));
+    }
+
+    #[test]
+    fn edge_key_must_be_private_and_well_formed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(dir.path(), &random_id::<32>());
+        let base = std::fs::read_to_string(&path).unwrap();
+        let edge = dir.path().join("edge");
+        std::fs::write(&path, format!("{base}edge_key_file = {edge:?}\n")).unwrap();
+        assert!(Config::load(&path).is_err());
+        for bad in [
+            "",
+            "short",
+            "0123456789abcdef=",
+            "0123456789abcde+",
+            "0123456789abcdef\n\n",
+        ] {
+            std::fs::write(&edge, bad).unwrap();
+            private(&edge, 0o600);
+            let error = Config::load(&path).err().unwrap();
+            assert!(error.contains("edge_key_file") && !error.contains("012345"));
+        }
+        let key = random_id::<12>();
+        std::fs::write(&edge, format!("{key}\n")).unwrap();
+        assert_eq!(Config::load(&path).unwrap().edge_key, Some(key));
+        #[cfg(unix)]
+        {
+            private(&edge, 0o644);
+            assert!(Config::load(&path).is_err());
+        }
     }
 
     #[test]

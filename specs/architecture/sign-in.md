@@ -80,6 +80,14 @@ The app MUST sign in through the system's browser session. It sends an S256 chal
 - Verified-by: `test:src/http/access_tests.rs::an_app_signs_in_with_a_verifier_only_it_knows`
 - Verified-by: `test:web/src/session.test.ts::the app redeems its one-time code with the verifier of its own challenge`
 
+### req-sg0015: Optional edge key
+
+Session tokens MUST be 32 bytes encoded as 43 unpadded base64url characters. By default all bytes are random. When configured, `edge_key_file` MUST name a private file by absolute path with 12 random bytes encoded as 16 base64url characters and an optional final newline. Its value MUST never be logged. New browser and app tokens then start with those bytes followed by 20 fresh random bytes. Lookup MUST use the hash of the entire token and remain independent of the configured key so that existing sessions survive rotation.
+
+- Verified-by: `test:src/auth/config.rs::edge_key_must_be_private_and_well_formed`
+- Verified-by: `test:src/http/access_tests.rs::edge_key_changes_issuance_but_only_the_whole_token_opens_a_session`
+- Verified-by: `test:src/http/access_tests.rs::an_app_signs_in_with_a_verifier_only_it_knows`
+
 ### req-sg0006: Sessions end
 
 A session ends after its idle time, after its maximum time, on sign-out, or when revoked for one device or for all (`/auth/logout`, `liveview sessions revoke`). An open WebSocket MUST close with 4401 within a minute of that. Only hashes of tokens are stored.
@@ -125,6 +133,10 @@ An expired session, a refusal, an unreachable server and signing out MUST NOT re
 ### req-sg0010: Nobody is asked without need
 
 The reader MUST learn about sign-in only from a server that refuses it. It then offers to sign in on the shelf, in place of a chapter that did not open, and in the settings, never over a chapter that did. Signed in, signing in, ended, unfinished, denied, expired, refused, too many attempts, service unavailable and no connection each have their own text. While signed out the live socket rests, and nothing is reported as an outage.
+
+A 403 from the library without `x-liveview-auth` can come from the edge. The reader MUST ask `/auth/session`. A confirmed sign-out MUST follow the ordinary sign-in path, preserve queued edits and never mark the resource missing.
+
+- Verified-by: `test:web/src/session.test.ts::an edge refusal checks the session and keeps queued edits`
 
 Tabs of one browser share the session. A tab MUST follow a sign-in or sign-out of another without a reload: the shared `lv.session` value only tells it when to ask the server.
 

@@ -110,6 +110,7 @@ pub(crate) struct Auth {
     pub(crate) public_origin: String,
     pub(crate) session_max: i64,
     session_idle: i64,
+    edge_key: Option<String>,
     pub(crate) proxies: Proxies,
 }
 
@@ -128,6 +129,7 @@ impl Auth {
             public_origin: config.public_origin,
             session_max: config.session_max,
             session_idle: config.session_idle,
+            edge_key: config.edge_key,
             proxies: config.proxies,
         }
     }
@@ -323,7 +325,11 @@ impl Auth {
     }
 
     fn new_session(&self, now: i64) -> (String, NewSession) {
-        let token = random_id::<32>();
+        // Twelve bytes end on a base64 quantum boundary, so the two encodings join exactly.
+        let token = match &self.edge_key {
+            Some(key) => format!("{key}{}", random_id::<20>()),
+            None => random_id::<32>(),
+        };
         let session = NewSession {
             id: random_id::<12>(),
             token_hash: sha256(token.as_bytes()),

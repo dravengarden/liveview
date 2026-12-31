@@ -55,6 +55,7 @@ allowed_subjects = ["SUBJECT"]
 database = "/var/lib/liveview/auth.sqlite"
 
 # Optional, with their defaults:
+# edge_key_file = "/run/secrets/liveview-edge"  # absent by default
 # session_idle_days = 30
 # session_max_days = 90
 # accept_access_token = false
@@ -66,6 +67,20 @@ database = "/var/lib/liveview/auth.sqlite"
 - `trusted_proxies` names the proxies in front of LiveView, as addresses or networks. They must append the caller's address to `X-Forwarded-For`, and nobody else may be able to connect from these addresses. Without it, everyone behind a proxy counts as one client in the limit below.
 
 The server reads the file named by `LIVEVIEW_AUTH_CONFIG_FILE`. Any mistake in it stops the server at startup.
+
+### Optional edge key
+
+An edge proxy can screen requests by the first 16 characters of a session token. Leave `edge_key_file` unset to keep all 32 bytes random. With the key configured, new browser and app sessions use its 12 bytes followed by 20 fresh random bytes. LiveView still checks the whole token.
+
+Create a new file as the LiveView user in a private directory. Keep it out of logs and source control.
+
+```bash
+(umask 077 && set -C && python3 -c 'import secrets; print(secrets.token_urlsafe(12))' > /run/secrets/liveview-edge)
+```
+
+Set `edge_key_file` in the sign-in configuration to the absolute path and restart. The file must be private (0600) and contain exactly 16 unpadded base64url characters with an optional final newline. A missing, unreadable or invalid file stops startup.
+
+Keep `/auth/session` and the other public routes reachable without a token. Before enforcing the prefix, let devices with older tokens sign in again. To rotate, generate a separate file, allow both prefixes at the edge, then switch the file path and restart. Remove the old prefix from the rule after devices sign in again. Rotation leaves existing sessions valid on the server. Revoke a lost device's session separately.
 
 ## 3. Switch on
 

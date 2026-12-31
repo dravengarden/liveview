@@ -3,8 +3,7 @@
 // asking for what it will not get. Nothing here touches downloaded books, reading
 // progress or queued writes: they outlive every session.
 //
-// A server without sign-in never answers with SIGN_IN_HEADER, and then nothing
-// here makes a request.
+// An edge refusal may arrive before the server can add SIGN_IN_HEADER.
 
 import { sha256 } from "@noble/hashes/sha2.js";
 import { Option, Schema } from "effect";
@@ -179,6 +178,13 @@ export function installSessionFetch(): void {
   scope.fetch = sessionFetch(scope.fetch.bind(globalThis)) as typeof fetch;
 }
 
+function isLibraryRequest(url: string): boolean {
+  const origin = BUNDLED ? REMOTE : globalThis.location?.origin ?? "http://localhost";
+  const target = new URL(url, origin);
+  return target.origin === origin &&
+    (target.pathname.startsWith("/api/") || target.pathname.startsWith("/app-dist/"));
+}
+
 export function sessionFetch(
   inner: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
 ): (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> {
@@ -195,6 +201,15 @@ export function sessionFetch(
     }
     const response = await inner(input, sent);
     if (response.headers.get(SIGN_IN_HEADER) === "required") noteSessionRequired();
+    if (response.status === 403 && !response.headers.has(SIGN_IN_HEADER) && isLibraryRequest(url)) {
+      // The edge cannot tell us whether the session ended. Only a confirmed
+      // sign-out gets the usual refusal that pauses downloads and queued writes.
+      await checkSession();
+      if (state.get().status === "signed-out") {
+        noteStaleRead();
+        return new Response(null, { status: 403, headers: { [SIGN_IN_HEADER]: "required" } });
+      }
+    }
     return response;
   };
 }

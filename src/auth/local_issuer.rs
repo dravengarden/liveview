@@ -51,7 +51,11 @@ pub(crate) struct LocalIssuer {
 type Shared = State<Arc<LocalIssuer>>;
 
 /// A sign-in configured like production, except that both ends are on loopback.
-pub(crate) async fn sign_in(dir: &Path, public_origin: &str) -> (Auth, Arc<LocalIssuer>) {
+pub(crate) async fn sign_in(
+    dir: &Path,
+    public_origin: &str,
+    edge_key: Option<&str>,
+) -> (Auth, Arc<LocalIssuer>) {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
         .unwrap();
@@ -60,6 +64,7 @@ pub(crate) async fn sign_in(dir: &Path, public_origin: &str) -> (Auth, Arc<Local
     seed[32..].fill(4);
     let key = SigningKey::from_seed(&seed).unwrap();
     let mut config = Config::load(&fixture::write(dir, &key.key_id())).unwrap();
+    config.edge_key = edge_key.map(str::to_owned);
     config.public_origin = public_origin.into();
     config.client = Client {
         issuer: url.clone(),

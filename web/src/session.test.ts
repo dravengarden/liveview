@@ -96,6 +96,44 @@ test("a server without sign-in is never asked about one", async () => {
   });
 });
 
+test("an edge refusal checks the session and keeps queued edits", async () => {
+  await withDocument(async () => {
+    const queue = await import("./syncQueue.ts");
+    let signedIn = true;
+    const asked = serve((url) =>
+      url === "/auth/session" ? session(signedIn) : new Response(null, { status: 403 })
+    );
+    installSessionFetch();
+    try {
+      await checkSession();
+      assert.equal((await fetch("/api/books")).headers.has("x-liveview-auth"), false);
+      assert.equal(sessionState.get().status, "signed-in");
+      signedIn = false;
+      queue.startSyncQueue();
+      await queue.restoreQueueFromDatabase();
+      queue.enqueueMutation("progress", "chapter.md", "0.5");
+      queue.enqueueMutation("setting", "bookmark", "chapter.md");
+      queue.enqueueMutation("setting", "audio.pos", "42");
+      queue.enqueueMutation("setting", "theme", "dark");
+      await queue.flushSyncQueue();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.deepEqual(asked, [
+        "/auth/session", "/api/books", "/auth/session", "/api/progress", "/auth/session",
+      ]);
+      assert.deepEqual(sessionState.get(), { status: "signed-out", problem: "ended" });
+      assert.ok(queue.hasPendingMutation("progress", "chapter.md"));
+      assert.equal(queue.pendingSettingValue("bookmark"), "chapter.md");
+      assert.equal(queue.pendingSettingValue("audio.pos"), "42");
+      assert.equal(queue.pendingSettingValue("theme"), "dark");
+      const response = await fetch("/api/content/chapter.md");
+      assert.equal(response.headers.get("x-liveview-auth"), "required");
+    } finally {
+      queue.closeSyncQueue();
+      Reflect.deleteProperty(globalThis, "__lvSessionFetch");
+    }
+  });
+});
+
 test("a refusal for want of a session signs this device out, and says why", async () => {
   const refuse = sessionFetch(() =>
     Promise.resolve(new Response(null, { status: 401, headers: { "x-liveview-auth": "required" } }))
