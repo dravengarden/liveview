@@ -13,6 +13,21 @@ export class LiveHub extends DurableObject<Env> {
         req.headers.has("build"),
         TEST && req.headers.has("test-clock") ? Number(req.headers.get("test-clock")) : now(),
       );
+    if (path === "/voices") {
+      const kv = this.ctx.storage.kv;
+      if (req.method === "GET") return Response.json(kv.get("voices") ?? null);
+      const next = await req.json();
+      // Serialize the capability change with selection of cached lists. A
+      // reconnect with identical capabilities must not advance the root.
+      return this.ctx.blockConcurrencyWhile(async () => {
+        if (JSON.stringify(kv.get("voices")) === JSON.stringify(next)) return empty();
+        const { meta } = await this.env.DB.prepare(QUERIES.epoch_move!).run();
+        kv.put("voices", next);
+        kv.delete("complete");
+        kv.delete("lease");
+        return Response.json({ rows_read: meta.rows_read, rows_written: meta.rows_written });
+      });
+    }
     if (path === "/socket") {
       const pair = new WebSocketPair();
       const watch: Watch = { id: req.headers.get("session")!, until: Number(req.headers.get("until")) };

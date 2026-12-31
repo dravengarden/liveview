@@ -14,7 +14,7 @@ import {
 } from "./store.ts";
 import { random } from "./cardea.ts";
 import { bytes, text } from "./content.ts";
-import { resolveJob } from "./speech.ts";
+import { resolveJob, reportVoices } from "./speech.ts";
 import { forget } from "./auth.ts";
 
 export const keys: Record<string, string> = {
@@ -142,6 +142,7 @@ async function publishBatch(s: Store, v: Record<string, unknown>) {
       .slice(0, 1000)
       .map((x) => x.content_hash);
     if (pending.length) {
+      if (!(await s.hub("invalidate", { method: "POST", body: "{}" })).ok) fail(503);
       s.counts.r2_writes += pending.length;
       await s.env.OBJECTS.delete(pending);
       await s.query("gc_finish", JSON.stringify(pending));
@@ -200,6 +201,7 @@ async function publishRecording(s: Store, result: D1Result<Row>[]) {
 }
 async function jobs(s: Store, v: Record<string, unknown>) {
   const t = Date.now();
+  if (v.op === "voices") return reportVoices(s, v);
   if (v.op === "online") return Response.json(await (await s.hub("online")).json());
   if (v.op === "enqueue") {
     if (!Array.isArray(v.jobs)) return fail(400);
@@ -213,14 +215,14 @@ async function jobs(s: Store, v: Record<string, unknown>) {
       date = -day();
     const claim = QUERIES.job_claim!.replace(
       "WHERE j.status IN",
-      "WHERE j.attempts<3 AND (j.automatic=0 OR coalesce((SELECT requests FROM usage_day WHERE day=?4),0)<500) AND j.status IN",
+      "WHERE j.attempts<3 AND (j.automatic=0 OR (?5=1 AND coalesce((SELECT requests FROM usage_day WHERE day=?4),0)<300)) AND j.status IN",
     );
     const result = await s.batch([
       [
         "UPDATE speech_jobs SET status='failed',lease_token=NULL,lease_until=NULL,finished_at=?1 WHERE status='running' AND attempts>=3 AND lease_until<?1",
         t,
       ],
-      [claim, token, t, v.interactive ? 1 : 0, date],
+      [claim, token, t, v.interactive ? 1 : 0, date, v.automatic === false ? 0 : 1],
       [
         `INSERT INTO usage_day SELECT ?1,1,0,0,0,0 WHERE EXISTS(SELECT 1 FROM speech_jobs WHERE status='running' AND lease_token=?2 AND automatic=1) ON CONFLICT(day) DO UPDATE SET requests=requests+1`,
         date,

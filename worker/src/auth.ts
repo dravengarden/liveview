@@ -74,11 +74,19 @@ export async function check(s: Store, req: Request, access: string) {
   )
     return;
   const value = bearer ?? protocol ?? cookie(req, sessionCookie);
-  if (!value || !decodeBase64Url(value, 32)) return;
+  if (!value || value.length !== 43 || !decodeBase64Url(value, 32)) return;
+  const prefix = value.slice(0, 16);
+  if (
+    !(s.env.HAWK?.length >= 43 && prefix === s.env.HAWK.slice(0, 16)) &&
+    !(s.env.PREVIOUS_EDGE_KEY?.length === 16 && prefix === s.env.PREVIOUS_EDGE_KEY)
+  )
+    return;
   const key = await hash(value);
   const t = now();
   const hit = cache.get(key);
   const fresh = access === "Socket" || access === "Public" || new URL(req.url).pathname === "/auth/logout";
+  // Telemetry must never look up an unverified token or extend a session.
+  if (access === "Ingest" && (!hit || t - hit.checked >= 60)) return;
   const row =
     !fresh && hit && t - hit.checked < 60
       ? hit.session
@@ -150,6 +158,8 @@ export async function auth(s: Store, req: Request, session?: Session) {
   }
   if (pathname === "/auth/app/session") {
     const input = await object(req, 1024);
+    if (!decodeBase64Url(input.code, 32) || !decodeBase64Url(input.verifier, 32))
+      return answer({ error: "expired" }, 400);
     const value = token(e);
     const result = await s.auth(
       "redeem",

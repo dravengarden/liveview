@@ -94,7 +94,7 @@ export async function scale() {
     assert.equal(distinct.status, 200);
     const counts = JSON.parse(distinct.headers.get("x-measured")!);
     assert.equal(counts.r2_writes, 1);
-    assert.ok((counts.rows_read + 1) * 500 < 50000000);
+    assert.ok((counts.rows_read + 1) * 300 < 50000000);
     console.log("Distinct assets, lists first", counts.rows_read, "D1 rows read");
     await distinct.arrayBuffer();
   } finally {

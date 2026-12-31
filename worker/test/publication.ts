@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { local } from "../local.ts";
 import { schema } from "../import.ts";
 import { random } from "../src/cardea.ts";
-import { digest } from "../src/store.ts";
+import { day, digest } from "../src/store.ts";
 
 export async function publication() {
   const HAWK = random(32);
@@ -46,6 +46,10 @@ export async function publication() {
       return { root, recordings: resources.filter((r) => r.kind === "audio").length };
     };
     assert.equal((await send("/api/audio/book", "PUT", { on: true })).status, 204);
+    assert.equal(
+      ((await (await speech("claim", { automatic: false })).json()) as { job: unknown }).job,
+      null,
+    );
     const start = await dag();
     assert.equal(start.recordings, 0);
     for (let i = 0; i < 3; i++) {
@@ -79,6 +83,41 @@ export async function publication() {
       if (i === 0) assert.deepEqual(visible, start);
       else assert.equal(visible.recordings, i + 1);
     }
+    const bucket = await mf.getR2Bucket("OBJECTS");
+    await bucket.put(audio, "audio");
+    await db.batch([
+      db.prepare("UPDATE chapters SET audio_hash=NULL,marks_hash=NULL"),
+      db.prepare("UPDATE server_state SET content_epoch=content_epoch+1"),
+    ]);
+    assert.equal((await dag()).recordings, 3);
+    const lease = (await (await send("/internal/publish", "POST", { op: "lease" })).json()) as {
+      token: string;
+    };
+    assert.equal((await send("/internal/publish", "POST", { op: "gc", token: lease.token })).status, 200);
+    assert.equal(await bucket.head(audio), null);
+    assert.equal((await dag()).recordings, 0);
+    // Two workers race for the last automatic slot. Explicit requests still run.
+    await db.prepare("UPDATE books SET audio_on=0,audio_set_at=0").run();
+    assert.equal((await send("/api/audio/book", "PUT", { on: true })).status, 204);
+    await db.prepare("UPDATE usage_day SET requests=299 WHERE day=?1").bind(-day()).run();
+    const claim = async (automatic = true) =>
+      (
+        (await (await speech("claim", { automatic })).json()) as {
+          job: { automatic: number; rel_path: string } | null;
+        }
+      ).job;
+    const winners = (await Promise.all([claim(), claim()])).filter(Boolean);
+    assert.equal(winners.length, 1);
+    assert.equal(await claim(), null);
+    const next = await db
+      .prepare("SELECT rel_path FROM speech_jobs WHERE status='queued' LIMIT 1")
+      .first("rel_path");
+    assert.equal((await send("/api/audio?path=book/" + next + "&lang=en&rendition=text")).status, 503);
+    assert.equal((await claim(false))?.automatic, 0);
+    assert.equal(
+      await db.prepare("SELECT requests FROM usage_day WHERE day=?1").bind(-day()).first("requests"),
+      300,
+    );
     console.log("Automatic batch, in-flight promotion and immediate queue drain publication passed");
   } finally {
     await mf.dispose();

@@ -1,7 +1,7 @@
 use super::*;
 use crate::store::{
     content::{BlobStore, ContentStore},
-    db::{lists, statement},
+    db::{generated, lists, statement},
     files::FileStore,
     scripts,
 };
@@ -35,6 +35,66 @@ pub(super) async fn serve(store: SqliteStore, t: std::sync::Arc<Target>, cmd: St
     }
 }
 
+const AUTOMATIC_LIMIT: i64 = 300;
+
+// Mirror the remote reservation locally. The negative day belongs to the
+// remote consumer, not to reading activity or the home server's own queue.
+async fn automatic_available(store: &SqliteStore, day: i64) -> Result<bool, String> {
+    let used: Option<(i64,)> = store
+        .db()
+        .row(generated(
+            "remote_automatic_used",
+            "SELECT requests FROM usage_day WHERE day=?1".into(),
+            vec![(-day).into()],
+        ))
+        .await?;
+    Ok(used.is_none_or(|(count,)| count < AUTOMATIC_LIMIT))
+}
+
+async fn reserve_automatic(store: &SqliteStore, day: i64) -> Result<bool, String> {
+    let sql = "INSERT INTO usage_day VALUES(?1,1,0,0,0,0)
+        ON CONFLICT(day) DO UPDATE SET requests=requests+1 WHERE requests<?2";
+    let changed = store
+        .db()
+        .execute(generated(
+            "remote_automatic_reserve",
+            sql.into(),
+            vec![(-day).into(), AUTOMATIC_LIMIT.into()],
+        ))
+        .await?;
+    Ok(changed == 1)
+}
+
+async fn claim(r: &Remote, s: &SqliteStore, interactive: bool) -> Result<Value, String> {
+    let automatic = automatic_available(s, now_millis() / 86_400_000).await?;
+    let result = r
+        .post(
+            "speech",
+            json!({"op":"claim","interactive":interactive,"automatic":automatic}),
+        )
+        .await?;
+    let job = &result["job"];
+    if job["automatic"] == 1 && !reserve_automatic(s, now_millis() / 86_400_000).await? {
+        let k = key(job)?;
+        let lease = json!({
+            "op":"release","key":[k[0],k[1],k[2],k[3],job["profile"]],
+            "token":job["lease_token"]
+        });
+        r.post("speech", lease).await?;
+        return Ok(Value::Null);
+    }
+    Ok(result)
+}
+
+fn capabilities(kokoro: bool, default: Option<String>) -> Value {
+    let voices = if kokoro {
+        vec!["kokoro:af_heart", "kokoro:af_bella"]
+    } else {
+        vec![]
+    };
+    json!({"op":"voices","installed_voices":voices,"default_voice":default})
+}
+
 async fn connected(r: &Remote, s: &SqliteStore, cmd: &str) -> Result<(), String> {
     // Share HTTP TLS, redaction and redirect policy with the machine routes.
     let key = generate_key();
@@ -63,6 +123,17 @@ async fn connected(r: &Remote, s: &SqliteStore, cmd: &str) -> Result<(), String>
         None,
     )
     .await;
+    // Match the home reader's speech_api and bootstrap environment.
+    r.post(
+        "speech",
+        capabilities(
+            std::env::var_os("LIVEVIEW_KOKORO_TTS_CMD").is_some(),
+            std::env::var("LIVEVIEW_TTS_VOICE")
+                .ok()
+                .filter(|v| !v.is_empty()),
+        ),
+    )
+    .await?;
     let mut daily = tokio::time::interval(Duration::from_secs(86400));
     loop {
         tokio::select! {
@@ -78,9 +149,7 @@ async fn connected(r: &Remote, s: &SqliteStore, cmd: &str) -> Result<(), String>
         }
         // An explicit request should not wait behind archive uploads.
         loop {
-            let claim = r
-                .post("speech", json!({"op":"claim","interactive":true}))
-                .await?;
+            let claim = claim(r, s, true).await?;
             if claim["job"].is_null() {
                 break;
             }
@@ -90,7 +159,7 @@ async fn connected(r: &Remote, s: &SqliteStore, cmd: &str) -> Result<(), String>
         loop {
             // The shared claim query sorts by priority and checks the switch.
             // The Worker also reserves an automatic slot atomically with claim.
-            let claim = r.post("speech", json!({"op":"claim"})).await?;
+            let claim = claim(r, s, false).await?;
             if claim["job"].is_null() {
                 break;
             }
@@ -260,4 +329,38 @@ async fn work(r: &Remote, s: &SqliteStore, cmd: &str, claim: &Value) -> Result<(
     }
     r.post("speech", request).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn automatic_reservations_survive_restart_and_reset_on_the_next_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(dir.path()).await.unwrap();
+        for _ in 0..299 {
+            assert!(reserve_automatic(&store, 100).await.unwrap());
+        }
+        let (a, b) = tokio::join!(
+            reserve_automatic(&store, 100),
+            reserve_automatic(&store, 100)
+        );
+        assert_ne!(a.unwrap(), b.unwrap());
+        drop(store);
+        let store = SqliteStore::open(dir.path()).await.unwrap();
+        assert!(!automatic_available(&store, 100).await.unwrap());
+        assert!(!reserve_automatic(&store, 100).await.unwrap());
+        assert!(automatic_available(&store, 101).await.unwrap());
+        assert!(reserve_automatic(&store, 101).await.unwrap());
+    }
+
+    #[test]
+    fn advertise_only_the_installed_home_voices() {
+        assert_eq!(capabilities(false, None)["installed_voices"], json!([]));
+        assert_eq!(
+            capabilities(true, Some("zh-CN-XiaoxiaoNeural".into())),
+            json!({"op":"voices","installed_voices":["kokoro:af_heart","kokoro:af_bella"],"default_voice":"zh-CN-XiaoxiaoNeural"})
+        );
+    }
 }

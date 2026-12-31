@@ -1,6 +1,6 @@
 import { hash } from "./cardea.ts";
 import { auth, check } from "./auth.ts";
-import { admit, limited } from "./limits.ts";
+import { admit, limited, refreshBudget } from "./limits.ts";
 import { match } from "./routes.ts";
 import { Store, body, empty, day, now, utf8, type Env } from "./store.ts";
 import { reading } from "./reading.ts";
@@ -78,7 +78,13 @@ async function dispatch(s: Store, req: Request, url: URL, found: ReturnType<type
   }
   const key = session?.id ?? (apm ? "ingest" : "machine");
   if (!(await (write ? e.WRITES : e.CONTENT).limit({ key })).success) return limited(queued);
-  if (access === "Machine" && path === "/internal/usage" && write) return internal(s, req, url, param);
+  if (path === "/auth/session" || path === "/auth/logout") return auth(s, req, session);
+  if (path === "/internal/usage" || path === "/internal/revoke") {
+    const response = await internal(s, req, url, param);
+    if (path === "/internal/usage" && write) refreshBudget();
+    return response;
+  }
+  if (access === "Ingest" && !session) return empty(Array.isArray(await body(req, 262144)) ? 200 : 422);
   const budget = await admit(s);
   try {
     if (path.startsWith("/auth/")) return await auth(s, req, session);

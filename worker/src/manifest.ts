@@ -2,7 +2,7 @@ import { gunzipSync, gzipSync } from "fflate";
 import { bytes, cached, gzip, names, text, type Chapter } from "./content.ts";
 import { chaptersSql, metadataSql } from "./projection.ts";
 import type { Selection, Revision } from "./snapshot.ts";
-import { bookSpeech, choices, policies, type Source } from "./speech.ts";
+import { homeSpeech, bookSpeech, choices, policies, type Source } from "./speech.ts";
 import { digest, empty, fail, record, utf8, type Row, type Store } from "./store.ts";
 
 const lines = "application/x-ndjson";
@@ -238,7 +238,8 @@ async function lists(
     ["SELECT slug,audio_on FROM books"],
     ["SELECT tree_text_hash,tree_audio_hash FROM server_state WHERE id=1"],
   ]);
-  const p = policies(s.env, configs!.results, voices!.results);
+  const home = await homeSpeech(s);
+  const p = policies(home, configs!.results, voices!.results);
 
   // A cold build has only 20 subrequests including authentication and cache puts.
   const readTree = async (key: unknown) => {
@@ -259,7 +260,7 @@ async function lists(
   const durations = await marksIndex(s);
   for (const slug of slugs) {
     const speech = choices(
-      s.env,
+      home,
       slug,
       !!books!.results.find((r) => r.slug === slug)?.audio_on,
       p,

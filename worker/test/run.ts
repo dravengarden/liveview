@@ -1,3 +1,5 @@
+import { voices } from "./voices.ts";
+import { protection } from "./protection.ts";
 import { publication } from "./publication.ts";
 import { remoteImport } from "./import.ts";
 import { scale } from "./scale.ts";
@@ -320,7 +322,9 @@ try {
   assert.equal(await db.prepare("SELECT 1 FROM usage_day WHERE day=1").first(), null);
   await limits();
   await dailyLoops();
+  await protection();
   await publication();
+  await voices();
   await scale();
 } finally {
   server.stop(true);
@@ -621,7 +625,7 @@ async function stateTests() {
   }
   assert.equal((await claim()).job, null);
   await db.prepare("UPDATE speech_jobs SET automatic=1,status='queued',attempts=0").run();
-  await db.prepare("UPDATE usage_day SET requests=499 WHERE day=?1").bind(-day()).run();
+  await db.prepare("UPDATE usage_day SET requests=299 WHERE day=?1").bind(-day()).run();
   assert.ok((await claim()).job);
   await db.prepare("UPDATE speech_jobs SET status='queued',attempts=0").run();
   assert.equal((await claim()).job, null);
@@ -745,6 +749,10 @@ async function dailyLoops() {
         };
         for (let i = 0; i < 200; i++) {
           const r = await run(i);
+          if (i > 0) {
+            assert.equal(r.status, 503, column);
+            continue;
+          }
           assert.equal(
             r.status,
             i === 0 && column === "r2_reads"
@@ -758,7 +766,7 @@ async function dailyLoops() {
         }
         const row = await d.prepare("SELECT * FROM usage_day WHERE day=?1").bind(day()).first();
         assert.ok(Number(row![column]) >= limit);
-        assert.equal(row!.requests, column === "requests" ? 50199 : 200);
+        assert.equal(row!.requests, column === "requests" ? 50000 : 1);
       }
       for (let i = 0; i < 4; i++) {
         const stopped = await send("/api/books", session);

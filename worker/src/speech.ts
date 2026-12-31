@@ -8,7 +8,6 @@ import {
   str,
   time,
   utf8,
-  type Env,
   type Store,
   type Row,
   type Statement,
@@ -126,6 +125,58 @@ function validate(v: unknown, nested = false): Config {
     fail(400, "default_voice must be included in this scope's voices");
   return config;
 }
+type Home = { installed_voices: string[]; default_voice: string | null; engine: boolean };
+export async function reportVoices(s: Store, v: Record<string, unknown>) {
+  const ids = v.installed_voices;
+  if (
+    !Array.isArray(ids) ||
+    ids.length > kokoro.length ||
+    ids.some((id) => !kokoro.includes(id)) ||
+    new Set(ids).size !== ids.length
+  )
+    fail(400);
+  if (v.default_voice != null && (typeof v.default_voice !== "string" || !valid(v.default_voice))) fail(400);
+  const res = await s.hub("voices", {
+    method: "POST",
+    body: JSON.stringify({ installed_voices: ids, default_voice: v.default_voice ?? null, engine: true }),
+  });
+  if (!res.ok) fail(503);
+  if (res.status !== 204) {
+    const counts = (await res.json()) as { rows_read: number; rows_written: number };
+    s.counts.rows_written += counts.rows_written;
+    s.counts.rows_read += counts.rows_read;
+  }
+  return empty();
+}
+export async function homeSpeech(s: Store): Promise<Home> {
+  const res = await s.hub("voices");
+  if (!res.ok) fail(503);
+  return (
+    ((await res.json()) as Home | null) ?? {
+      installed_voices: s.env.KOKORO ? kokoro : [],
+      default_voice: s.env.TTS_VOICE ?? null,
+      engine: !!s.env.SPEECH_ENGINE,
+    }
+  );
+}
+
+// Match SpeechOptions::default_for. Only inherited rendition and server
+// voices get a language fallback. Explicit policy overrides take precedence.
+function matchesLanguage(v: string, lang: string) {
+  const language = lang.split("-")[0];
+  return v.startsWith("kokoro:") ? language === "en" : v.replace(/^edge:/, "").startsWith(language + "-");
+}
+function languageDefault(lang: string, legacy?: string) {
+  if (legacy !== undefined && matchesLanguage(legacy, lang)) return legacy;
+  switch (lang.split("-")[0]) {
+    case "en":
+      return "en-US-EmmaMultilingualNeural";
+    case "zh":
+      return "zh-CN-XiaoxiaoNeural";
+    default:
+      return legacy ?? "en-US-EmmaMultilingualNeural";
+  }
+}
 function effective(policy: Layers, lang: string, path: string, legacy?: string) {
   const o: Options = {},
     sources: Record<string, string> = {};
@@ -143,18 +194,11 @@ function effective(policy: Layers, lang: string, path: string, legacy?: string) 
   }
   for (const [n, c] of Object.entries(policy))
     for (const k of [path, lang + "/" + path]) overlay(n + ":chapter", c.chapters?.[k]);
-  const l = lang.split("-")[0];
-  const matches = (v: string) =>
-    kokoro.includes(v) ? l === "en" : v.replace(/^edge:/, "").startsWith(l + "-");
-  const fallback =
-    legacy && matches(legacy)
-      ? legacy
-      : l === "zh"
-        ? "zh-CN-XiaoxiaoNeural"
-        : l !== "en" && legacy
-          ? legacy
-          : "en-US-EmmaMultilingualNeural";
-  const voice = o.default_voice ?? o.voices?.find(matches) ?? o.voices?.[0] ?? fallback;
+  const voice =
+    o.default_voice ??
+    o.voices?.find((v) => matchesLanguage(v, lang)) ??
+    o.voices?.[0] ??
+    languageDefault(lang, legacy);
   const recipe = (voice: string) =>
     "speech-v1:" +
     JSON.stringify({
@@ -179,7 +223,7 @@ function effective(policy: Layers, lang: string, path: string, legacy?: string) 
     sources,
   };
 }
-export function policies(env: Env, rows: Row[], voices: Row[]) {
+export function policies(home: Home, rows: Row[], voices: Row[]) {
   const configs = new Map<string, Config>(
     rows.map((r) => [r.book_slug + "/" + r.rendition, JSON.parse(String(r.config))]),
   );
@@ -197,21 +241,24 @@ export function policies(env: Env, rows: Row[], voices: Row[]) {
       layers(k.book_slug, k.rendition),
       k.lang,
       k.rel_path,
-      typeof v === "string" ? v : env.TTS_VOICE,
+      typeof v === "string" ? v : (home.default_voice ?? undefined),
     );
   }
   return { layers, options, configs };
 }
 export function choices(
-  env: Env,
+  home: Home,
   slug: string,
   on: boolean,
   p: ReturnType<typeof policies>,
   sources: Source[],
   variants: Source[],
 ) {
-  const installed_voices = env.KOKORO ? kokoro : [];
-  const chapters = sources.map((row) => {
+  const { installed_voices } = home;
+  // Both projections are ordered by language and relative path within
+  // rendition. Rust emits the text group first even when SQL sorts audio first.
+  const ordered = ["text", "audio"].flatMap((kind) => sources.filter((c) => c.rendition === kind));
+  const chapters = ordered.map((row) => {
     const k = { ...row, book_slug: slug };
     const { voice, configured, voices, recipe, bitrate_kbps, speed_percent, sources } = p.options(k);
     const list = (configured ? voices : []).map((id) => {
@@ -271,17 +318,18 @@ export function choices(
     policies: { text: layers("text"), audio: layers("audio") },
     installed_voices,
     bitrates_kbps: bitrates,
-    ...(!env.SPEECH_ENGINE ? { speech_engine: false } : {}),
+    ...(!home.engine ? { speech_engine: false } : {}),
   };
 }
 export type { Source };
 export async function bookSpeech(s: Store, b: string) {
   const [on, configs, voices] = await s.batch([["audio_on", b], ["policies"], ["rendition_voices"]]);
+  const home = await homeSpeech(s);
   return choices(
-    s.env,
+    home,
     b,
     !!on!.results[0]?.audio_on,
-    policies(s.env, configs!.results, voices!.results),
+    policies(home, configs!.results, voices!.results),
     await s.query<Source>("speech_sources", b),
     await s.query<Source>("speech_assets", b),
   );
@@ -289,9 +337,11 @@ export async function bookSpeech(s: Store, b: string) {
 const key = (k: Key) => [k.book_slug, k.rendition, k.lang, k.rel_path];
 async function readPolicies(s: Store) {
   const [state, configs, voices] = await s.batch([["state"], ["policies"], ["rendition_voices"]]);
+  const home = await homeSpeech(s);
   return {
+    home,
     revision: Number(state!.results[0]!.policy_revision),
-    p: policies(s.env, configs!.results, voices!.results),
+    p: policies(home, configs!.results, voices!.results),
   };
 }
 export async function resolveJob(s: Store, book: string, rendition: string, lang: string, path: string) {
@@ -311,15 +361,19 @@ export async function resolveJob(s: Store, book: string, rendition: string, lang
   };
   return {
     revision: row.revision,
-    recipe: effective(layers, lang, path, row.voice ?? s.env.TTS_VOICE).encoded,
+    recipe: effective(layers, lang, path, row.voice ?? (await homeSpeech(s)).default_voice ?? undefined)
+      .encoded,
   };
 }
 export async function enqueue(s: Store, c: Chapter, requested?: string) {
-  const { revision, p } = await readPolicies(s);
+  const { revision, p, home } = await readPolicies(s);
   const options = p.options(c);
   if (requested && !options.voices.includes(requested))
     return fail(400, "This voice is not allowed for this book");
-  if (requested && (!s.env.SPEECH_ENGINE || (!s.env.KOKORO && requested.startsWith("kokoro:"))))
+  if (
+    requested &&
+    (!home.engine || (!home.installed_voices.includes(requested) && requested.startsWith("kokoro:")))
+  )
     return fail(400, "This speech engine is unavailable on the server");
   const recipe = requested && requested !== options.voice ? options.recipe(requested) : options.encoded;
   const profile = requested && recipe !== options.encoded ? digest(recipe) : "";

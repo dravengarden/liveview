@@ -14,6 +14,7 @@ export interface Env {
   WRITES: RateLimit;
   STARTS: RateLimit;
   HAWK: string;
+  PREVIOUS_EDGE_KEY?: string;
   APM_TOKEN_SHA256?: string;
   CARDEA_SEED: string;
   PUBLIC_ORIGIN: string;
