@@ -6,7 +6,7 @@ Let AVPlayer advance while the web view is suspended.
 
 ## Delta
 
-### MODIFIED req-py0003 @ sha256:f24166cebc3e: Native queue identity
+### MODIFIED req-py0003 @ sha256:b67e3faa8065: Native queue identity
 
 Build the queue from the selected rendition, language and voice, retaining hash, timing identity, integrity bytes and resume point together. For chapters without voice choices, use chapter readiness and the canonical media index, or the chapter audio URL on an online index miss. A ready voice with audio but no timings plays without highlighting. An unready selected voice leaves a hole rather than silently skipping chapters or borrowing another voice.
 
@@ -16,7 +16,7 @@ Build the queue from the selected rendition, language and voice, retaining hash,
 - Verified-by: `test:web/src/audio/native-queue.test.ts::published recording bundles and ready untimed voices keep their own audio`
 - Verified-by: `test:web/src/audio/native-queue.test.ts::resume hints are resolved for the selected voice and timing identity`
 
-### MODIFIED req-py0005 @ sha256:750e10101a5d: Background playback
+### MODIFIED req-py0005 @ sha256:50e3316af94e: Background playback
 
 The iOS native AVPlayer and remote command center MUST own background and lock-screen transport; page reload does not own or stop that session. Browser playback cannot promise the same background lifecycle. Before starting a resolved queue, send up to 32 following chapters in two batches of 16, then stage the remaining spine while JavaScript runs (maximum 100,000 entries including the current chapter). While suspended, advance through consecutive staged recordings using the signed-in native stream or downloaded file. At a hole wait for a matching queue update or foreground resolution of that same chapter. Pause and timer expiry cancel automatic advancement. Reconcile completions and current position on return. Validate native lifecycle behavior in Simulator.
 
