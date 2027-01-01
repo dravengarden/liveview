@@ -84,7 +84,9 @@ Keep `/auth/session` and the other public routes reachable without a token. Befo
 
 ## Switch an existing Principal to v1
 
-The home server and Worker share **one Principal and one callback**. A rotation affects both immediately on approval. Keep the same public origin, subject, session databases, edge prefix and preflight rules. Route each sign-in from start through callback and handoff to the same backend.
+A rotation ends the old key of **one Principal** as soon as it is approved. Backends on different public origins have their own Principal and callback: follow these steps for each one separately, and leave the others on v4 until their own key is rotated. Selecting v1 on a backend whose key is not rotated stops its sign-in. If several backends use the same Principal, stage all of them first and switch them together.
+
+Keep the same public origin, subject, session database, edge prefix and preflight rules. Every device must sign in again after the switch. Downloaded books and progress stay on the device.
 
 Both versions request only `openid`. The v4 code exchange returns a PoP access token which LiveView discards. There is no separate mint or introspection request. V1 needs only `oidc.login`. It authenticates with an Ed25519 assertion and checks the RS256 ID token. LiveView discards the opaque UserInfo bearer without using it.
 
@@ -103,12 +105,12 @@ seed_file = "/run/secrets/liveview-v1"
 
 Use a private file (0600) containing the new 32-byte Ed25519 seed as 43 canonical unpadded base64url characters with an optional final newline. The Worker secret `CARDEA_V1_SEED` is the same string without a newline. Set `CARDEA_V1_PROFILE` to a JSON string containing the table's six public fields, omitting `seed_file`. Use the exact canonical HTTPS issuer URL, without credentials, query or fragment. Pin all supported signing keys in the set, up to four. The Principal's `kid` is Cardea's framed key ID, distinct from the issuer's RSA thumbprints.
 
-1. Install the dual-version release on both backends with v4 selected. Stage the v1 profile and secret on both. Confirm existing v4 sessions still work. Check v1 metadata, callback and pins, and prepare both configuration changes before requesting approval.
-2. Propose rotation of the existing Principal on v4 with proofs from both keys (`vnext principal rotate --v1` for a broker-managed Principal). Poll on v1 with the proposed key. While pending, leave both backends on v4. If denied, stay on v4.
-3. Once approved, activate the prepared Worker configuration with `CARDEA_VERSION=v1`, then set `cardea_version = "v1"` and restart the home server **within one minute**. New sign-ins can fail between approval and activation. Restart any interrupted sign-in.
-4. Verify fresh browser and app sign-ins on both routes, then retire the old hybrid secret. There is no database migration. A session, pending sign-in or app code from one mode cannot open the other. The reader asks for sign-in again. Leave downloaded books, queued writes and progress on the device.
+1. Install the dual-version release on the backend with v4 selected. Stage the v1 profile and secret of its Principal. Confirm existing v4 sessions still work. Check v1 metadata, callback and pins, and prepare the configuration change before requesting approval.
+2. Propose rotation of the existing Principal on v4 with proofs from both keys (`vnext principal rotate --v1` for a broker-managed Principal). Poll on v1 with the proposed key. While pending, leave the backend on v4. If denied, stay on v4.
+3. Once approved, switch the backend at once: deploy the Worker with `CARDEA_VERSION=v1`, or set `cardea_version = "v1"` and restart the home server. New sign-ins fail between approval and activation. Restart any interrupted sign-in.
+4. Verify fresh browser and app sign-ins at its public origin, then retire the old hybrid secret. There is no database migration. A session, pending sign-in or app code from one mode cannot open the other. The reader asks for sign-in again. Leave downloaded books, queued writes and progress on the device.
 
-**Rollback after approval** requires another rotation. Generate a fresh hybrid key, stage its v4 export and Worker hex seed, and prepare the v4 pins, issuer, subjects and generation fields on both backends. Propose rotation from v1 with proofs from both keys, then poll on v4 with the new key. On approval use the returned generations and current account epoch. Activate v4 on the Worker, then switch and restart the home server within one minute. Verify both routes and retire the v1 secret. Never reuse a retired key. Unexpired sessions from the restored mode can work again unless revoked.
+**Rollback after approval** requires another rotation. Generate a fresh hybrid key, stage its v4 export and Worker hex seed, and prepare the v4 pins, issuer, subjects and generation fields on each backend that uses this Principal. Propose rotation from v1 with proofs from both keys, then poll on v4 with the new key. On approval use the returned generations and current account epoch. Activate v4 at once, verify sign-in and retire the v1 secret. Never reuse a retired key. Unexpired sessions from the restored mode can work again unless revoked.
 
 ## 3. Switch on
 

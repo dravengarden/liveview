@@ -99,8 +99,8 @@ For `v1`, keep `PUBLIC_ORIGIN` and `HAWK`. Supply `CARDEA_V1_PROFILE` as a JSON 
 with `issuer`, `principal_id`, `kid`, `callback_uri`, `subject` and `id_token_key_ids` (an array).
 Set the separate secret `CARDEA_V1_SEED` to the canonical unpadded base64url Ed25519 seed.
 Both registrations can be staged together. Unknown versions fail and no error switches modes.
-Follow the [shared rotation and rollback order](../docs/sign-in.md#switch-an-existing-principal-to-v1)
-because the home server uses the same Principal.
+Follow the [rotation and rollback order](../docs/sign-in.md#switch-an-existing-principal-to-v1)
+for the Worker's own Principal. Another backend with its own Principal is switched separately.
 
 V4 deployment supplies two primary secrets. `HAWK` is the full service bearer with a 16-character
 base64url edge prefix and at least 20 more random bytes. `CARDEA_SEED` is the exported
