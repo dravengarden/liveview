@@ -21,6 +21,7 @@ export type ReaderCatalog = Context.Service.Shape<typeof ReaderCatalogTag>;
 
 export function createReaderCatalog(progress: Pick<ReadingProgress, "loadRecent">): ReaderCatalog {
   const books = memoryStore<Book[]>([]);
+  const loaded = memoryStore(false);
   const textForest = memoryStore<TreeNode[]>([]);
   const audioForest = memoryStore<TreeNode[]>([]);
   const spines = memoryStore<Readonly<Record<string, TreeNode[]>>>({});
@@ -43,6 +44,7 @@ export function createReaderCatalog(progress: Pick<ReadingProgress, "loadRecent"
   const revalidateBooks = async (): Promise<void> => {
     try {
       books.set(keepIfSame(await fetchJson<Book[]>("/api/books", { fresh: true })));
+      loaded.set(true);
     } catch {
       /* offline / transient — the cached shelf stands */
     }
@@ -83,6 +85,7 @@ export function createReaderCatalog(progress: Pick<ReadingProgress, "loadRecent"
   const reread = async (): Promise<void> => {
     try {
       books.set(keepIfSame(await fetchJson<Book[]>("/api/books")));
+      loaded.set(true);
       textForest.set(keepIfSame(await fetchJson<TreeNode[]>("/api/tree")));
       audioForest.set(keepIfSame(await fetchJson<TreeNode[]>("/api/tree?rendition=audio")));
     } catch {
@@ -92,6 +95,7 @@ export function createReaderCatalog(progress: Pick<ReadingProgress, "loadRecent"
 
   return {
     books,
+    loaded,
     textForest,
     audioForest,
     spines,
@@ -106,6 +110,7 @@ export function createReaderCatalog(progress: Pick<ReadingProgress, "loadRecent"
         // updates the shelf if a new book deployed since the cache was written —
         // so freshness costs nothing on the critical path.
         books.set(await fetchJson<Book[]>("/api/books"));
+        loaded.set(true);
         void revalidateBooks();
         // Warm the sidebar spines (both renditions) so a shelf card can be OPENED
         // offline — entering a book fetches its spine first; uncached, the tap

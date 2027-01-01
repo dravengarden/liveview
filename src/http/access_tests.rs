@@ -331,6 +331,50 @@ async fn a_browser_signs_in_uses_the_library_and_signs_out() {
     assert_eq!(after.status(), StatusCode::UNAUTHORIZED);
 }
 
+/// A phone that lost the answer to its callback sends the request again.
+#[tokio::test]
+async fn a_repeated_callback_signs_the_same_browser_in() {
+    let server = server().await;
+    let (id, authorize) = server.started("/auth/start?return=/%3Fpath%3Da.md").await;
+    let back = server.issuer.approve(&authorize);
+    let back = back.strip_prefix(ORIGIN).unwrap();
+    let session = |response: &Response| {
+        set_cookies(response)
+            .into_iter()
+            .find(|cookie| cookie.starts_with(access::SESSION_COOKIE))
+    };
+    // Both at once: the second waits for the session of the first.
+    let headers = [("cookie", id.as_str())];
+    let (first, second) = tokio::join!(server.get(back, &headers), server.get(back, &headers));
+    for response in [&first, &second] {
+        assert_eq!(location(response), "/?path=a.md");
+    }
+    let third = server.get(back, &headers).await;
+    assert_eq!(location(&third), "/?path=a.md");
+    // All carry one token, so it does not matter which answer arrives, or arrives last.
+    let cookie = session(&first).unwrap();
+    assert_eq!(session(&second).unwrap(), cookie);
+    assert_eq!(session(&third).unwrap(), cookie);
+    let books = server.get("/api/books", &[("cookie", &cookie)]).await;
+    assert_eq!(books.status(), StatusCode::OK);
+    // Nobody else gets it: the address alone, or with the cookie of another sign-in.
+    let (other, _) = server.started("/auth/start").await;
+    for headers in [&[][..], &[("cookie", other.as_str())][..]] {
+        let stranger = server.get(back, headers).await;
+        assert_eq!(location(&stranger), "/?signin=expired");
+        assert!(session(&stranger).is_none());
+    }
+    // A session that was revoked does not come back.
+    server
+        .gate
+        .auth
+        .revoke_all(crate::auth::now())
+        .await
+        .unwrap();
+    let late = server.get(back, &headers).await;
+    assert_eq!(location(&late), "/?signin=expired");
+}
+
 const EDGE_KEY: &str = "0123456789abcd-_";
 
 #[tokio::test]

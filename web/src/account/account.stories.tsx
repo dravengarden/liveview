@@ -3,8 +3,13 @@ import type { StoryContext } from "@construct/react/story";
 import { Connected } from "@/app/connection.fixtures.ts";
 import { Verbose } from "@/i18n/i18n.fixtures.ts";
 import { BookOpen, OnShelf } from "@/reader/reader.fixtures.ts";
+import { Shelved, UnknownLibrary } from "@/library/library.fixtures.ts";
 import preview from "../../.construct/preview.tsx";
-import { AccountPromptConnector, AccountSettingsConnector } from "./account.connector.tsx";
+import {
+  AccountPromptConnector,
+  AccountSettingsConnector,
+  SignInGateConnector,
+} from "./account.connector.tsx";
 import {
   problems,
   SignedIn,
@@ -18,7 +23,7 @@ const meta = preview.meta({ title: "Account", component: AccountSettingsConnecto
 export default meta;
 
 const prompt = (...parts: readonly ClosedFixture[]) =>
-  composeFixtures([Connected, OnShelf, ...parts]);
+  composeFixtures([Connected, OnShelf, Shelved, ...parts]);
 
 export const Settings = meta.story({
   ...scene({
@@ -86,5 +91,31 @@ export const PromptLongText = meta.story({
 export const PromptWhileReading = meta.story({
   render: () => <AccountPromptConnector />,
   ...scene({ fixtureName: "prompt-reading", fixtures: prompt(problems.ended, BookOpen) }),
+  tags: ["scene", "renders-nothing"],
+});
+
+/** What a visitor sees before this device has any book. */
+const page = (...parts: readonly ClosedFixture[]) => composeFixtures([UnknownLibrary, ...parts]);
+
+export const Page = meta.story({
+  render: () => <SignInGateConnector>{null}</SignInGateConnector>,
+  ...scene({ fixtureName: "page", fixtures: page(SignedOut) }),
+});
+export const PageSigningIn = meta.story({
+  render: () => <SignInGateConnector>{null}</SignInGateConnector>,
+  ...scene({ fixtureName: "page-signing-in", fixtures: page(SigningIn) }),
+});
+export const PageExpired = meta.story({
+  render: () => <SignInGateConnector>{null}</SignInGateConnector>,
+  ...scene({ fixtureName: "page-expired", fixtures: page(problems.expired) }),
+});
+export const PageLongText = meta.story({
+  render: () => <SignInGateConnector>{null}</SignInGateConnector>,
+  ...scene({ fixtureName: "page-verbose", fixtures: page(problems.refused, Verbose) }),
+});
+/** Books on this device are never hidden behind a sign-in. */
+export const PageWithBooks = meta.story({
+  render: () => <SignInGateConnector>{null}</SignInGateConnector>,
+  ...scene({ fixtureName: "page-with-books", fixtures: composeFixtures([Shelved, SignedOut]) }),
   tags: ["scene", "renders-nothing"],
 });

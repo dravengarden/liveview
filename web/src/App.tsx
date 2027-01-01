@@ -1,5 +1,9 @@
 import type { RefObject } from "react";
-import { AccountPromptConnector, AccountSettingsConnector } from "@/account/account.connector.tsx";
+import {
+  AccountPromptConnector,
+  AccountSettingsConnector,
+  SignInGateConnector,
+} from "@/account/account.connector.tsx";
 import { BackgroundConnector } from "@/app/background.connector.tsx";
 import { ConnectionConnector } from "@/app/connection.connector.tsx";
 import { FrameConnector, type FrameConnectorProps } from "@/app/frame.connector.tsx";
@@ -69,15 +73,17 @@ const librarySheets: ShelfConnectorProps["sheets"] = (navigate) => (
 const shelf: FrameConnectorProps["shelf"] = (
   { shown, navbarAtBottom, onOpen, onGoToPlaying },
 ) => (
-  <ShelfConnector
-    onOpen={onOpen}
-    navbarAtBottom={navbarAtBottom}
-    settings={settings}
-    sheets={librarySheets}
-    scrollToTop={scrollToTop}
-    syncIndicator={shown && <SyncStatusConnector bookSlug={null} />}
-    accessory={<NowPlayingRowConnector hidden={!shown} onGoTo={onGoToPlaying} />}
-  />
+  <SignInGateConnector>
+    <ShelfConnector
+      onOpen={onOpen}
+      navbarAtBottom={navbarAtBottom}
+      settings={settings}
+      sheets={librarySheets}
+      scrollToTop={scrollToTop}
+      syncIndicator={shown && <SyncStatusConnector bookSlug={null} />}
+      accessory={<NowPlayingRowConnector hidden={!shown} onGoTo={onGoToPlaying} />}
+    />
+  </SignInGateConnector>
 );
 
 const reader: ReaderStageConnectorProps = {

@@ -12,6 +12,7 @@ import type { Shelf } from "./library.service.ts";
 
 export interface ShelfSources {
   readonly books: ReadableStore<Book[]>;
+  readonly loaded: ReadableStore<boolean>;
   readonly recent: ReadableStore<readonly ProgressEntry[]>;
   readonly textForest: ReadableStore<TreeNode[]>;
   readonly audioForest: ReadableStore<TreeNode[]>;
@@ -62,6 +63,7 @@ export function derivedStore<const S extends readonly ReadableStore<unknown>[], 
 export function shelfData(from: ShelfSources): Context.Service.Shape<typeof Shelf> {
   return {
     books: from.books,
+    loaded: from.loaded,
     progress: derivedStore(
       [from.recent, from.textForest, from.audioForest, from.language],
       shelfProgress,

@@ -101,6 +101,7 @@ const FOLDERS: UserLibrary = {
 
 export interface ShelfScene {
   readonly books?: Book[];
+  readonly loaded?: boolean;
   readonly progress?: Record<string, BookProgress>;
   readonly generating?: readonly string[];
   readonly unavailableOffline?: readonly string[];
@@ -116,6 +117,7 @@ export function libraryFixture(scene: ShelfScene = {}): Fixture<LibraryServices>
   return mergeFixtures(
     valueFixture(Shelf, {
       books: memoryStore(scene.books ?? CATALOG),
+      loaded: memoryStore(scene.loaded ?? true),
       progress: memoryStore(scene.progress ?? PROGRESS),
       generating: memoryStore<ReadonlySet<string>>(new Set(scene.generating)),
       unavailableOffline: memoryStore<ReadonlySet<string> | undefined>(
@@ -142,6 +144,13 @@ export function libraryFixture(scene: ShelfScene = {}): Fixture<LibraryServices>
 export const Shelved = libraryFixture();
 /** Before the reader has organized anything: authored collections are the folders. */
 export const Collections = libraryFixture({ library: null });
+/** Nobody answered yet, or the server refuses to before a sign-in. */
+export const UnknownLibrary = libraryFixture({
+  books: [],
+  progress: {},
+  library: null,
+  loaded: false,
+});
 export const EmptyLibrary = libraryFixture({ books: [], progress: {}, library: null });
 /** Airplane mode, with one title being narrated when the connection dropped. */
 export const OfflineLibrary = libraryFixture({

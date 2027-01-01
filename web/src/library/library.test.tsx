@@ -51,6 +51,7 @@ interface ShelfState {
 function shelfStores() {
   const stores = {
     books: memoryStore<Book[]>([]),
+    loaded: memoryStore(true),
     progress: memoryStore<Record<string, BookProgress>>({}),
     generating: memoryStore<ReadonlySet<string>>(new Set()),
     unavailableOffline: memoryStore<ReadonlySet<string> | undefined>(undefined),
@@ -416,6 +417,7 @@ test("the shelf's data keeps its reference until something it is made from chang
     textForest: memoryStore<TreeNode[]>([
       { name: "A", path: "a", is_dir: true, children: [chapter("1"), chapter("2")] },
     ]),
+    loaded: memoryStore(true),
     audioForest: memoryStore<TreeNode[]>([]),
     language: memoryStore<"en" | "zh">("en"),
     narration: memoryStore(NOTHING_SYNCING),

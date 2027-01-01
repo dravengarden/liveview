@@ -365,10 +365,27 @@ async function signIn() {
   assert.equal((await request("/api/books", {}, token)).status, 200);
   const web = await request("/auth/start", {}, "");
   const csrf = new URL(web.headers.get("location")!).searchParams.get("request_uri")!.split(":").at(-1);
-  const browser = await request(
-    "/auth/callback?state=" + csrf + "&code=" + csrf,
-    { headers: { cookie: web.headers.get("set-cookie")!.split(";")[0]! } },
-    "",
+  const finish = () =>
+    request(
+      "/auth/callback?state=" + csrf + "&code=" + csrf,
+      { headers: { cookie: web.headers.get("set-cookie")!.split(";")[0]! } },
+      "",
+    );
+  // A phone that lost the answer sends the callback again, here while the first runs.
+  const lost = await Promise.all([finish(), finish()]);
+  for (const r of lost) assert.equal(r.headers.get("location"), "/");
+  const browser = await finish();
+  assert.equal(browser.headers.get("location"), "/");
+  const sessionOf = (r: Awaited<ReturnType<typeof finish>>) =>
+    r.headers.getSetCookie().find((c) => c.startsWith("__Host-liveview_session="));
+  for (const r of lost) assert.equal(sessionOf(r), sessionOf(browser));
+  assert.equal(
+    (await auth.prepare("SELECT count(*) AS n FROM sessions WHERE kind='browser'").first())!.n,
+    1,
+  );
+  assert.equal(
+    (await request("/auth/callback?state=" + csrf + "&code=" + csrf, {}, "")).headers.get("location"),
+    "/?signin=expired",
   );
   const marker = browser.headers
     .getSetCookie()

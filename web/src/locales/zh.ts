@@ -300,6 +300,8 @@ export const zh: Dict = {
   "account.title": "账户",
   "account.signedIn": "已登录",
   "account.signedInUntil": "登录有效期至 {date}，使用时自动延长",
+  "account.welcome": "登录后打开你的书库",
+  "account.welcomeHint": "在登录页面确认后，会自动回到这里。",
   "account.signedOut": "未登录",
   "account.signingIn": "正在登录…",
   "account.signIn": "登录",

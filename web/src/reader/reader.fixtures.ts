@@ -129,6 +129,7 @@ const catalog = (contents: TreeNode[], books: Book[] = [book]) =>
   valueFixture(ReaderCatalog, {
     books: memoryStore(books),
     textForest: memoryStore<TreeNode[]>([]),
+    loaded: memoryStore(true),
     audioForest: memoryStore<TreeNode[]>([]),
     spines: memoryStore<Readonly<Record<string, TreeNode[]>>>({
       ...Object.fromEntries(["text", "audio"].map((rendition) => [

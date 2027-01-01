@@ -178,6 +178,26 @@ export function installSessionFetch(): void {
   scope.fetch = sessionFetch(scope.fetch.bind(globalThis)) as typeof fetch;
 }
 
+let libraryOpen = false;
+const waiting: (() => void)[] = [];
+
+/** Run `task` once this server has given something of the library: not for a visitor
+ *  who still has to sign in. What loads in the background before that would only
+ *  compete with the sign-in for the connection. */
+export function whenLibraryOpens(task: () => void): void {
+  if (libraryOpen) task();
+  else waiting.push(task);
+}
+
+function noteLibraryOpen(url: string, response: Response): void {
+  // The version is public, so it says nothing.
+  if (libraryOpen || !response.ok || url.split("?")[0]!.endsWith("/api/version") || !isLibraryRequest(url)) {
+    return;
+  }
+  libraryOpen = true;
+  for (const task of waiting.splice(0)) task();
+}
+
 function isLibraryRequest(url: string): boolean {
   const origin = BUNDLED ? REMOTE : globalThis.location?.origin ?? "http://localhost";
   const target = new URL(url, origin);
@@ -202,6 +222,7 @@ export function sessionFetch(
       sent = { ...init, headers };
     }
     const response = await inner(input, sent);
+    noteLibraryOpen(url, response);
     if (response.headers.get(SIGN_IN_HEADER) === "required") noteSessionRequired();
     if (response.status === 403 && !response.headers.has(SIGN_IN_HEADER) && isLibraryRequest(url)) {
       // The edge cannot tell us whether the session ended. Only a confirmed
@@ -412,5 +433,7 @@ export async function signOut({ everywhere }: { readonly everywhere: boolean }):
 export function resetSession(): void {
   state.set({ status: "off" });
   checking = null;
+  libraryOpen = false;
+  waiting.length = 0;
   setSessionToken(null, null);
 }

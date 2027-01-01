@@ -13,12 +13,12 @@ import { shelfPreferences } from "./shelf-preferences.ts";
 const ShelfLive = Layer.effect(
   Shelf,
   Effect.gen(function* () {
-    const { books, recent, textForest, audioForest } = yield* ReaderCatalog;
+    const { books, loaded, recent, textForest, audioForest } = yield* ReaderCatalog;
     const { language } = yield* I18n;
     const { status: narration } = yield* Narration;
     const { downloadedText } = yield* Reachability;
     return shelfData({
-      books, recent, textForest, audioForest, language, narration, downloadedText,
+      books, loaded, recent, textForest, audioForest, language, narration, downloadedText,
     });
   }),
 );

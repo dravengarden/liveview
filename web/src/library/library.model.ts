@@ -33,6 +33,7 @@ import { shelfEntries } from "./shelf.domain.ts";
 const sameContent = Atom.withEquality(Equal.equals);
 
 export const books = storeAtom("shelf books", Effect.map(Shelf, (s) => s.books)).pipe(sameContent);
+export const loaded = storeAtom("shelf loaded", Effect.map(Shelf, (s) => s.loaded));
 export const progress = storeAtom("shelf progress", Effect.map(Shelf, (s) => s.progress)).pipe(
   sameContent,
 );

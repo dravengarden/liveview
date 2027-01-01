@@ -18,7 +18,7 @@ const queries = Object.fromEntries(
 const rust = (await Bun.file("../src/auth/sqlite.rs").text()).split("#[cfg(test)]")[0]!;
 const auth: Record<string, string> = {};
 for (const part of rust.split(/async fn /).slice(1)) {
-  const match = part.match(/sqlx::query\(\s*"([^"]+)"/);
+  const match = part.match(/sqlx::query(?:_scalar::<_, String>)?\(\s*"([^"]+)"/);
   if (match) auth[part.split("(")[0]!] = match[1]!;
 }
 for (const name of [
@@ -26,6 +26,7 @@ for (const name of [
   "remember",
   "bind_request",
   "take",
+  "repeated",
   "open_session",
   "offer",
   "redeem",

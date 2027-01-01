@@ -312,6 +312,8 @@ export const en: Dict = {
   "account.title": "Account",
   "account.signedIn": "Signed in",
   "account.signedInUntil": "Signed in until {date}; using LiveView extends it",
+  "account.welcome": "Sign in to open your library",
+  "account.welcomeHint": "Confirm on the next page, and you come straight back.",
   "account.signedOut": "Signed out",
   "account.signingIn": "Signing in…",
   "account.signIn": "Sign in",

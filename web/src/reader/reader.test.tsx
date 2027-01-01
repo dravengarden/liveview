@@ -263,6 +263,7 @@ test("live updates keep one connection and refresh the book that is open then", 
   const catalog = Layer.succeed(ReaderCatalog, {
     books: memoryStore([]),
     textForest: memoryStore([]),
+    loaded: memoryStore(true),
     audioForest: memoryStore([]),
     spines: memoryStore({}),
     recent: memoryStore([]),

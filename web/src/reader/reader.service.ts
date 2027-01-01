@@ -40,6 +40,9 @@ export interface OpenFile {
 /** The books, their contents trees and the latest reading positions. */
 export class ReaderCatalog extends Context.Service<ReaderCatalog, {
   readonly books: ReadableStore<Book[]>;
+  /** The list of books was read, from this device or the server: an empty one is
+   *  then an empty library, and not one that is still on its way. */
+  readonly loaded: ReadableStore<boolean>;
   /** The shelf's two whole-library forests. Shelf progress meters index text
    *  rows against the first and `.spoken.md` rows against the second (the text
    *  spine omits spoken chapters). */

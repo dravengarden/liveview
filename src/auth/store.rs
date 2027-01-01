@@ -109,6 +109,15 @@ pub trait AuthStore: Send + Sync {
     /// Take a sign-in, once.
     async fn take(&self, id_hash: &str, state_hash: &str, now: i64) -> StoreResult<Option<SignIn>>;
 
+    /// Where a browser sign-in that was taken after `since` returns to. Its callback
+    /// came again: the browser repeats a request whose answer it did not get.
+    async fn repeated(
+        &self,
+        id_hash: &str,
+        state_hash: &str,
+        since: i64,
+    ) -> StoreResult<Option<String>>;
+
     /// False when this approval already gave a session.
     async fn open_session(&self, approval: &Approval, session: NewSession) -> StoreResult<bool>;
     /// False when this approval was already handed to an app.

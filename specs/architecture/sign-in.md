@@ -53,8 +53,12 @@ V4 requires both ML-DSA-65 and Ed25519 signatures and the matching request and r
 
 A browser session MUST live in a `__Host-` cookie with `Secure`, `HttpOnly` and `SameSite=Strict`. A write or WebSocket with that cookie needs the public origin as its `Origin`. A sign-in is bound to the browser that started it, works once, and cannot be started or redirected by another site.
 
+A phone can lose the answer to its callback and send the request again. For two minutes after a browser sign-in was taken, the same callback with the sign-in's own cookie and state MUST give the same answer with the same session token, so that the order in which the answers arrive does not matter. The token is therefore derived from the secret in that `HttpOnly` cookie, whose stored hash does not reveal it. The issuer's code MUST NOT be used again. A repeat that arrives while the first callback waits for the issuer waits for it, up to about six seconds. Without the cookie, after a revocation, or for an app's sign-in, a repeat gives nothing.
+
 - Verified-by: `test:src/http/access_tests.rs::a_browser_signs_in_uses_the_library_and_signs_out`
 - Verified-by: `test:src/http/access_tests.rs::a_sign_in_cannot_be_started_or_steered_by_another_site`
+- Verified-by: `test:src/http/access_tests.rs::a_repeated_callback_signs_the_same_browser_in`
+- Verified-by: `test:src/auth/sqlite.rs::a_taken_browser_sign_in_is_known_for_a_short_time`
 
 ### req-sg0014: Strangers cannot use up sign-in
 
@@ -86,7 +90,7 @@ The app MUST sign in through the system's browser session. It sends an S256 chal
 
 ### req-sg0015: Optional edge key
 
-Session tokens MUST be 32 bytes encoded as 43 unpadded base64url characters. By default all bytes are random. When configured, `edge_key_file` MUST name a private file by absolute path with 12 random bytes encoded as 16 base64url characters and an optional final newline. Its value MUST never be logged. New browser and app tokens then start with those bytes followed by 20 fresh random bytes. Lookup MUST use the hash of the entire token and remain independent of the configured key so that existing sessions survive rotation.
+Session tokens MUST be 32 bytes encoded as 43 unpadded base64url characters. By default an app's are all random and a browser's all derived from the random secret of its sign-in (req-sg0004). When configured, `edge_key_file` MUST name a private file by absolute path with 12 random bytes encoded as 16 base64url characters and an optional final newline. Its value MUST never be logged. New browser and app tokens then start with those bytes followed by 20 bytes made the same way. Lookup MUST use the hash of the entire token and remain independent of the configured key so that existing sessions survive rotation.
 
 - Verified-by: `test:src/auth/config.rs::edge_key_must_be_private_and_well_formed`
 - Verified-by: `test:src/http/access_tests.rs::edge_key_changes_issuance_but_only_the_whole_token_opens_a_session`
@@ -137,6 +141,11 @@ An expired session, a refusal, an unreachable server and signing out MUST NOT re
 ### req-sg0010: Nobody is asked without need
 
 The reader MUST learn about sign-in only from a server that refuses it. It then offers to sign in on the shelf, in place of a chapter that did not open, and in the settings, never over a chapter that did. Signed in, signing in, ended, unfinished, denied, expired, refused, too many attempts, service unavailable and no connection each have their own text. While signed out the live socket rests, and nothing is reported as an outage.
+
+While this device has no book to show, the offer MUST be a page of its own in place of the shelf, never an empty library. The first installation of the service worker downloads the whole shell, so it MUST wait until the library has answered: it would compete with the sign-in for the connection.
+
+- Verified-by: `test:web/src/session.test.ts::background installs wait until the library opens`
+- Verified-by: `test:web/src/account/account.test.tsx::the sign-in page replaces only a shelf without books`
 
 A 403 from the library without `x-liveview-auth` can come from the edge. The reader MUST ask `/auth/session`. A confirmed sign-out MUST follow the ordinary sign-in path, preserve queued edits and never mark the resource missing.
 

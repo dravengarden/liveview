@@ -25,7 +25,7 @@ import {
   selectRemote,
 } from "./apiBase";
 import { markBoot, startReplica } from "./boot.ts";
-import { installSessionFetch, startSession } from "./session.ts";
+import { installSessionFetch, startSession, whenLibraryOpens } from "./session.ts";
 import { startConnectivity } from "./connectivity";
 import { restoreQueueFromDatabase, startSyncQueue } from "./syncQueue";
 import { installServerGate } from "./server-gate.ts";
@@ -198,6 +198,13 @@ if (import.meta.env.PROD && !BUNDLED && "serviceWorker" in navigator) {
       });
   };
   // Replica boot awaits IDB. The document may already have fired load by then.
-  if (document.readyState === "complete") registerWorker();
-  else window.addEventListener("load", registerWorker, { once: true });
+  const afterLoad = (): void => {
+    if (document.readyState === "complete") registerWorker();
+    else window.addEventListener("load", registerWorker, { once: true });
+  };
+  // Installing downloads the whole shell. An installed worker keeps being updated.
+  // A forced reload leaves a page without the controller that is installed.
+  void navigator.serviceWorker.getRegistration()
+    .catch(() => undefined)
+    .then((installed) => installed ? afterLoad() : whenLibraryOpens(afterLoad));
 }

@@ -7,6 +7,8 @@ import type { ShelfGroup, ShelfSort } from "./shelf.domain.ts";
 /** The catalog on the shelf and what is known about each title, by slug. */
 export class Shelf extends Context.Service<Shelf, {
   readonly books: ReadableStore<Book[]>;
+  /** False while nobody knows yet what books there are. */
+  readonly loaded: ReadableStore<boolean>;
   readonly progress: ReadableStore<Record<string, BookProgress>>;
   /** Titles whose narration is being generated. */
   readonly generating: ReadableStore<ReadonlySet<string>>;

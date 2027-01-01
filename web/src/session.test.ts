@@ -13,6 +13,7 @@ import {
   signInWithHost,
   signOut,
   startSession,
+  whenLibraryOpens,
 } from "./session.ts";
 import {
   sessionHeaders,
@@ -106,6 +107,33 @@ test("a server without sign-in is never asked about one", async () => {
     assert.deepEqual(asked, ["/api/books"]);
     assert.deepEqual(sessionState.get(), { status: "off" });
     Reflect.deleteProperty(globalThis, "__lvSessionFetch");
+  });
+});
+
+test("background installs wait until the library opens", async () => {
+  await withDocument(async () => {
+    let open = false;
+    let installs = 0;
+    serve((url) =>
+      url === "/auth/session"
+        ? session(open)
+        : new Response(null, { status: open || url === "/api/version" ? 200 : 403 })
+    );
+    installSessionFetch();
+    try {
+      whenLibraryOpens(() => installs++);
+      await fetch("/api/version");
+      await fetch("/api/books");
+      assert.equal(installs, 0);
+      open = true;
+      await fetch("/api/books");
+      await fetch("/api/books");
+      assert.equal(installs, 1);
+      whenLibraryOpens(() => installs++);
+      assert.equal(installs, 2);
+    } finally {
+      Reflect.deleteProperty(globalThis, "__lvSessionFetch");
+    }
   });
 });
 

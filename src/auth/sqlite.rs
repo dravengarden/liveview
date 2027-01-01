@@ -167,6 +167,24 @@ impl AuthStore for SqliteAuthStore {
         }))
     }
 
+    async fn repeated(
+        &self,
+        id_hash: &str,
+        state_hash: &str,
+        since: i64,
+    ) -> StoreResult<Option<String>> {
+        Ok(sqlx::query_scalar::<_, String>(
+            "SELECT return_to FROM sign_ins
+             WHERE id_hash = ?1 AND state_hash = ?2 AND used_at > ?3
+               AND revoked_at IS NULL AND app_challenge IS NULL",
+        )
+        .bind(id_hash)
+        .bind(state_hash)
+        .bind(since)
+        .fetch_optional(&self.0)
+        .await?)
+    }
+
     async fn open_session(&self, approval: &Approval, session: NewSession) -> StoreResult<bool> {
         let done = sqlx::query(
             "INSERT INTO sessions (id, token_hash, subject, kind, request_id, receipt_id,
@@ -400,6 +418,22 @@ mod tests {
         let taken = store.take("a", "a-state", 1001).await.unwrap().unwrap();
         assert_eq!(taken.request_id, "request");
         assert_eq!(store.take("a", "a-state", 1001).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_taken_browser_sign_in_is_known_for_a_short_time() {
+        let (_dir, store) = store().await;
+        assert!(store.begin(sign_in("a", 1000), ANY).await.unwrap());
+        assert!(store.bind_request("a", "request").await.unwrap());
+        // Not taken yet: this is the first callback.
+        assert_eq!(store.repeated("a", "a-state", 0).await.unwrap(), None);
+        store.take("a", "a-state", 1001).await.unwrap().unwrap();
+        let back = store.repeated("a", "a-state", 900).await.unwrap();
+        assert!(back.is_some());
+        assert_eq!(store.repeated("a", "wrong", 900).await.unwrap(), None);
+        assert_eq!(store.repeated("a", "a-state", 1001).await.unwrap(), None);
+        store.revoke_all(1004).await.unwrap();
+        assert_eq!(store.repeated("a", "a-state", 900).await.unwrap(), None);
     }
 
     #[tokio::test]

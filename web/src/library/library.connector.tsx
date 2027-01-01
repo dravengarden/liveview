@@ -24,6 +24,7 @@ import {
   directoryById,
   directoryLimit,
   generating,
+  loaded,
   openSheet,
   progress,
   searchMatches,
@@ -296,6 +297,7 @@ function ShelfContent(
   const { t } = useAtomValue(i18n);
   const { shelf } = useShelfQuery();
   const allBooks = useAtomValue(books);
+  const known = useAtomValue(loaded) || allBooks.length > 0;
   const allDirectories = useAtomValue(directories);
   const directory = useAtomValue(currentDirectory);
   const selected = useAtomValue(browse, (place) => place.directory);
@@ -303,7 +305,9 @@ function ShelfContent(
   const position = useShelfPosition(shelf.positionKey, shelf.listed.length);
 
   const { atRoot, listed, visible, folders } = shelf;
-  const summary = atRoot
+  const summary = !known
+    ? ""
+    : atRoot
     ? t("landing.directorySummary", {
       folders: allDirectories.length,
       books: allBooks.length,
@@ -333,7 +337,7 @@ function ShelfContent(
         <ShelfHeadingView>{t("landing.rootContent")}</ShelfHeadingView>
       )}
       {allBooks.length === 0
-        ? <EmptyShelfView message={t("landing.noMounts")} />
+        ? known && <EmptyShelfView message={t("landing.noMounts")} />
         : !atRoot && visible.length === 0 && folders.length === 0
         ? (
           <NoResultsView

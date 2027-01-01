@@ -18,6 +18,7 @@ pub(crate) use cardea::escape;
 pub(crate) use config::Config;
 pub(crate) use store::{AppRequest, Session, SessionKind, StoreError};
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use cardea::{Client, Expected, random_id, sha256};
 use hybrid::decode_exact;
 use issuer::{HttpIssuer, Issuer};
@@ -39,6 +40,11 @@ const EACH_STRANGER_LIMIT: i64 = 2;
 pub(crate) const MARKER_LIFETIME: i64 = 400 * 86_400;
 /// How long the app has to collect its session after the browser finished.
 const HANDOFF_LIFETIME: i64 = 60;
+/// How long the browser that finished a sign-in may ask for its outcome again.
+const REPEAT_WINDOW: i64 = 120;
+/// How often a repeated callback looks for the session that the first one is opening.
+const REPEAT_TRIES: u32 = 8;
+const REPEAT_PAUSE: std::time::Duration = std::time::Duration::from_millis(750);
 /// Write a session's last use at most this often.
 const TOUCH_INTERVAL: i64 = 3600;
 
@@ -217,7 +223,10 @@ impl Auth {
         code: &str,
         now: i64,
     ) -> Result<Finished, Failure> {
-        let sign_in = self.take(id, state, now).await?;
+        let sign_in = match self.take(id, state, now).await {
+            Err(Failure::Expired) => return self.repeat(id, state, now).await,
+            taken => taken?,
+        };
         decode_exact(code, 32).map_err(|_| Failure::Refused)?;
         let approval = self.redeem(&sign_in, code, now).await?;
         if !self.allowed_subjects.contains(&approval.subject) {
@@ -244,7 +253,8 @@ impl Auth {
                 Err(Failure::Refused)
             };
         }
-        let (token, session) = self.new_session(now);
+        let token = self.browser_token(id);
+        let session = self.new_session(&token, now);
         if !self.store.open_session(&approval, session).await? {
             return Err(Failure::Refused);
         }
@@ -253,6 +263,33 @@ impl Auth {
             token,
             return_to: sign_in.return_to,
         })
+    }
+
+    /// The same browser sent its callback again, because the first answer, and the cookie
+    /// in it, did not arrive. It holds the sign-in's own cookie and state, so it gets the
+    /// same answer, once the session exists. The code is not used again.
+    async fn repeat(&self, id: &str, state: &str, now: i64) -> Result<Finished, Failure> {
+        let return_to = self
+            .store
+            .repeated(
+                &self.lookup(id),
+                &sha256(state.as_bytes()),
+                now - REPEAT_WINDOW,
+            )
+            .await?
+            .ok_or(Failure::Expired)?;
+        let token = self.browser_token(id);
+        let token_hash = self.lookup(&token);
+        for attempt in 0..REPEAT_TRIES {
+            if attempt > 0 {
+                tokio::time::sleep(REPEAT_PAUSE).await;
+            }
+            if self.store.session(&token_hash, now).await?.is_some() {
+                tracing::info!(name: "sign_in.repeated", "answered a repeated callback");
+                return Ok(Finished::Browser { token, return_to });
+            }
+        }
+        Err(Failure::Expired)
     }
 
     /// A new marker for a browser whose sign-in finished. None when it could not be
@@ -323,7 +360,8 @@ impl Auth {
         verifier: &str,
         now: i64,
     ) -> Result<Option<String>, StoreError> {
-        let (token, session) = self.new_session(now);
+        let token = self.token(random_id::<20>(), random_id::<32>());
+        let session = self.new_session(&token, now);
         let redeemed = self
             .store
             .redeem(&self.lookup(code), &sha256(verifier.as_bytes()), session)
@@ -334,20 +372,37 @@ impl Auth {
         Ok(redeemed.then_some(token))
     }
 
-    fn new_session(&self, now: i64) -> (String, NewSession) {
-        // Twelve bytes end on a base64 quantum boundary, so the two encodings join exactly.
-        let token = match &self.edge_key {
-            Some(key) => format!("{key}{}", random_id::<20>()),
-            None => random_id::<32>(),
-        };
-        let session = NewSession {
+    /// The token of a browser's session. It follows from the secret in the sign-in's
+    /// cookie, so that every answer to one callback carries the same token, in whatever
+    /// order they arrive. The store has only hashes of that secret, of another form.
+    fn browser_token(&self, id: &str) -> String {
+        let bytes: [u8; 32] =
+            decode_exact(&sha256(format!("liveview:session:{id}").as_bytes()), 32)
+                .ok()
+                .and_then(|bytes| bytes.try_into().ok())
+                .expect("a SHA-256 digest has 32 bytes");
+        self.token(
+            URL_SAFE_NO_PAD.encode(&bytes[..20]),
+            URL_SAFE_NO_PAD.encode(bytes),
+        )
+    }
+
+    /// Twelve bytes end on a base64 quantum boundary, so the key and `after_key` join exactly.
+    fn token(&self, after_key: String, whole: String) -> String {
+        match &self.edge_key {
+            Some(key) => format!("{key}{after_key}"),
+            None => whole,
+        }
+    }
+
+    fn new_session(&self, token: &str, now: i64) -> NewSession {
+        NewSession {
             id: random_id::<12>(),
-            token_hash: self.lookup(&token),
+            token_hash: self.lookup(token),
             created_at: now,
             idle_until: now + self.session_idle,
             expires_at: now + self.session_max,
-        };
-        (token, session)
+        }
     }
 
     /// The session a token opens now, without counting as use of it. A person removed

@@ -10,6 +10,7 @@ import {
   HugeLibrary,
   OfflineLibrary,
   Shelved,
+  UnknownLibrary,
 } from "@/library/library.fixtures.ts";
 import { Nothing as Silent } from "@/playback/playback.fixtures.ts";
 import {
@@ -82,6 +83,10 @@ export const Offline = meta.story({
 /** An expired session: the shelf is the one on this device. */
 export const SignedOutShelf = meta.story({
   ...scene({ fixtureName: "signed-out-shelf", fixtures: app(OnShelf, SignedOut) }),
+});
+/** A first visit: nothing is known but that a sign-in is needed. */
+export const SignedOutEmpty = meta.story({
+  ...scene({ fixtureName: "signed-out-empty", fixtures: app(OnShelf, UnknownLibrary, SignedOut) }),
 });
 export const OfflineBook = meta.story({
   ...scene({ fixtureName: "offline-book", fixtures: app(BookOffline, Outage) }),

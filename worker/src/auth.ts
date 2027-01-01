@@ -1,5 +1,5 @@
 import { profile, hash, random, start, approve, Failure, type SignIn } from "./cardea.ts";
-import { decodeBase64Url } from "./hybrid.ts";
+import { decodeBase64Url, encodeBase64Url } from "./hybrid.ts";
 import { empty, fail, object, now, str, type Store, type Env } from "./store.ts";
 import { limited } from "./limits.ts";
 
@@ -26,11 +26,15 @@ const answer = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { "cache-control": "no-store" } });
 const idle = (e: Env) => (e.SESSION_IDLE_DAYS ?? 30) * 86400;
 const max = (e: Env) => (e.SESSION_MAX_DAYS ?? 90) * 86400;
-const token = (e: Env) => {
+const token = (e: Env, rest = random(20)) => {
   const prefix = e.HAWK.slice(0, 16);
   if (!decodeBase64Url(prefix, 12) || e.HAWK.length < 43) throw new Failure("unavailable");
-  return prefix + random(20);
+  return prefix + rest;
 };
+// Same rule as `browser_token` in src/auth/mod.rs: every answer to one callback
+// carries the same token, in whatever order they arrive.
+const browserToken = async (e: Env, id: string) =>
+  token(e, encodeBase64Url(decodeBase64Url(await hash("liveview:session:" + id), 32)!.slice(0, 20)));
 export function address(req: Request) {
   const ip = req.headers.get("cf-connecting-ip");
   if (!ip) return "unknown";
@@ -127,6 +131,20 @@ function failed(app: boolean, error: unknown, ...cookies: string[]) {
     (app ? appReturn + "error=" : "/?signin=") + (error instanceof Failure ? error.message : "unavailable"),
     ...cookies,
   );
+}
+// Same rule and numbers as `repeat` in src/auth/mod.rs: a browser that lost the
+// answer to its callback gets the same one, once the session exists.
+async function repeat(s: Store, id: string, csrf: string, t: number) {
+  const row = (await s.auth<{ return_to: string }>("repeated", await lookup(s.env, id), csrf, t - 120))
+    .results[0];
+  if (!row) throw new Failure("expired");
+  const value = await browserToken(s.env, id),
+    key = await lookup(s.env, value);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    if (attempt) await new Promise((resolve) => setTimeout(resolve, 750));
+    if ((await s.auth("session", key, t)).results[0]) return { value, to: row.return_to };
+  }
+  throw new Failure("expired");
 }
 export async function auth(s: Store, req: Request, session?: Session) {
   const { pathname, searchParams: q } = new URL(req.url);
@@ -247,37 +265,45 @@ export async function auth(s: Store, req: Request, session?: Session) {
         q.getAll("error").length > 1)
     )
       throw new Failure("refused");
-    const row = (await s.auth<SignIn>("take", await lookup(e, id), await hash(state), t)).results[0];
-    if (!row) throw new Failure("expired");
+    const csrf = await hash(state);
+    const row = (await s.auth<SignIn>("take", await lookup(e, id), csrf, t)).results[0];
     const code = q.get("code");
-    if (!code || q.has("error")) throw new Failure(q.get("error") === "access_denied" ? "denied" : "refused");
-    const approved = await approve(e, code, row);
-    let to = row.return_to;
-    if (row.app_challenge) {
-      const handoff = random();
-      if (
-        !(await s.auth("offer", await lookup(e, handoff), row.app_challenge, ...approved, t + 60)).meta
-          .changes
-      )
-        throw new Failure("refused");
-      to = appReturn + "code=" + handoff + "&state=" + row.app_state;
+    if (!code || q.has("error"))
+      throw new Failure(!row ? "expired" : q.get("error") === "access_denied" ? "denied" : "refused");
+    let to: string;
+    if (!row) {
+      const again = await repeat(s, id, csrf, t);
+      to = again.to;
+      cookies.push(set(sessionCookie, again.value, max(e)));
     } else {
-      const value = token(e);
-      if (
-        !(
-          await s.auth(
-            "open_session",
-            random(12),
-            await lookup(e, value),
-            ...approved,
-            t,
-            t + idle(e),
-            t + max(e),
-          )
-        ).meta.changes
-      )
-        throw new Failure("refused");
-      cookies.push(set(sessionCookie, value, max(e)));
+      const approved = await approve(e, code, row);
+      to = row.return_to;
+      if (row.app_challenge) {
+        const handoff = random();
+        if (
+          !(await s.auth("offer", await lookup(e, handoff), row.app_challenge, ...approved, t + 60)).meta
+            .changes
+        )
+          throw new Failure("refused");
+        to = appReturn + "code=" + handoff + "&state=" + row.app_state;
+      } else {
+        const value = await browserToken(e, id);
+        if (
+          !(
+            await s.auth(
+              "open_session",
+              random(12),
+              await lookup(e, value),
+              ...approved,
+              t,
+              t + idle(e),
+              t + max(e),
+            )
+          ).meta.changes
+        )
+          throw new Failure("refused");
+        cookies.push(set(sessionCookie, value, max(e)));
+      }
     }
     const marker = random(),
       age = 400 * 86400;
