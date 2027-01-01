@@ -136,8 +136,8 @@ async function representative(message: Uint8Array): Promise<Bytes> {
 }
 
 /** key_id = b64url(SHA-256(LP("cardea-key-v1") || LP(alg) || LP(pub))), LP = u32be length prefix. */
-export async function keyId(publicKey: Uint8Array): Promise<string> {
-  const framed = [encoder.encode("cardea-key-v1"), encoder.encode(KEY_ALG), publicKey].flatMap((part) => {
+export async function keyId(publicKey: Uint8Array, alg = KEY_ALG): Promise<string> {
+  const framed = [encoder.encode("cardea-key-v1"), encoder.encode(alg), publicKey].flatMap((part) => {
     const length = new Uint8Array(4);
     new DataView(length.buffer).setUint32(0, part.length);
     return [length, part];
@@ -183,6 +183,16 @@ export interface SigningKey {
 export interface VerifyKey {
   readonly kid: string;
   readonly publicKey: Uint8Array;
+}
+
+export async function importEd(value: unknown) {
+  const seed = decodeBase64Url(value, 32);
+  if (!seed?.some(Boolean)) throw new Error("invalid_principal_key");
+  const pkcs8 = concat(PKCS8_ED25519, seed);
+  const ed = await subtle.importKey("pkcs8", pkcs8, "Ed25519", true, ["sign"]);
+  const pub = decodeBase64Url((await subtle.exportKey("jwk", ed)).x, 32);
+  if (!pub) throw new Error("invalid_principal_key");
+  return { kid: await keyId(pub, "eddsa-ed25519"), ed };
 }
 
 /** Imports the 64-byte seed (`xi || sk_e`, 128 hex digits) that Cardea exports for an app. */

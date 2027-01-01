@@ -3,7 +3,7 @@
 //! sign-in runs over real sockets. It does not prove a passkey approval, the
 //! issuer's own storage and limits, or a real browser's behaviour.
 
-use super::cardea::{Client, random_id, sha256};
+use super::cardea::{Client, TEST_ISSUER, random_id, sha256};
 use super::config::tests as fixture;
 use super::hybrid::{Jwks, PublicKey, SigningKey, decode_exact, verify_jws};
 use super::issuer::HttpIssuer;
@@ -71,7 +71,13 @@ pub(crate) async fn sign_in(
         redirect_uri: format!("{public_origin}/auth/callback"),
         ..config.client
     };
-    let jwk = serde_json::to_value(config.client.key.public_jwk()).unwrap();
+    let super::cardea::Credential::V4 {
+        key: client_key, ..
+    } = &config.client.credential
+    else {
+        panic!()
+    };
+    let jwk = serde_json::to_value(client_key.public_jwk()).unwrap();
     let issuer = Arc::new(LocalIssuer {
         url,
         key,
@@ -313,4 +319,165 @@ async fn jwks(State(issuer): Shared) -> Json<Jwks> {
     Json(Jwks {
         keys: vec![issuer.key.public_jwk()],
     })
+}
+
+const PRINCIPAL: &str = "AQEBAQEBAQEBAQEBAQEBAQ";
+
+fn v1_fields(body: &str, seen: &mut HashSet<String>) -> BTreeMap<String, String> {
+    use ed25519_dalek::{Signature, SigningKey as EdKey};
+    let fields = form(body);
+    let (input, sig) = fields["client_assertion"].rsplit_once('.').unwrap();
+    let key = EdKey::from_bytes(&[7; 32]);
+    key.verifying_key()
+        .verify_strict(
+            input.as_bytes(),
+            &Signature::from_slice(&URL_SAFE_NO_PAD.decode(sig).unwrap()).unwrap(),
+        )
+        .unwrap();
+    let (header, claims) = input.split_once('.').unwrap();
+    let parse = |part: &str| {
+        serde_json::from_slice::<Value>(&URL_SAFE_NO_PAD.decode(part).unwrap()).unwrap()
+    };
+    assert_eq!(
+        parse(header),
+        json!({"alg":"EdDSA","typ":"client-authentication+jwt","kid":super::cardea::kid(&key)})
+    );
+    let c = parse(claims);
+    assert_eq!(c["aud"], TEST_ISSUER);
+    assert_eq!(c["iss"], PRINCIPAL);
+    assert_eq!(c["sub"], PRINCIPAL);
+    let iat = c["iat"].as_i64().unwrap();
+    assert!((now() - iat).abs() <= 10);
+    assert_eq!(c["exp"], iat + 60);
+    let jti = c["jti"].as_str().unwrap();
+    decode_exact(jti, 16).unwrap();
+    assert!(seen.insert(jti.into()));
+    assert_eq!(fields["client_id"], PRINCIPAL);
+    assert_eq!(
+        fields["redirect_uri"],
+        format!("{}/auth/callback", fixture::ORIGIN)
+    );
+    fields
+}
+
+// Reuse the public JWK from the shared test vectors. The matching throwaway
+// private key is only compiled into the Rust test binary.
+async fn v1_server() -> (String, String) {
+    use ring::{
+        rand::SystemRandom,
+        signature::{RSA_PKCS1_SHA256, RsaKeyPair},
+    };
+    let vectors: Value = serde_json::from_str(include_str!("testdata/oidc-v1.json")).unwrap();
+    let jwks = vectors["jwks"].clone();
+    let pin = jwks["keys"][1]["kid"].as_str().unwrap().to_owned();
+    let kid = pin.clone();
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    type Transactions = State<Arc<Mutex<Memory>>>;
+    let push = |State(memory): Transactions, body: String| async move {
+        let mut memory = memory.lock().unwrap();
+        let fields = v1_fields(&body, &mut memory.seen);
+        assert_eq!(fields["scope"], "openid");
+        assert_eq!(fields["response_type"], "code");
+        assert_eq!(fields["code_challenge_method"], "S256");
+        // The test browser returns the state as the one-time code.
+        let state = fields["state"].clone();
+        memory.requests.insert(
+            state.clone(),
+            Pushed {
+                form: fields,
+                code: None,
+                used: false,
+            },
+        );
+        (
+            StatusCode::CREATED,
+            Json(
+                json!({"request_uri":format!("{PREFIX}{state}"),"expires_in":300,"extension":true}),
+            ),
+        )
+    };
+    let exchange = move |State(memory): Transactions, body: String| async move {
+        let mut memory = memory.lock().unwrap();
+        let fields = v1_fields(&body, &mut memory.seen);
+        assert_eq!(fields["grant_type"], "authorization_code");
+        let request = memory.requests.remove(&fields["code"]).unwrap();
+        assert_eq!(
+            request.form["code_challenge"],
+            sha256(fields["code_verifier"].as_bytes())
+        );
+        let at = now();
+        let part = |v: Value| URL_SAFE_NO_PAD.encode(v.to_string());
+        let header = part(json!({"alg":"RS256","typ":"JWT","kid":kid}));
+        let payload = part(json!({
+            "iss": TEST_ISSUER, "aud": PRINCIPAL, "sub": "owner",
+            "nonce": request.form["nonce"], "iat": at, "auth_time": at, "exp": at + 300,
+        }));
+        let input = format!("{header}.{payload}");
+        let der = URL_SAFE_NO_PAD
+            .decode(include_str!("testdata/throwaway-test-only-rsa.pk8.b64url").trim())
+            .unwrap();
+        let key = RsaKeyPair::from_pkcs8(&der).unwrap();
+        let mut sig = vec![0; key.public().modulus_len()];
+        key.sign(
+            &RSA_PKCS1_SHA256,
+            &SystemRandom::new(),
+            input.as_bytes(),
+            &mut sig,
+        )
+        .unwrap();
+        let id_token = format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig));
+        Json(
+            json!({"id_token":id_token,"access_token":"unused","token_type":"Bearer","scope":"openid","expires_in":300}),
+        )
+    };
+    let app = Router::new()
+        .route("/jwks", get(move || async move { Json(jwks) }))
+        .route("/par", post(push))
+        .route("/token", post(exchange))
+        .with_state(Arc::new(Mutex::new(Memory::default())));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (base, pin)
+}
+
+pub(crate) async fn v1(dir: &Path) -> Auth {
+    let (base, pin) = v1_server().await;
+    let path = fixture::write(dir, &random_id::<32>());
+    let old = std::fs::read_to_string(&path).unwrap();
+    let seed = dir.join("seed");
+    std::fs::write(&seed, URL_SAFE_NO_PAD.encode([7; 32])).unwrap();
+    fixture::private(&seed, 0o600);
+    let staged = format!(
+        r#"{old}
+[cardea_v1]
+issuer="{}"
+principal_id="AQEBAQEBAQEBAQEBAQEBAQ"
+kid="fxA87LW3UQlp1ScN7k7OItLrotcuf-7LBG4e3xRLh6o"
+subject="owner"
+callback_uri="{}/auth/callback"
+id_token_key_ids=["{pin}"]
+seed_file={seed:?}
+"#,
+        TEST_ISSUER,
+        fixture::ORIGIN
+    );
+    let load = |version: &str, text: &str| {
+        std::fs::write(&path, format!("cardea_version={version:?}\n{text}")).unwrap();
+        Config::load(&path)
+    };
+    assert!(!load("v4", &staged).unwrap().client.v1());
+    assert!(load("v2", &staged).is_err());
+    assert!(load("v1", &old).is_err());
+    for bad in ["fxA87", "/auth/callback", "https://cardea.", "AQEBAQ"] {
+        let broken = staged.replace(bad, "wrong");
+        assert!(load("v1", &broken).is_err());
+        assert!(load("v4", &broken).is_ok());
+    }
+    let mut config = load("v1", &staged.replace("key.json", "missing")).unwrap();
+    let issuer = HttpIssuer::stub(&config.client, base);
+    config.edge_key = Some("AAAAAAAAAAAAAAAA".into());
+    let store = open_store(&config).await.unwrap();
+    Auth::new(config, Box::new(issuer), store)
 }

@@ -1,3 +1,4 @@
+import {v1} from "./v1.ts";
 import { voices } from "./voices.ts";
 import { protection } from "./protection.ts";
 import { publication } from "./publication.ts";
@@ -308,6 +309,7 @@ async function parity() {
   console.log("Rust read and write parity passed");
 }
 try {
+  await v1(dir, bindings);
   await setup();
   await parity();
   const token = await signIn();

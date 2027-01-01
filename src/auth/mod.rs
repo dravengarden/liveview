@@ -115,9 +115,23 @@ pub(crate) struct Auth {
 }
 
 impl Auth {
+    pub(crate) fn callback_issuer(&self) -> Option<&str> {
+        self.client.v1().then_some(&self.client.issuer)
+    }
+
+    // Preserve every v4 lookup. Domain-separate v1 sessions and both transient credentials.
+    fn lookup(&self, value: &str) -> String {
+        if self.client.v1() {
+            sha256(format!("liveview:v1:{value}").as_bytes())
+        } else {
+            sha256(value.as_bytes())
+        }
+    }
+
     pub(crate) async fn open(config: Config) -> Result<Self, String> {
         let store = open_store(&config).await?;
-        Ok(Self::new(config, Box::new(HttpIssuer::new()?), store))
+        let issuer = HttpIssuer::new(&config.client)?;
+        Ok(Self::new(config, Box::new(issuer), store))
     }
 
     fn new(config: Config, issuer: Box<dyn Issuer>, store: Box<dyn AuthStore>) -> Self {
@@ -145,7 +159,7 @@ impl Auth {
             tracing::warn!(error = %error.0, "sign-in store was not pruned");
         }
         let [id, state, nonce, verifier] = std::array::from_fn(|_| random_id::<32>());
-        let id_hash = sha256(id.as_bytes());
+        let id_hash = self.lookup(&id);
         let begun = self
             .store
             .begin(
@@ -215,7 +229,7 @@ impl Auth {
             let offered = self
                 .store
                 .offer(
-                    &sha256(code.as_bytes()),
+                    &self.lookup(&code),
                     &app.challenge,
                     &approval,
                     now + HANDOFF_LIFETIME,
@@ -267,7 +281,7 @@ impl Auth {
 
     async fn take(&self, id: &str, state: &str, now: i64) -> Result<SignIn, Failure> {
         self.store
-            .take(&sha256(id.as_bytes()), &sha256(state.as_bytes()), now)
+            .take(&self.lookup(id), &sha256(state.as_bytes()), now)
             .await?
             .ok_or(Failure::Expired)
     }
@@ -312,11 +326,7 @@ impl Auth {
         let (token, session) = self.new_session(now);
         let redeemed = self
             .store
-            .redeem(
-                &sha256(code.as_bytes()),
-                &sha256(verifier.as_bytes()),
-                session,
-            )
+            .redeem(&self.lookup(code), &sha256(verifier.as_bytes()), session)
             .await?;
         if redeemed {
             tracing::info!(name: "sign_in.finished", kind = "app", "signed in");
@@ -332,7 +342,7 @@ impl Auth {
         };
         let session = NewSession {
             id: random_id::<12>(),
-            token_hash: sha256(token.as_bytes()),
+            token_hash: self.lookup(&token),
             created_at: now,
             idle_until: now + self.session_idle,
             expires_at: now + self.session_max,
@@ -346,7 +356,7 @@ impl Auth {
         if decode_exact(token, 32).is_err() {
             return Ok(None);
         }
-        let Some(session) = self.store.session(&sha256(token.as_bytes()), now).await? else {
+        let Some(session) = self.store.session(&self.lookup(token), now).await? else {
             return Ok(None);
         };
         Ok(self

@@ -6,13 +6,13 @@ description: Optional sign-in with a Cardea v4 issuer, sessions, route access, a
 
 # Sign-in
 
-Sign-in is optional and off by default. It protects one owner's library on a public address; it is not multi-user authorization. The issuer is a [Cardea](../decisions/adr-0012-optional-cardea-sign-in.md) v4 (enhanced) issuer. The [operator guide](../../docs/sign-in.md) covers registration, activation and rollback.
+Sign-in is optional and off by default. It protects one owner's library on a public address; it is not multi-user authorization. The issuer uses [Cardea](../decisions/adr-0012-optional-cardea-sign-in.md) v4 by default or v1 by explicit selection. The [operator guide](../../docs/sign-in.md) covers registration, activation and rollback.
 
 ## Server
 
 ### req-sg0001: Off means unchanged, half on means stopped
 
-Without `LIVEVIEW_AUTH_CONFIG_FILE` there MUST be no sign-in route, header, cookie, storage or outgoing request, and every route behaves as before. With it, any missing, malformed, unknown or insufficiently private setting MUST stop the server at startup. So does another variable that starts with `LIVEVIEW_AUTH`, and `LIVEVIEW_ACCESS_TOKEN` without `accept_access_token`: a proxy that adds that token to every request would let everyone in.
+Without `LIVEVIEW_AUTH_CONFIG_FILE` there MUST be no sign-in route, header, cookie, storage or outgoing request, and every route behaves as before. With it, any missing, malformed, unknown or insufficiently private setting for the selected mode MUST stop the server at startup. So does another variable that starts with `LIVEVIEW_AUTH`, and `LIVEVIEW_ACCESS_TOKEN` without `accept_access_token`: a proxy that adds that token to every request would let everyone in.
 
 - Verified-by: `test:src/http/access_tests.rs::without_sign_in_there_are_no_auth_routes_or_headers`
 - Verified-by: `test:src/auth/config.rs::sign_in_is_off_without_the_variable_and_never_by_mistake`
@@ -37,8 +37,12 @@ Content, state, audio, speech, `/ws`, `/api/ingest` and the app's update bundle 
 
 ### req-sg0003: The profile
 
-The server MUST use pushed authorization requests, S256 PKCE, `private_key_jwt` with the composite ML-DSA-65 and Ed25519 signature, and an id token checked for issuer, audience, nonce, time, type, pinned key id, both signatures and an allowed subject. Nothing falls back to a weaker method. The issuer is reached over HTTPS without redirects.
+The home server and Worker MUST select only v4 (default) or v1, validate only the active registration and never fall back. Both MUST use pushed authorization requests, state, S256 PKCE, a fresh `private_key_jwt` for each POST and an ID token checked for issuer, audience, nonce, time, type, pinned key ID and allowed subject. Issuer requests MUST use HTTPS, bounded time and JSON bodies, without redirects.
 
+V4 requires both ML-DSA-65 and Ed25519 signatures and the matching request and receipt. V1 pins the configured canonical HTTPS issuer without userinfo, query or fragment, requires exactly one matching callback `iss`, signs with EdDSA and verifies RS256 with pinned RSA signing keys of 2048 to 4096 bits. Authentication MUST occur no earlier than ten seconds before the transaction starts. Neither path uses the access token. Sessions, browser transactions and app handoffs MUST be confined to the selected mode. V4 keeps its existing hashes. V1 hashes the ASCII prefix `liveview:v1:` followed by the entire encoded credential. Switching MUST leave the device replica, pending writes and progress intact.
+
+- Verified-by: `test:src/auth/cardea.rs::cardea_v1_vectors`
+- Verified-by: `test:src/http/sign_in.rs::v1_sign_in_over_http`
 - Verified-by: `test:src/auth/hybrid.rs::keys_and_signatures_match_the_golden_vectors`
 - Verified-by: `test:src/auth/hybrid.rs::every_negative_golden_vector_is_refused`
 - Verified-by: `test:src/auth/hybrid.rs::a_key_set_with_an_unpinned_or_repeated_key_is_refused`

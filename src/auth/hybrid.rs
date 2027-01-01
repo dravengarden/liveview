@@ -45,8 +45,12 @@ fn representative(context: &str, message: &[u8]) -> Vec<u8> {
 }
 
 fn key_id(key: &[u8]) -> String {
+    framed_id(KEY_ALG, key)
+}
+
+pub fn framed_id(alg: &str, key: &[u8]) -> String {
     let mut hash = Sha256::new();
-    for part in [b"cardea-key-v1".as_slice(), KEY_ALG.as_bytes(), key] {
+    for part in [b"cardea-key-v1".as_slice(), alg.as_bytes(), key] {
         hash.update(
             u32::try_from(part.len())
                 .expect("keys are short")

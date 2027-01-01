@@ -2,7 +2,7 @@
 //! the variable there is no sign-in and nothing else here runs. With it, anything
 //! missing or malformed stops the server instead of opening it.
 
-use super::cardea::Client;
+use super::cardea::{Client, Credential, kid};
 use super::hybrid::{KEY_ALG, SEED_LEN, SigningKey, decode_exact};
 use super::proxies::Proxies;
 use serde::Deserialize;
@@ -13,16 +13,42 @@ const DAY: i64 = 86_400;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct File {
+struct V4 {
     issuer: String,
-    public_origin: String,
     key_file: PathBuf,
-    edge_key_file: Option<PathBuf>,
     key_generation: u64,
     capability_generation: u64,
     account_epoch: u64,
     id_token_key_ids: Vec<String>,
     allowed_subjects: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct V1 {
+    issuer: String,
+    principal_id: String,
+    kid: String,
+    callback_uri: String,
+    subject: String,
+    id_token_key_ids: Vec<String>,
+    seed_file: PathBuf,
+}
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+enum Version {
+    #[default]
+    V4,
+    V1,
+}
+#[derive(Deserialize)]
+struct File {
+    #[serde(default)]
+    cardea_version: Version,
+    cardea_v1: Option<toml::Value>,
+    #[serde(flatten)]
+    v4: toml::Table,
+    public_origin: String,
+    edge_key_file: Option<PathBuf>,
     database: PathBuf,
     #[serde(default = "default_idle_days")]
     session_idle_days: i64,
@@ -121,6 +147,22 @@ fn https_origin(value: &str) -> Option<axum::http::uri::Authority> {
     plain.then_some(authority)
 }
 
+// Reject URL parser rewrites, including empty userinfo, dot segments and
+// whitespace. A bare origin gains an implicit slash only during parsing.
+fn v1_issuer(value: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(value) else {
+        return false;
+    };
+    value.starts_with("https://")
+        && value.bytes().all(|b| b.is_ascii_graphic())
+        && url.host().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && (url.as_str() == value || url.origin().ascii_serialization() == value)
+}
+
 fn issuer_url(value: &str) -> bool {
     let Some(rest) = value.strip_prefix("https://") else {
         return false;
@@ -148,32 +190,105 @@ impl Config {
     fn check(file: File) -> Result<Self, String> {
         let require = |ok: bool, message: &str| if ok { Ok(()) } else { Err(message.to_string()) };
         require(
-            issuer_url(&file.issuer),
-            "issuer must be an https URL with a path and no trailing slash",
-        )?;
-        require(
             https_origin(&file.public_origin).is_some(),
             "public_origin must be an https origin without a path",
         )?;
+        let redirect_uri = format!("{}/auth/callback", file.public_origin);
+        let (issuer, client_id, credential, id_token_key_ids, allowed_subjects) =
+            match file.cardea_version {
+                Version::V4 => {
+                    let v: V4 = toml::Value::Table(file.v4)
+                        .try_into()
+                        .map_err(|_| "invalid v4 settings")?;
+                    require(issuer_url(&v.issuer), "invalid issuer")?;
+                    require(
+                        v.key_generation > 0 && v.capability_generation > 0 && v.account_epoch > 0,
+                        "key_generation, capability_generation and account_epoch start at 1",
+                    )?;
+                    require(
+                        v.key_file.is_absolute(),
+                        "key_file must be an absolute path",
+                    )?;
+                    let (id, key) = read_key(&v.key_file, &v.issuer)
+                        .map_err(|error| format!("key_file {:?}: {error}", v.key_file))?;
+                    require(
+                        !v.id_token_key_ids.contains(&key.key_id()),
+                        "id_token_key_ids names the issuer's keys, not this application's key",
+                    )?;
+                    (
+                        v.issuer,
+                        id,
+                        Credential::V4 {
+                            key,
+                            key_generation: v.key_generation,
+                            capability_generation: v.capability_generation,
+                            account_epoch: v.account_epoch,
+                        },
+                        v.id_token_key_ids,
+                        v.allowed_subjects,
+                    )
+                }
+                Version::V1 => {
+                    require(
+                        file.v4.keys().all(|k| {
+                            matches!(
+                                k.as_str(),
+                                "issuer"
+                                    | "key_file"
+                                    | "key_generation"
+                                    | "capability_generation"
+                                    | "account_epoch"
+                                    | "id_token_key_ids"
+                                    | "allowed_subjects"
+                            )
+                        }),
+                        "unknown setting",
+                    )?;
+                    let v: V1 = file
+                        .cardea_v1
+                        .ok_or("missing cardea_v1")?
+                        .try_into()
+                        .map_err(|_| "invalid cardea_v1")?;
+                    require(
+                        v1_issuer(&v.issuer)
+                            && decode_exact(&v.principal_id, 16).is_ok()
+                            && v.callback_uri == redirect_uri
+                            && v.seed_file.is_absolute(),
+                        "invalid v1 registration",
+                    )?;
+                    check_private(&v.seed_file)?;
+                    let text =
+                        std::fs::read_to_string(&v.seed_file).map_err(|_| "cannot read v1 seed")?;
+                    let bytes = decode_exact(line(&text), 32).map_err(|_| "invalid v1 seed")?;
+                    let key = ed25519_dalek::SigningKey::from_bytes(
+                        bytes.as_slice().try_into().expect("32 bytes"),
+                    );
+                    require(
+                        bytes.iter().any(|b| *b != 0) && kid(&key) == v.kid,
+                        "invalid v1 key",
+                    )?;
+                    (
+                        v.issuer,
+                        v.principal_id,
+                        Credential::V1(key),
+                        v.id_token_key_ids,
+                        vec![v.subject],
+                    )
+                }
+            };
         require(
-            file.key_generation > 0 && file.capability_generation > 0 && file.account_epoch > 0,
-            "key_generation, capability_generation and account_epoch start at 1",
-        )?;
-        require(
-            (1..=4).contains(&file.id_token_key_ids.len())
-                && file
-                    .id_token_key_ids
+            (1..=4).contains(&id_token_key_ids.len())
+                && id_token_key_ids
                     .iter()
                     .all(|id| decode_exact(id, 32).is_ok()),
-            "id_token_key_ids needs one to four key IDs of the issuer",
+            "expected one to four issuer key IDs",
         )?;
         require(
-            !file.allowed_subjects.is_empty()
-                && file.allowed_subjects.iter().all(|subject| {
-                    (1..=256).contains(&subject.len())
-                        && subject.bytes().all(|b| b.is_ascii_graphic())
+            !allowed_subjects.is_empty()
+                && allowed_subjects.iter().all(|s| {
+                    (1..=256).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_graphic())
                 }),
-            "allowed_subjects names who may sign in and cannot be empty",
+            "invalid allowed subjects",
         )?;
         require(
             (1..=file.session_max_days).contains(&file.session_idle_days)
@@ -184,29 +299,16 @@ impl Config {
             file.database.is_absolute(),
             "database must be an absolute path",
         )?;
-        require(
-            file.key_file.is_absolute(),
-            "key_file must be an absolute path",
-        )?;
-        let (client_id, key) = read_key(&file.key_file, &file.issuer)
-            .map_err(|error| format!("key_file {:?}: {error}", file.key_file))?;
-        require(
-            !file.id_token_key_ids.contains(&key.key_id()),
-            "id_token_key_ids names the issuer's keys, not this application's key",
-        )?;
         Ok(Self {
             client: Client {
-                redirect_uri: format!("{}/auth/callback", file.public_origin),
-                issuer: file.issuer,
+                issuer,
                 client_id,
-                key,
-                key_generation: file.key_generation,
-                capability_generation: file.capability_generation,
-                account_epoch: file.account_epoch,
-                id_token_key_ids: file.id_token_key_ids,
+                credential,
+                redirect_uri,
+                id_token_key_ids,
             },
             public_origin: file.public_origin,
-            allowed_subjects: file.allowed_subjects,
+            allowed_subjects,
             database: file.database,
             edge_key: file
                 .edge_key_file
@@ -222,16 +324,19 @@ impl Config {
     }
 }
 
+fn line(text: &str) -> &str {
+    text.strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(text)
+}
+
 fn read_edge_key(path: &Path) -> Result<String, String> {
     if !path.is_absolute() {
         return Err("must be an absolute path".into());
     }
     check_private(path)?;
     let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-    let key = text
-        .strip_suffix("\r\n")
-        .or_else(|| text.strip_suffix('\n'))
-        .unwrap_or(&text);
+    let key = line(&text);
     decode_exact(key, 12).map_err(|_| "expected 16 unpadded base64url characters")?;
     Ok(key.to_owned())
 }
@@ -311,7 +416,7 @@ pub mod tests {
         config
     }
 
-    fn private(path: &Path, mode: u32) {
+    pub(crate) fn private(path: &Path, mode: u32) {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
@@ -334,6 +439,17 @@ pub mod tests {
         assert_eq!(from(&[(CONFIG_ENV, "/a")]), Ok(Some("/a".into())));
         assert!(from(&[(CONFIG_ENV, "")]).is_err());
         assert!(from(&[("LIVEVIEW_AUTH_CONFIG", "/a")]).is_err());
+    }
+
+    #[test]
+    fn issuer_urls_match_the_worker() {
+        let v: serde_json::Value =
+            serde_json::from_str(include_str!("testdata/oidc-v1.json")).unwrap();
+        for (group, ok) in [("accept", true), ("reject", false)] {
+            for value in v["issuers"][group].as_array().unwrap() {
+                assert_eq!(v1_issuer(value.as_str().unwrap()), ok, "{value}");
+            }
+        }
     }
 
     #[test]

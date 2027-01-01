@@ -16,6 +16,9 @@ export interface Env {
   HAWK: string;
   PREVIOUS_EDGE_KEY?: string;
   APM_TOKEN_SHA256?: string;
+  CARDEA_VERSION?: string;
+  CARDEA_V1_PROFILE?: string;
+  CARDEA_V1_SEED?: string;
   CARDEA_SEED: string;
   PUBLIC_ORIGIN: string;
   ISSUER: string;

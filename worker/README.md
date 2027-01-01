@@ -94,7 +94,15 @@ are enabled with invocation logs and traces off. Unexpected request errors emit
 one JSON line containing only the declared route pattern, response status and
 a fixed error class. Preview addresses are disabled. Resource IDs are placeholders.
 
-Deployment supplies two primary secrets. `HAWK` is the full service bearer with a 16-character
+Select Cardea with `CARDEA_VERSION`. Absent or `v4` uses the original registration below.
+For `v1`, keep `PUBLIC_ORIGIN` and `HAWK`. Supply `CARDEA_V1_PROFILE` as a JSON string
+with `issuer`, `principal_id`, `kid`, `callback_uri`, `subject` and `id_token_key_ids` (an array).
+Set the separate secret `CARDEA_V1_SEED` to the canonical unpadded base64url Ed25519 seed.
+Both registrations can be staged together. Unknown versions fail and no error switches modes.
+Follow the [shared rotation and rollback order](../docs/sign-in.md#switch-an-existing-principal-to-v1)
+because the home server uses the same Principal.
+
+V4 deployment supplies two primary secrets. `HAWK` is the full service bearer with a 16-character
 base64url edge prefix and at least 20 more random bytes. `CARDEA_SEED` is the exported
 64-byte signing seed in hex. During rotation, set the optional secret
 `PREVIOUS_EDGE_KEY` to the other accepted 16-character prefix. The current

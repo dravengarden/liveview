@@ -207,6 +207,7 @@ struct Callback {
 async fn callback(
     Extension(gate): Extension<Arc<Gate>>,
     Query(query): Query<Callback>,
+    uri: axum::http::Uri,
     headers: HeaderMap,
 ) -> Response {
     let bound = cookie(&headers, SIGN_IN_COOKIE).unwrap_or_default();
@@ -219,6 +220,16 @@ async fn callback(
     if !is_token(id) || !is_token(&state) {
         // Another tab may still be signing in: leave its cookie alone.
         return failed(app, Failure::Expired, []);
+    }
+    // Parse iss only on v1. Query refuses duplicate fields.
+    #[derive(serde::Deserialize)]
+    struct Issuer {
+        iss: String,
+    }
+    if let Some(expected) = gate.auth.callback_issuer()
+        && !Query::<Issuer>::try_from_uri(&uri).is_ok_and(|q| q.iss == expected)
+    {
+        return failed(app, Failure::Refused, []);
     }
     let finished = match (query.code, query.error) {
         (Some(code), None) => gate.auth.finish(id, &state, &code, now()).await,
@@ -310,4 +321,101 @@ async fn logout(
         }
         Err(error) => store_failed(&error),
     }
+}
+
+#[tokio::test]
+async fn v1_sign_in_over_http() {
+    use crate::auth::{Finished, Starter, local_issuer};
+    let dir = tempfile::tempdir().unwrap();
+    let v1 = local_issuer::v1(dir.path()).await;
+    let (v4, stub) = local_issuer::sign_in(dir.path(), "https://reader.example.org", None).await;
+    let start = v4
+        .start(
+            "/",
+            None,
+            Starter {
+                client: "other".into(),
+                marker: None,
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    let back = reqwest::Url::parse(&stub.approve(&start.authorize_url)).unwrap();
+    let query: std::collections::HashMap<_, _> = back.query_pairs().collect();
+    let Finished::Browser { token: old, .. } = v4
+        .finish(&start.id, &query["state"], &query["code"], now())
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(v4.check(&old, now()).await.unwrap().is_some());
+    assert!(v1.check(&old, now()).await.unwrap().is_none());
+    let policy = HttpPolicy::parse(None, None)
+        .unwrap()
+        .with_sign_in(v1, false)
+        .unwrap();
+    let app = build_app_with_policy(policy_tests::state_with(None).await, policy);
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let start = http.get(format!("{base}/auth/start")).send().await.unwrap();
+    let cookie = start.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let location = reqwest::Url::parse(start.headers()["location"].to_str().unwrap()).unwrap();
+    let request = location
+        .query_pairs()
+        .find(|(k, _)| k == "request_uri")
+        .unwrap()
+        .1;
+    let state = request.rsplit(':').next().unwrap();
+    let callback = |extra: &str| {
+        http.get(format!(
+            "{base}/auth/callback?state={state}&code={state}{extra}"
+        ))
+        .header("cookie", cookie)
+        .send()
+    };
+    let iss = "&iss=https://cardea.example.org/oidc/v1";
+    for bad in ["", "&iss=wrong", &iss.repeat(2)] {
+        let response = callback(bad).await.unwrap();
+        assert!(response.status() == 400 || response.headers()["location"] == "/?signin=refused");
+    }
+    let response = callback(iss).await.unwrap();
+    assert_eq!(response.headers()["location"], "/");
+    let session = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|h| h.to_str().ok())
+        .find(|h| h.starts_with(SESSION_COOKIE))
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let token = session.split_once('=').unwrap().1;
+    assert!(token.starts_with("AAAAAAAAAAAAAAAA"));
+    assert!(v4.check(token, now()).await.unwrap().is_none());
+    let status = http
+        .get(format!("{base}/auth/session"))
+        .header("cookie", session)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(status.contains("\"signed_in\":true"));
+    task.abort();
 }

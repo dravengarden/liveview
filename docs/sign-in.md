@@ -12,7 +12,7 @@ In the examples, `reader.example.org` is LiveView and `cardea.example.org` is Ca
 ## Before you start
 
 - The reader must be served over HTTPS at one public origin. Session cookies do not work without it.
-- Cardea's v4 (enhanced) sign-in must be active for the owner's account.
+- The initial registration below uses Cardea v4 (enhanced).
 - The app's `LIVEVIEW_REMOTE_ORIGINS` must be HTTPS origins. The app never sends its session over plain HTTP, so a plain LAN or overlay address stops working for it.
 
 ## 1. Register
@@ -31,7 +31,7 @@ cardea --state-dir PRIVATE_DIR vnext principal register \
 
 The first line of output has the review link and `account_epoch`. The owner approves the request there. Repeat the command to continue waiting. The last line has `principal_id`, `generation` and `key_id`.
 
-The exported file is the signing key. Keep it at mode 0600, owned by the user that runs LiveView, and out of any repository. Cardea keeps no copy. To replace the key, register again and change the configuration.
+The exported file is the signing key. Keep it at mode 0600, owned by the user that runs LiveView, and out of any repository. Cardea keeps no copy. For an existing Principal follow the rotation procedure below.
 
 There is one callback. The app uses it too: it signs in through the system's browser and needs no registration of its own.
 
@@ -81,6 +81,34 @@ Create a new file as the LiveView user in a private directory. Keep it out of lo
 Set `edge_key_file` in the sign-in configuration to the absolute path and restart. The file must be private (0600) and contain exactly 16 unpadded base64url characters with an optional final newline. A missing, unreadable or invalid file stops startup.
 
 Keep `/auth/session` and the other public routes reachable without a token. Before enforcing the prefix, let devices with older tokens sign in again. To rotate, generate a separate file, allow both prefixes at the edge, then switch the file path and restart. Remove the old prefix from the rule after devices sign in again. Rotation leaves existing sessions valid on the server. Revoke a lost device's session separately.
+
+## Switch an existing Principal to v1
+
+The home server and Worker share **one Principal and one callback**. A rotation affects both immediately on approval. Keep the same public origin, subject, session databases, edge prefix and preflight rules. Route each sign-in from start through callback and handoff to the same backend.
+
+Both versions request only `openid`. The v4 code exchange returns a PoP access token which LiveView discards. There is no separate mint or introspection request. V1 needs only `oidc.login`. It authenticates with an Ed25519 assertion and checks the RS256 ID token. LiveView discards the opaque UserInfo bearer without using it.
+
+Set top-level `cardea_version` in TOML and `CARDEA_VERSION` on the Worker. Both accept only `"v4"` (the default when absent) or `"v1"`. Only the selected registration and key are checked. Keep the v4 fields above while staging. Append this table **after** all top-level settings, substituting the existing Principal, its new Cardea key ID, the registered callback, the owner's subject and independently verified RSA key IDs from the issuer's `/jwks` endpoint.
+
+```toml
+[cardea_v1]
+issuer = "https://cardea.example.org/oidc/v1"
+principal_id = "PRINCIPAL_ID"
+kid = "NEW_CARDEA_KEY_ID"
+callback_uri = "https://reader.example.org/auth/callback"
+subject = "SUBJECT"
+id_token_key_ids = ["RSA_KID"]
+seed_file = "/run/secrets/liveview-v1"
+```
+
+Use a private file (0600) containing the new 32-byte Ed25519 seed as 43 canonical unpadded base64url characters with an optional final newline. The Worker secret `CARDEA_V1_SEED` is the same string without a newline. Set `CARDEA_V1_PROFILE` to a JSON string containing the table's six public fields, omitting `seed_file`. Use the exact canonical HTTPS issuer URL, without credentials, query or fragment. Pin all supported signing keys in the set, up to four. The Principal's `kid` is Cardea's framed key ID, distinct from the issuer's RSA thumbprints.
+
+1. Install the dual-version release on both backends with v4 selected. Stage the v1 profile and secret on both. Confirm existing v4 sessions still work. Check v1 metadata, callback and pins, and prepare both configuration changes before requesting approval.
+2. Propose rotation of the existing Principal on v4 with proofs from both keys (`vnext principal rotate --v1` for a broker-managed Principal). Poll on v1 with the proposed key. While pending, leave both backends on v4. If denied, stay on v4.
+3. Once approved, activate the prepared Worker configuration with `CARDEA_VERSION=v1`, then set `cardea_version = "v1"` and restart the home server **within one minute**. New sign-ins can fail between approval and activation. Restart any interrupted sign-in.
+4. Verify fresh browser and app sign-ins on both routes, then retire the old hybrid secret. There is no database migration. A session, pending sign-in or app code from one mode cannot open the other. The reader asks for sign-in again. Leave downloaded books, queued writes and progress on the device.
+
+**Rollback after approval** requires another rotation. Generate a fresh hybrid key, stage its v4 export and Worker hex seed, and prepare the v4 pins, issuer, subjects and generation fields on both backends. Propose rotation from v1 with proofs from both keys, then poll on v4 with the new key. On approval use the returned generations and current account epoch. Activate v4 on the Worker, then switch and restart the home server within one minute. Verify both routes and retire the v1 secret. Never reuse a retired key. Unexpired sessions from the restored mode can work again unless revoked.
 
 ## 3. Switch on
 

@@ -1,4 +1,4 @@
-import { hash, random, start, approve, Failure, type SignIn } from "./cardea.ts";
+import { profile, hash, random, start, approve, Failure, type SignIn } from "./cardea.ts";
 import { decodeBase64Url } from "./hybrid.ts";
 import { empty, fail, object, now, str, type Store, type Env } from "./store.ts";
 import { limited } from "./limits.ts";
@@ -54,6 +54,12 @@ interface Session {
   expires_at: number;
   seen_at: number;
 }
+// Keep v4 hashes intact across upgrades and isolate in-flight handoffs too.
+const lookup = (env: Env, value: string) => hash(profile(env) ? "liveview:v1:" + value : value);
+function allowed(env: Env, subject: string) {
+  const p = profile(env);
+  return p ? p.subject === subject : env.ALLOWED_SUBJECTS.includes(subject);
+}
 const cache = new Map<string, { checked: number; session: Session }>();
 export async function check(s: Store, req: Request, access: string) {
   const bearer = req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
@@ -81,7 +87,7 @@ export async function check(s: Store, req: Request, access: string) {
     !(s.env.PREVIOUS_EDGE_KEY?.length === 16 && prefix === s.env.PREVIOUS_EDGE_KEY)
   )
     return;
-  const key = await hash(value);
+  const key = await lookup(s.env, value);
   const t = now();
   const hit = cache.get(key);
   const fresh = access === "Socket" || access === "Public" || new URL(req.url).pathname === "/auth/logout";
@@ -91,11 +97,7 @@ export async function check(s: Store, req: Request, access: string) {
     !fresh && hit && t - hit.checked < 60
       ? hit.session
       : (await s.auth<Session>("session", key, t)).results[0];
-  if (
-    !row ||
-    Math.min(row.idle_until, row.expires_at) <= t ||
-    !s.env.ALLOWED_SUBJECTS.includes(row.subject)
-  ) {
+  if (!row || Math.min(row.idle_until, row.expires_at) <= t || !allowed(s.env, row.subject)) {
     cache.delete(key);
     return;
   }
@@ -111,7 +113,11 @@ export async function check(s: Store, req: Request, access: string) {
   return row;
 }
 function leave(location: string, ...cookies: string[]) {
-  const response = empty(303, { location, "cache-control": "no-store", "referrer-policy": "no-referrer" });
+  const response = empty(303, {
+    location,
+    "cache-control": "no-store",
+    "referrer-policy": "no-referrer",
+  });
   for (const c of cookies) response.headers.append("set-cookie", c);
   return response;
 }
@@ -163,10 +169,10 @@ export async function auth(s: Store, req: Request, session?: Session) {
     const value = token(e);
     const result = await s.auth(
       "redeem",
-      await hash(str(input.code)),
+      await lookup(e, str(input.code)),
       await hash(str(input.verifier)),
       random(12),
-      await hash(value),
+      await lookup(e, value),
       t,
       t + idle(e),
       t + max(e),
@@ -196,7 +202,7 @@ export async function auth(s: Store, req: Request, session?: Session) {
       verifier = random(),
       marker = cookie(req, known);
     try {
-      const key = await hash(id);
+      const key = await lookup(e, id);
       const begun = await s.auth(
         "begin",
         key,
@@ -231,7 +237,17 @@ export async function auth(s: Store, req: Request, session?: Session) {
     return failed(app, new Failure("expired"));
   const cookies = [set(signin, "", 0)];
   try {
-    const row = (await s.auth<SignIn>("take", await hash(id), await hash(state), t)).results[0];
+    const selected = profile(e);
+    if (
+      selected &&
+      (q.getAll("iss").length !== 1 ||
+        q.get("iss") !== selected.issuer ||
+        q.getAll("state").length !== 1 ||
+        q.getAll("code").length > 1 ||
+        q.getAll("error").length > 1)
+    )
+      throw new Failure("refused");
+    const row = (await s.auth<SignIn>("take", await lookup(e, id), await hash(state), t)).results[0];
     if (!row) throw new Failure("expired");
     const code = q.get("code");
     if (!code || q.has("error")) throw new Failure(q.get("error") === "access_denied" ? "denied" : "refused");
@@ -239,14 +255,25 @@ export async function auth(s: Store, req: Request, session?: Session) {
     let to = row.return_to;
     if (row.app_challenge) {
       const handoff = random();
-      if (!(await s.auth("offer", await hash(handoff), row.app_challenge, ...approved, t + 60)).meta.changes)
+      if (
+        !(await s.auth("offer", await lookup(e, handoff), row.app_challenge, ...approved, t + 60)).meta
+          .changes
+      )
         throw new Failure("refused");
       to = appReturn + "code=" + handoff + "&state=" + row.app_state;
     } else {
       const value = token(e);
       if (
         !(
-          await s.auth("open_session", random(12), await hash(value), ...approved, t, t + idle(e), t + max(e))
+          await s.auth(
+            "open_session",
+            random(12),
+            await lookup(e, value),
+            ...approved,
+            t,
+            t + idle(e),
+            t + max(e),
+          )
         ).meta.changes
       )
         throw new Failure("refused");
