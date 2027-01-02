@@ -3,6 +3,12 @@ use crate::store::bodies::gunzip;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Entries = BTreeMap<String, Value>;
+
+/// Entries per UTC day and checkpoint. With two object reads each, this stays
+/// below a fifth of the Worker's own daily limits and passes a library of 40,000
+/// entries in nine days.
+const DAILY: usize = 4500;
+
 fn entries(dag: &Value, off: &BTreeSet<String>) -> Result<Entries, String> {
     let mut all = Entries::new();
     for item in dag["resources"].as_array().ok_or("missing DAG resources")? {
@@ -118,12 +124,49 @@ fn strip_audio(v: &mut Value) {
     }
 }
 
+/// Rust writes a whole number of seconds as `379.0`, JavaScript as `379`.
+fn plain_numbers(v: &mut Value) {
+    match v {
+        Value::Array(a) => a.iter_mut().for_each(plain_numbers),
+        Value::Object(o) => o.values_mut().for_each(plain_numbers),
+        Value::Number(n) if n.is_f64() => {
+            if let Some(f) = n.as_f64()
+                && f.fract() == 0.0
+                && f.abs() < 9e15
+            {
+                *v = json!(f as i64);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Recordings that only the remote server has. The speech consumer makes them for
+/// its own switches and readers, so they say nothing about the copied content.
+fn made_remotely(left: &Entries, right: &Entries) -> Vec<String> {
+    right
+        .keys()
+        .filter(|id| !left.contains_key(*id))
+        .filter(|id| {
+            let fields: Vec<String> =
+                serde_json::from_str(id.trim_end_matches('+')).unwrap_or_default();
+            matches!(
+                fields.iter().map(String::as_str).collect::<Vec<_>>()[..],
+                [_, "audio" | "marks", _] | [_, _, "sound" | "bundle"]
+            )
+        })
+        .cloned()
+        .collect()
+}
+
 fn digest(bytes: &[u8], disabled: bool) -> String {
-    // JSON member order and whitespace are not part of a response's meaning.
+    // JSON member order, whitespace and number style are not part of a
+    // response's meaning.
     let canonical = serde_json::from_slice::<Value>(bytes).ok().map(|mut v| {
         if disabled {
             strip_audio(&mut v);
         }
+        plain_numbers(&mut v);
         v.to_string()
     });
     blake3::hash(canonical.as_ref().map_or(bytes, |s| s.as_bytes())).to_string()
@@ -166,7 +209,7 @@ pub(super) async fn run(
     };
     // Reserve before making calls, even if the process is interrupted. Two R2
     // reads per URL cover both a blob and an overlay. Amortize DAG generation.
-    let count = limit.min(2200usize.saturating_sub(used.saturating_add(10)));
+    let count = limit.min(DAILY.saturating_sub(used.saturating_add(10)));
     if count == 0 {
         return Err("slice exhausted; resume next UTC day".into());
     }
@@ -182,10 +225,11 @@ pub(super) async fn run(
     save(path, &state)?;
     result?;
     eprintln!(
-        "{} of {} entries, {} differences",
+        "{} of {} entries, {} differences, {} recordings made remotely",
         state["next"],
         state["total"],
-        state["differences"].as_array().unwrap().len()
+        state["differences"].as_array().unwrap().len(),
+        state["made_remotely"]
     );
     state.as_object_mut().unwrap().remove("checked");
     println!("{state}");
@@ -208,7 +252,15 @@ async fn slice(
         .filter_map(|v| v["slug"].as_str().map(str::to_owned))
         .collect();
     let left = entries(&a, &off)?;
-    let right = entries(&b, &off)?;
+    let mut right = entries(&b, &off)?;
+    let made = made_remotely(&left, &right);
+    // The lists of these books name the new recordings. Compare the rest of them.
+    let mut partial = off;
+    for id in &made {
+        right.remove(id);
+        let fields: Vec<String> = serde_json::from_str(id.trim_end_matches('+')).map_err(error)?;
+        partial.extend(fields[0].split('/').next().map(str::to_owned));
+    }
     let keys = left.keys().chain(right.keys()).collect::<BTreeSet<_>>();
     // Keep work for immutable entries even if new speech changed the epoch
     // between slices. A changed address always needs a fresh comparison.
@@ -220,6 +272,7 @@ async fn slice(
     }
     state["roots"] = json!([a["root"], b["root"]]);
     state["total"] = json!(keys.len());
+    state["made_remotely"] = json!(made.len());
     let mut pending = Vec::new();
     let mut current = BTreeSet::new();
     for key in keys {
@@ -253,8 +306,8 @@ async fn slice(
                 let url = |v: &Value| v["url"].as_str().map(str::to_owned).ok_or("missing URL");
                 let (sa, ba) = fetch(r, home, auth, &url(x)?).await?;
                 let (sb, bb) = fetch(r, &r.base, Some(&r.auth), &url(y)?).await?;
-                // Off-book speech and contents list hashes include the
-                // omitted recordings. Compare their remaining fields instead.
+                // Speech and contents list hashes include the omitted
+                // recordings. Compare their remaining fields instead.
                 let disabled = url(x)?
                     .split('?')
                     .next()
@@ -262,7 +315,7 @@ async fn slice(
                         p.strip_prefix("/api/speech/")
                             .or_else(|| p.strip_prefix("/api/contents/"))
                     })
-                    .is_some_and(|slug| off.contains(slug));
+                    .is_some_and(|slug| partial.contains(slug));
                 let da = digest(&ba, disabled);
                 let db = digest(&bb, disabled);
                 (x["url"] != y["url"]
@@ -306,5 +359,36 @@ mod tests {
         assert_eq!(kept.len(), 5);
         assert!(kept.values().any(|entry| entry["hash"] == "marks"));
         assert!(kept.values().any(|entry| entry["hash"] == "image"));
+    }
+
+    #[test]
+    fn whole_numbers_are_equal_in_both_styles() {
+        let same = |a: &str, b: &str| digest(a.as_bytes(), false) == digest(b.as_bytes(), false);
+        assert!(same(r#"[{"seconds":379.0}]"#, r#"[{"seconds":379}]"#));
+        assert!(!same(r#"[{"seconds":379.5}]"#, r#"[{"seconds":379}]"#));
+    }
+
+    #[test]
+    fn only_recordings_may_exist_on_the_remote_server_alone() {
+        let page = |recording: Value, more: Value| {
+            let mut all = vec![json!({"kind":"text","path":"tide/text/en/a","hash":"page",
+                "recording":recording})];
+            all.extend(more.as_array().unwrap().iter().cloned());
+            entries(&json!({ "resources": all }), &BTreeSet::new()).unwrap()
+        };
+        let home = page(Value::Null, json!([]));
+        let remote = page(
+            json!({"sound":{"hash":"sound"},"bundle":{"hash":"bundle"}}),
+            json!([
+                {"kind":"audio","path":"tide/text/en/a#audio","hash":"audio"},
+                {"kind":"marks","path":"tide/text/en/a#marks","hash":"marks"},
+                {"kind":"text","path":"tide/text/en/b","hash":"page"}
+            ]),
+        );
+        let made = made_remotely(&home, &remote);
+        assert_eq!(made.len(), 4);
+        assert!(!made.iter().any(|id| id.contains("en/b")));
+        // A recording that only the home server has was lost on the way.
+        assert!(made_remotely(&remote, &home).is_empty());
     }
 }

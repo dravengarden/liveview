@@ -251,14 +251,17 @@ Removing the section stops replication on the next start.
   repeatedly with the same private checkpoint. Omit the home session file
   for an open local fixture. It follows the same file rules as the service
   credential. Each slice defaults to 250 entries. The command reserves up
-  to 2,200 entries including overhead per UTC day per checkpoint, allowing
+  to 4,500 entries including overhead per UTC day per checkpoint, allowing
   two object reads per entry. Actual D1 costs depend on the data and cache.
   Continue on the next day when the allowance runs out. Unchanged addresses
   retain their results across epochs. Start another pass with a fresh file
   on another day. Read the summary on stderr and JSON on stdout. A
   completed pass has `complete` true. Inspect `differences` even on exit zero.
   JSON bodies are compared after decoding. Disabled recordings are omitted
-  from lists before comparison.
+  from lists before comparison. So are recordings that only the Worker has,
+  which the speech consumer made for its switches. `made_remotely` counts them.
+  When sign-in is on, compare against a second server on loopback without an
+  authentication configuration, over a copy of the store.
 
 Exercise the bridge with generated data and local workerd from the repository root.
 
